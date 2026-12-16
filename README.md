@@ -1,4 +1,4 @@
-# mexoffice v0.2 — kantor harness
+# mexoffice v0.3 — kantor harness
 
 mexoffice adalah **kantor harness**: seperti Hermes Agent, OpenClaw, atau OpenBot, bedanya harness-nya berbentuk kantor isometrik yang hidup. Tiap karyawan adalah agent sungguhan dengan otak, alat, memori, dan folder kerjanya sendiri. Kantornya yang mengatur siapa mengerjakan apa, rapatnya, kartu izinnya, dan hasil kerjanya.
 
@@ -6,7 +6,7 @@ Saat pertama dibuka, kantornya **kosong**: belum ada karyawan, tugas, notulen, c
 
 English version: [README.en.md](README.en.md)
 
-## Isi v0.2 — fondasi harness
+## Isi v0.3 — kemampuan: skill, MCP, delegasi
 
 - Kantor isometrik lengkap dengan area kerja, lab, robotik, ruang meeting, ruang kontrol, server, atrium, studio, lounge, ruang rapat, dan sayap belakang (tempat ibadah universal, gym, kolam renang, taman rooftop).
 - Interior kamera 360° untuk ruangan dan siklus siang-malam mengikuti jam asli.
@@ -23,13 +23,19 @@ English version: [README.en.md](README.en.md)
 - **Memori tiap karyawan dan memori kantor bersama**: tersimpan lokal, bisa dilihat dan diedit di kantor, dipakai saat ngobrol, tugas, dan rapat. Hasil tugas masuk memori karyawan; keputusan rapat masuk memori kantor.
 - Rapat tim sungguhan: tiap karyawan bicara dengan otaknya sendiri, harness utama menulis notulennya.
 - Rekam tur **dihapus** di v0.2. Itu fitur konten, bukan fitur harness.
+- **Skill per karyawan**: paket instruksi + alat yang diizinkan. Empat skill contoh generik yang aman (riset rapi, tulisan & naskah, coding hati-hati, administrasi & checklist), plus skill sendiri yang kamu tulis, edit, pasang, dan lepas per karyawan.
+- **Server MCP**: pasang server MCP **stdio lokal** atau **HTTP** ke kantor, lihat alat yang ia sediakan, lalu pilih karyawan mana yang boleh memakai alat mana. Karyawan hanya melihat alat yang dipasangkan ke dia — langsung atau lewat skill-nya — dan server menolak sisanya.
+- **Kartu izin yang sama untuk MCP**: mode izin kantor dan karyawan berlaku, dan alat MCP berbahaya — termasuk yang tidak dinyatakan aman oleh servernya — selalu minta izin dan tidak bisa dimatikan. Token, env, dan header MCP tinggal di komputer ini dan tidak pernah ditampilkan lagi di browser.
+- **Delegasi antar karyawan**: karyawan boleh mendelegasikan sub-tugas ke rekan sesuai jobdesk-nya. Sub-tugas masuk antrean rekan itu, hasilnya kembali ke yang mendelegasikan untuk dirangkum, dan pohon tugasnya kelihatan di papan tugas.
+- **Batas delegasi ditegakkan server**: kedalaman maksimal 2, maksimal 4 sub-tugas per tugas dan 12 per pohon, tidak boleh ke diri sendiri, tidak boleh melingkar, dan izin berbahaya tetap minta izinmu di tingkat mana pun.
+- **Rapat jadi tugas nyata**: tindak lanjut rapat bisa dijalankan semua atau satu-satu; yang lagi sibuk mengantre, dan tiap tugasnya boleh mendelegasikan lagi.
 
 ## Roadmap
 
 Bertahap per versi, yang penting jalan sungguhan:
 
-- **v0.2 — fondasi harness** (versi ini): semua jalur otak, harness utama + ganti per karyawan, izin alat, memori karyawan dan kantor.
-- **v0.3 — kemampuan**: skill dan alat MCP per karyawan, delegasi antar karyawan, rapat jadi tempat tim menyelaraskan tugas besar.
+- **v0.2 — fondasi harness**: semua jalur otak, harness utama + ganti per karyawan, izin alat, memori karyawan dan kantor.
+- **v0.3 — kemampuan** (versi ini): skill dan alat MCP per karyawan, delegasi antar karyawan dengan antrean dan pohon tugas, tindak lanjut rapat jadi tugas nyata.
 - **v0.4 — hidup sendiri**: tugas terjadwal otomatis, karyawan bisa dihubungi lewat WhatsApp/Telegram, catatan biaya dan log lengkap per karyawan.
 
 ## Cara menjalankan
@@ -73,7 +79,7 @@ CLI dijalankan dengan flag paling ketat yang stabil — Claude Code `dontAsk`, C
 - **OpenBot** — lewat Local scripts API resmi OpenBot. Nyalakan **Local scripts** untuk agent-nya di OpenBot (pengaturan agent → Permissions), lalu isi nama atau id agent itu di kantor. Server lokal membaca url dan token dari file automation OpenBot saat tugas jalan; token tidak disimpan mexoffice.
 - **Adapter generik** — untuk harness lain yang punya endpoint HTTP OpenAI- atau Anthropic-compatible. Isi endpoint, kunci, model, dan formatnya sendiri.
 
-**Catatan jujur soal pengujian:** jalur Hermes, OpenClaw, dan OpenBot diimplementasikan dari dokumentasi resmi masing-masing dan teruji lewat mock lokal yang meniru API itu (lihat `scripts/verify.mjs`), sama seperti provider dan CLI yang butuh akun. Belum ada yang diklaim teruji terhadap akun atau instalasi sungguhan di rilis ini — tombol **Tes koneksi** yang membuktikannya di komputermu. Harness eksternal juga punya alat dan izin bawaannya sendiri; atur izin di harness itu juga, karena kartu izin mexoffice berlaku untuk aksi yang dijalankan mexoffice.
+**Catatan jujur soal pengujian:** jalur OpenCode sudah dicoba pemilik project dengan instalasi aslinya dan berhasil menjawab. Jalur Hermes, OpenClaw, dan OpenBot diimplementasikan dari dokumentasi resmi masing-masing dan teruji lewat mock lokal yang meniru API itu (lihat `scripts/verify.mjs`), sama seperti provider dan CLI lain yang butuh akun — tombol **Tes koneksi** yang membuktikannya di komputermu. Untuk MCP, verifikasi menjalankan program MCP stdio lokal sungguhan dan endpoint MCP HTTP mock (termasuk jawaban SSE); server MCP pihak ketiga tertentu belum diklaim teruji satu-satu. Harness eksternal juga punya alat dan izin bawaannya sendiri; atur izin di harness itu juga, karena kartu izin mexoffice berlaku untuk aksi yang dijalankan mexoffice.
 
 ## 2. Tambah karyawan, jobdesk, dan otaknya
 
@@ -100,20 +106,48 @@ Apa pun modenya, **tugas berbahaya selalu minta izin dan tidak bisa dimatikan**:
 
 Mode bebas berarti kamu percaya karyawan itu di folder kerjanya. Klasifikasi perintah terminal adalah pagar, bukan sandbox sempurna — untuk pekerjaan yang tidak kamu percaya, pakai tanya semua.
 
-## 4. Memori
+## 4. Skill dan server MCP
+
+Di tombol **Harness**, di bawah pengaturan harness dan memori, ada bagian **Server MCP** dan **Skill**.
+
+**Server MCP.** Klik **Pasang server MCP**, lalu pilih:
+
+- **Stdio lokal** — perintah program MCP di komputermu (misalnya `npx`, `node`, `uvx`, atau path programnya), argumen satu per baris, dan environment variable `NAMA=nilai` per baris. Servernya dijalankan hanya saat alatnya dibaca atau dipakai.
+- **HTTP** — URL endpoint MCP (HTTPS, atau HTTP di localhost), token bearer, dan header lain bila perlu. Jawaban JSON dan text/event-stream sama-sama dibaca.
+
+Klik **Pasang dan lihat alatnya**: mexoffice menghubungi server itu, menanyakan daftar alatnya, dan menampilkannya dengan tingkat bahayanya. **Lihat alat lagi** membaca ulang daftarnya kapan saja. Hanya pasang server yang kamu percaya — server stdio adalah program lokal di komputermu. Taruh kunci di kolom token/env/header, bukan di argumen; nilainya disimpan di `data/config.json` dan tidak pernah ditampilkan lagi. Untuk mengganti kunci atau perintah server, hapus lalu pasang lagi.
+
+Alatnya belum bisa dipakai siapa pun sampai kamu memasangkannya: buka **Tim → Edit** karyawan, centang alat MCP untuk dia, atau masukkan alat itu ke skill yang ia pakai. Karyawan hanya melihat alat yang dipasangkan ke dia; alat lain ditolak server mexoffice walaupun otaknya memintanya.
+
+Tingkat alat MCP: yang dinyatakan server hanya membaca adalah aksi biasa, yang dinyatakan tidak merusak berisiko, dan sisanya — yang merusak, mengirim ke luar, mengeluarkan biaya, menjalankan kode, atau **tidak dinyatakan apa-apa** — berbahaya dan selalu minta izin. Itu pagar yang hati-hati, bukan jaminan tentang isi server MCP-nya: untuk server yang belum kamu kenal, pakai mode tanya semua.
+
+**Skill.** Skill adalah instruksi + alat yang diizinkan, seperti peralatan di meja karyawan. Empat skill contoh generik sudah tersedia dan tidak membawa nama atau jobdesk siapa pun. **Buat skill sendiri** untuk menulis nama, keterangan, instruksi, dan alat yang diizinkan — alat kantor dan alat MCP. Alat MCP di dalam skill ikut terpasang ke karyawan yang memakai skill itu. Pasang dan lepas skill per karyawan dari **Tim → Edit**; skill dan alat tiap karyawan kelihatan di kartu timnya.
+
+Alat kantor bawaan — file dan terminal di folder kerja — adalah peralatan standar semua karyawan, tetap sesuai mode izin. Skill menambah instruksi dan alat MCP; ia tidak mematikan kartu izin.
+
+## 5. Delegasi dan tindak lanjut rapat
+
+Saat mengerjakan tugas, karyawan boleh mendelegasikan bagian yang jelas jobdesk rekan lain. Sub-tugasnya masuk **antrean** rekan itu — satu karyawan satu tugas dalam satu waktu — lalu hasilnya kembali ke karyawan yang mendelegasikan, dan dialah yang merangkum hasil akhir. Di papan tugas, sub-tugas menjorok di bawah induknya dengan tingkat, induk, siapa yang mengerjakan, dan statusnya: antrean, dikerjakan, selesai, atau belum berhasil.
+
+Batasnya ditegakkan server, bukan cuma diminta ke model: kedalaman maksimal **2**, maksimal **4 sub-tugas per tugas** dan **12 tugas per pohon**, tidak boleh mendelegasikan ke diri sendiri, tidak boleh melingkar ke orang yang sudah ada di rantai tugas, dan dua pohon tugas tidak boleh saling menunggu. Delegasi juga tidak bisa mengelak izin: aksi berbahaya di sub-tugas tetap berhenti dan memunculkan kartu izinmu. Hasil delegasi masuk memori karyawan yang mengerjakan, karyawan yang mendelegasikan, dan memori kantor.
+
+Tindak lanjut **rapat** sekarang tugas nyata: **Jalankan semua tindak lanjut**, atau jalankan satu-satu dari kartu rapatnya. Karyawan yang lagi sibuk mengantre, tindak lanjut yang sama tidak dijalankan dua kali, dan tiap tugas rapat boleh mendelegasikan lagi sesuai batas yang sama.
+
+## 6. Memori
 
 - **Memori kantor** ada di tombol Harness: dibaca semua karyawan, keputusan rapat ditambahkan sendiri ke sini.
 - **Memori karyawan** ada di editor tiap karyawan di panel Tim: hasil tugasnya ditambahkan sendiri.
 
 Dua-duanya teks biasa yang bisa kamu lihat, edit, atau hapus kapan saja. Tidak ada memori tersembunyi.
 
-## 5. Pakai kantornya
+## 7. Pakai kantornya
 
 - Seret layar untuk menggeser kamera; ketuk lantai untuk berjalan.
 - Ketuk ruangan yang sama tiga kali cepat untuk zoom, lalu **Masuk** untuk interior 360°.
 - Ketuk karyawan untuk ngobrol (tanpa alat).
-- **Tugas** untuk pekerjaan sungguhan dengan alat dan kartu izin.
-- **Rapat** untuk mengumpulkan semua karyawan; tiap orang bicara dengan otaknya sendiri.
+- **Tugas** untuk pekerjaan sungguhan dengan alat, MCP, delegasi, antrean, dan kartu izin.
+- **Rapat** untuk mengumpulkan semua karyawan; tiap orang bicara dengan otaknya sendiri, dan tindak lanjutnya bisa dijalankan jadi tugas.
+- **Harness** untuk otak, izin, memori kantor, server MCP, dan skill.
 - **Papan** untuk catatan, **Karakterku** untuk nama, kantor, tampilan, tempat ibadah, dan kota jadwal sholat.
 - Di keyboard: WASD/tombol panah, `E` untuk berinteraksi, `Esc` untuk kembali.
 
@@ -121,15 +155,15 @@ Tempat ibadah bisa dipilih menjadi masjid, gereja, klenteng, pura, vihara, atau 
 
 ## Data lokal dan keamanan
 
-- `data/office.json` — profil, karyawan, memori, catatan, tugas, rapat.
-- `data/config.json` — harness, model, endpoint, dan kunci lokal.
+- `data/office.json` — profil, karyawan, skill sendiri, memori, catatan, pohon tugas, rapat.
+- `data/config.json` — harness, model, endpoint, kunci lokal, dan server MCP termasuk token/env/header-nya.
 - `data/workspace/` — folder kerja karyawan, kalau tidak kamu ganti.
 
 Semuanya masuk `.gitignore`. Kunci tidak pernah dikirim balik ke browser dan tidak ikut repo. Login CLI tetap milik CLI-nya; token OpenBot dibaca saat tugas jalan dan tidak disimpan. Untuk backup, berhenti dulu servernya lalu salin folder `data/`.
 
 Secara bawaan server hanya mendengarkan `127.0.0.1`. mexoffice belum punya login atau multi-user, dan karyawan bisa menjalankan alat di komputermu sesuai izinmu — **jangan buka server ini langsung ke internet**.
 
-Upgrade dari v0.1: provider aktifmu menjadi harness utama dan kuncinya ikut terbawa; karyawan lama mengikuti harness utama sampai otaknya kamu ganti.
+Upgrade dari v0.1: provider aktifmu menjadi harness utama dan kuncinya ikut terbawa; karyawan lama mengikuti harness utama sampai otaknya kamu ganti. Upgrade dari v0.2: karyawan lama mulai tanpa skill dan alat MCP, tugas lama menjadi akar pohonnya sendiri, dan tugas yang masih antre lanjut dari antreannya.
 
 ## Verifikasi
 
@@ -137,7 +171,7 @@ Upgrade dari v0.1: provider aktifmu menjadi harness utama dan kuncinya ikut terb
 node scripts/verify.mjs
 ```
 
-Menjalankan server dengan data sementara plus mock semua format HTTP, CLI palsu, dan OpenBot palsu, lalu memeriksa kantor kosong, harness utama, ganti otak, tiga mode izin, tugas berbahaya selalu tanya, memori, rapat beda otak, dan tidak adanya rekam tur. Linux/macOS.
+Menjalankan server dengan data sementara plus mock semua format HTTP, CLI palsu, OpenBot palsu, program MCP stdio lokal, dan endpoint MCP HTTP mock, lalu memeriksa regresi v0.2 dan v0.3: MCP stdio/HTTP dan kartu izinnya, karyawan tanpa alat yang ditolak, skill contoh dan sendiri, delegasi dua otak berbeda, antrean, pohon tugas, semua batas delegasi, tindak lanjut rapat, memori, dan tidak adanya rekam tur. Linux/macOS.
 
 ## Membangun ulang dari source
 

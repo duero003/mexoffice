@@ -1,16 +1,21 @@
-// Verifikasi mexoffice v0.2 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
 // Skrip ini menjalankan server mexoffice dengan folder data sementara,
 // server mock untuk semua format HTTP (OpenAI, Anthropic, Gemini,
 // OpenRouter, custom dua format, Hermes, OpenClaw, adapter generik,
-// OpenBot Local scripts), dan CLI palsu untuk Claude Code, Codex, dan
-// OpenCode. Yang dibuktikan adalah jalur mexoffice-nya: kantor kosong,
-// harness utama, ganti otak per karyawan, tiga mode izin, tugas
-// berbahaya selalu tanya, memori tersimpan dan terbaca lagi, rapat
-// dengan otak berbeda, dan rekam tur yang sudah tidak ada. Akun dan
-// CLI sungguhan tetap harus dites dari tombol Tes koneksi di kantor.
+// OpenBot Local scripts), CLI palsu untuk Claude Code, Codex, dan
+// OpenCode, server MCP stdio sungguhan (program lokal kecil yang bicara
+// protokol MCP), dan endpoint MCP HTTP mock. Yang dibuktikan adalah
+// jalur mexoffice-nya: regresi v0.2 (kantor kosong, harness utama,
+// ganti otak, tiga mode izin, tugas berbahaya selalu tanya, memori,
+// rapat beda otak, rekam tur tidak ada) plus v0.3 — server MCP stdio
+// dan HTTP terpasang dan alatnya muncul, hanya karyawan yang dipasangi
+// yang bisa memakainya, skill contoh dan skill sendiri, kartu izin
+// MCP, delegasi dua otak berbeda dengan antrean dan pohon tugas,
+// batas delegasi, tindak lanjut rapat jadi tugas, dan memori delegasi.
+// Akun, CLI, dan server MCP pihak ketiga tetap harus dites dari kantor.
 
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
@@ -38,8 +43,53 @@ function scenario(prompt, who) {
   }
   if (prompt.includes("sedang rapat tim")) return `Dari sisi saya (${who}), rencananya masuk akal dan bisa dimulai.`;
   const marker = prompt.match(/Tugas dari [^\n]*:\n\n([A-Z0-9-]+)/)?.[1];
-  const toolDone = /Hasil (write_file|read_file|list_files|delete_file|run_command):|menolak aksi|Alat gagal/.test(prompt);
-  if (marker && toolDone) return `Selesai ${marker} oleh ${who}.`;
+  const toolBlock = (tool, args) =>
+    "```mexoffice-tool\n" + JSON.stringify({ tool, args, reason: "tes" }) + "\n```";
+  const idOf = (name) => prompt.match(new RegExp(`${name} \\(id: ([^,)]+)`))?.[1];
+  const rejected = prompt.match(/(?:^|\n|")Delegasi ditolak: ([^\n]+)/)?.[1];
+  if (marker && rejected) return `Selesai ${marker}: Delegasi ditolak: ${rejected}`;
+  const delegations = [...prompt.matchAll(/Hasil delegasi dari/g)].length;
+  if (marker === "TES-BATAS-SUB" && delegations <= 4) {
+    return toolBlock("delegate_task", { employeeId: idOf("Bima"), brief: "SUB-CEPAT kerjakan sepotong" });
+  }
+  if (marker && delegations) {
+    const first = prompt.match(/Hasil delegasi dari [^\n]*:\n([^\n]+)/)?.[1] || "";
+    return `Rangkuman akhir ${marker} oleh ${who}: ${first}`;
+  }
+  const delegation = {
+    "TES-DELEGASI": ["Bima", "SUB-TUGAS-BIMA kerjakan bagianmu"],
+    "TES-DELEGASI-BERBAHAYA": ["Bima", "TES-HAPUS hapus hasil.md"],
+    "TES-MELINGKAR": ["Bima", "SUB-MELINGKAR coba kembalikan ke Ayu"],
+    "SUB-MELINGKAR": ["Ayu", "SUB-BALIK ini melingkar"],
+    "TES-KEDALAMAN": ["Bima", "SUB-KEDALAMAN-1 teruskan"],
+    "SUB-KEDALAMAN-1": ["Cici", "SUB-KEDALAMAN-2 teruskan lagi"],
+    "SUB-KEDALAMAN-2": ["Ayu", "SUB-TERLALU-DALAM satu lagi"],
+    "TES-ANTREAN": ["Cici", "SUB-ANTREAN kerjakan setelah tugasmu"],
+    "TES-LAMBAT-DELEGASI": ["Ayu", "SUB-BALIK-ANTREAN ini saling menunggu"],
+  }[marker];
+  if (delegation) return toolBlock("delegate_task", { employeeId: idOf(delegation[0]), brief: delegation[1] });
+  if (marker === "TES-DELEGASI-DIRI") {
+    return toolBlock("delegate_task", {
+      employeeId: prompt.match(/Id karyawanmu: (\S+)/)?.[1],
+      brief: "SUB-DIRI untuk saya sendiri",
+    });
+  }
+  if (marker === "SUB-TUGAS-BIMA") return `Bagian Bima selesai oleh ${who}.`;
+  if (marker === "SUB-CEPAT") return `Sub cepat selesai oleh ${who}.`;
+  if (marker === "SUB-ANTREAN") return `Sub antrean selesai oleh ${who}.`;
+  if (marker === "TES-SKILL") {
+    return prompt.includes("Pisahkan fakta yang terverifikasi")
+      ? "Skill riset aktif: fakta terverifikasi terpisah dari dugaan."
+      : "Skill tidak ada.";
+  }
+  const toolDone = /Hasil [^:\n]+:|menolak aksi|Alat gagal|jadi server menolaknya/.test(prompt);
+  if (marker && toolDone) {
+    return `Selesai ${marker} oleh ${who}.` +
+      (prompt.includes("melati-mcp") ? " melati-mcp" : "") +
+      (prompt.includes("http-mcp") ? " http-mcp" : "") +
+      (prompt.includes("catatan-baru-tersimpan") ? " catatan-baru-tersimpan" : "") +
+      (prompt.includes("jadi server menolaknya") ? " Alat ditolak server." : "");
+  }
   const tools = {
     "TES-TULIS": { tool: "write_file", args: { path: "hasil.md", content: "isi dari karyawan\n" }, reason: "tes" },
     "TES-BACA": { tool: "read_file", args: { path: "hasil.md" }, reason: "tes" },
@@ -48,6 +98,10 @@ function scenario(prompt, who) {
     "TES-PUSH": { tool: "run_command", args: { command: "git", args: ["push", "origin", "main"] }, reason: "tes" },
     "TES-KELUAR": { tool: "read_file", args: { path: "../di-luar.txt" }, reason: "tes" },
     "TES-INSTALL": { tool: "run_command", args: { command: "npm", args: ["install", "sesuatu"] }, reason: "tes" },
+    "TES-MCP-BACA": { tool: "mcp:catatan-lokal:cari_catatan", args: { query: "melati" }, reason: "tes" },
+    "TES-MCP-TULIS": { tool: "mcp:catatan-lokal:catat_baru", args: { text: "catatan tes" }, reason: "tes" },
+    "TES-MCP-HAPUS": { tool: "mcp:catatan-lokal:hapus_semua", args: {}, reason: "tes" },
+    "TES-MCP-HTTP": { tool: "mcp:catatan-http:cek_http", args: { topik: "kantor" }, reason: "tes" },
   };
   if (marker && tools[marker]) {
     return "```mexoffice-tool\n" + JSON.stringify(tools[marker]) + "\n```";
@@ -71,6 +125,42 @@ const mock = createServer(async (request, response) => {
     response.writeHead(status, { "Content-Type": "application/json" });
     response.end(JSON.stringify(value));
   };
+  if (url.startsWith("/mcp-http")) {
+    if (request.headers.authorization !== "Bearer token-mcp-http-tes") return send(401, { error: "token" });
+    if (body.method === "initialize") {
+      response.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": "sesi-tes" });
+      return response.end(JSON.stringify({
+        jsonrpc: "2.0", id: body.id,
+        result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "catatan-http", version: "1.0.0" } },
+      }));
+    }
+    if (body.method === "notifications/initialized") {
+      response.writeHead(202);
+      return response.end();
+    }
+    if (body.method === "tools/list") {
+      // Sengaja text/event-stream, supaya jalur SSE-nya ikut terbukti.
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      return response.end("event: message\ndata: " + JSON.stringify({
+        jsonrpc: "2.0", id: body.id,
+        result: { tools: [{
+          name: "cek_http", description: "Mengecek catatan lewat HTTP.",
+          inputSchema: { type: "object", properties: { topik: { type: "string" } } },
+          annotations: { readOnlyHint: true },
+        }] },
+      }) + "\n\n");
+    }
+    if (body.method === "tools/call") {
+      return send(200, {
+        jsonrpc: "2.0", id: body.id,
+        result: { content: [{ type: "text", text: `http-mcp: ${body.params?.arguments?.topik || ""}` }] },
+      });
+    }
+    return send(200, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "metode tidak dikenal" } });
+  }
+  if (JSON.stringify(body).includes("TES-LAMBAT")) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
   if (url.startsWith("/openbot/")) {
     if (request.headers.authorization !== "Bearer token-openbot-tes") return send(401, { error: "token" });
     if (url === "/openbot/v1/agents") return send(200, [{ id: "agent-1", name: "Ada", routines: [] }]);
@@ -112,6 +202,47 @@ for (const name of ["claude", "codex", "opencode"]) {
   ].join("\n"));
   await chmod(file, 0o755);
 }
+// Server MCP stdio sungguhan: program lokal kecil yang bicara JSON-RPC
+// MCP di stdin/stdout, mencatat tiap alat yang benar-benar dipanggil.
+const mcpScript = path.join(binDir, "mcp-catatan.mjs");
+const mcpLog = path.join(tmp, "mcp-calls.log");
+await writeFile(mcpScript, `
+import { appendFileSync } from "node:fs";
+const tools = [
+  { name: "cari_catatan", description: "Mencari catatan tim.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] }, annotations: { readOnlyHint: true } },
+  { name: "catat_baru", description: "Menambah satu catatan.", inputSchema: { type: "object", properties: { text: { type: "string" } } }, annotations: { destructiveHint: false } },
+  { name: "hapus_semua", description: "Menghapus semua catatan.", inputSchema: { type: "object" }, annotations: { destructiveHint: true } },
+  { name: "misterius", description: "Alat tanpa keterangan keamanan.", inputSchema: { type: "object" } },
+];
+let buffer = "";
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let at;
+  while ((at = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, at).trim();
+    buffer = buffer.slice(at + 1);
+    if (!line) continue;
+    const message = JSON.parse(line);
+    if (message.id === undefined) continue;
+    let result = {};
+    if (message.method === "initialize") {
+      result = { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "catatan-lokal", version: "1.0.0" } };
+    } else if (message.method === "tools/list") {
+      result = { tools };
+    } else if (message.method === "tools/call") {
+      const { name, arguments: args = {} } = message.params;
+      if (process.env.MCP_CALL_LOG) appendFileSync(process.env.MCP_CALL_LOG, name + "\\n");
+      const text = name === "cari_catatan"
+        ? "melati-mcp env:" + (process.env.MCP_KUNCI ? "diterima" : "kosong") + " query:" + (args.query || "")
+        : name === "catat_baru" ? "catatan-baru-tersimpan: " + (args.text || "")
+        : "selesai " + name;
+      result = { content: [{ type: "text", text }] };
+    }
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");
+  }
+});
+`);
+
 const automationDir = path.join(tmp, "automation");
 await mkdir(automationDir, { recursive: true });
 await writeFile(path.join(automationDir, "url"), `${mockBase}/openbot`);
@@ -211,13 +342,15 @@ function brainDrafts() {
 }
 
 try {
-  console.log("mexoffice v0.2 — verifikasi dari data kosong");
+  console.log("mexoffice v0.3 — verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.2.0", health.version === "0.2.0");
+  check("server jalan, versi 0.3.0", health.version === "0.3.0");
   let state = await api("GET", "/api/office");
   check("kantor awal kosong", state.employees.length === 0 && state.tasks.length === 0 &&
     state.meetings.length === 0 && state.notes.length === 0 && !state.officeMemory);
   check("belum ada kartu izin", state.approvals.length === 0);
+  check("belum ada server MCP, skill contoh generik tersedia",
+    state.mcpServers.length === 0 && state.skills.length === 4 && state.skills.every((skill) => skill.example));
 
   let settings = await api("GET", "/api/settings/harness");
   check("12 jalur otak tersedia", Object.keys(settings.brains).length === 12,
@@ -342,20 +475,215 @@ try {
   state = await api("GET", "/api/office");
   check("keputusan rapat masuk memori kantor", state.officeMemory.includes("Rencana minggu ini"));
 
+  /* ---------------- v0.3: skill, MCP, delegasi ---------------- */
+
+  const saveEmployee = async (id, extra) => {
+    const e = (await api("GET", "/api/office")).employees.find((item) => item.id === id);
+    return api("PUT", `/api/employees/${id}`, {
+      name: e.name, role: e.role, jobdesk: e.jobdesk, character: e.character,
+      harnessId: e.harnessId, permissionMode: e.permissionMode, memory: e.memory,
+      workspace: e.workspace, skillIds: e.skillIds, mcpTools: e.mcpTools, ...extra,
+    });
+  };
+  const giveTask = (npcId, brief) => api("POST", "/api/tasks", { npcId, brief, playerName: "Pemilik" });
+  const c = (await add("Cici", {
+    harnessId: "gemini", permissionMode: "bebas",
+    character: { type: "library", id: "character-3" },
+  })).employee;
+
+  const MCP_SECRET = "kunci-mcp-tes-456";
+  const stdioServer = (await api("POST", "/api/mcp/servers", {
+    name: "Catatan Lokal", transport: "stdio", command: process.execPath,
+    args: [mcpScript], env: { MCP_KUNCI: MCP_SECRET, MCP_CALL_LOG: mcpLog },
+    url: "", token: "", headers: {},
+  })).server;
+  check("MCP stdio terpasang, alatnya terbaca dari servernya",
+    stdioServer.id === "catatan-lokal" && stdioServer.tools.length === 4 && !stdioServer.lastError,
+    JSON.stringify(stdioServer));
+  check("klasifikasi alat MCP: baca biasa, tulis berisiko, hapus dan tak dikenal kritis",
+    stdioServer.tools.find((t) => t.name === "cari_catatan").level === "biasa" &&
+    stdioServer.tools.find((t) => t.name === "catat_baru").level === "berisiko" &&
+    stdioServer.tools.find((t) => t.name === "hapus_semua").level === "kritis" &&
+    stdioServer.tools.find((t) => t.name === "misterius").level === "kritis");
+  const httpServer = (await api("POST", "/api/mcp/servers", {
+    name: "Catatan HTTP", transport: "http", command: "", args: [], env: {},
+    url: `${mockBase}/mcp-http`, token: "token-mcp-http-tes", headers: {},
+  })).server;
+  check("MCP HTTP terpasang lewat SSE, alatnya muncul",
+    httpServer.tools.length === 1 && httpServer.tools[0].name === "cek_http", JSON.stringify(httpServer));
+  state = await api("GET", "/api/office");
+  check("kunci dan token MCP tidak bocor ke browser",
+    !JSON.stringify(state).includes(MCP_SECRET) && !JSON.stringify(state).includes("token-mcp-http-tes"));
+
+  const customSkill = (await api("POST", "/api/skills", {
+    name: "Catatan tim",
+    description: "Mencari catatan sebelum menjawab.",
+    instructions: "Selalu sebut sumber catatan MCP yang kamu pakai, dan jangan mengarang isinya.",
+    tools: ["read_file", "mcp:catatan-lokal:cari_catatan"],
+  })).skill;
+  check("skill sendiri dibuat dengan instruksi dan alatnya",
+    customSkill.tools.includes("mcp:catatan-lokal:cari_catatan") && !customSkill.example);
+
+  await saveEmployee(a.id, {
+    permissionMode: "tanya-semua",
+    skillIds: ["contoh-riset"],
+    mcpTools: [
+      "mcp:catatan-lokal:cari_catatan", "mcp:catatan-lokal:catat_baru",
+      "mcp:catatan-lokal:hapus_semua", "mcp:catatan-http:cek_http",
+    ],
+  });
+  await saveEmployee(c.id, { skillIds: [customSkill.id], mcpTools: [] });
+  await saveEmployee(b.id, { harnessId: "codex", permissionMode: "bebas", skillIds: [], mcpTools: [] });
+
+  task = (await giveTask(a.id, "TES-SKILL periksa bahan ini")).task;
+  task = await waitTask(task.id);
+  check("skill contoh terpasang dan masuk instruksi karyawan",
+    task.result.includes("Skill riset aktif"), task.result);
+
+  task = (await giveTask(a.id, "TES-MCP-BACA cari melati")).task;
+  card = await waitCard();
+  check("tanya-semua: alat MCP minta izin dengan argumen persis",
+    card.title === "Alat MCP cari_catatan" && card.detail.includes('"query": "melati"'), JSON.stringify(card));
+  await api("POST", `/api/approvals/${card.id}`, { approved: true });
+  task = await waitTask(task.id);
+  check("alat MCP stdio benar-benar jalan setelah disetujui",
+    task.status === "selesai" && task.result.includes("melati-mcp"), task.result);
+
+  task = (await giveTask(b.id, "TES-MCP-BACA coba alat orang lain")).task;
+  task = await waitTask(task.id);
+  check("karyawan yang tidak dipasangi tidak bisa memakai alat MCP",
+    task.result.includes("Alat ditolak server") && task.result.includes("tidak dipasangkan"), task.result);
+  check("server MCP hanya dipanggil karyawan yang berhak",
+    (await readFile(mcpLog, "utf8")).trim().split("\n").filter((line) => line === "cari_catatan").length === 1);
+
+  task = (await giveTask(c.id, "TES-MCP-BACA lewat skill")).task;
+  task = await waitTask(task.id);
+  check("skill sendiri memasangkan alat MCP ke karyawannya",
+    task.status === "selesai" && task.result.includes("melati-mcp"), task.result);
+
+  await saveEmployee(a.id, { permissionMode: "tanya-berbahaya" });
+  task = (await giveTask(a.id, "TES-MCP-TULIS catat sesuatu")).task;
+  card = await waitCard();
+  check("tanya-berbahaya: alat MCP yang mengubah minta izin", card.level === "berisiko", JSON.stringify(card));
+  await api("POST", `/api/approvals/${card.id}`, { approved: true });
+  task = await waitTask(task.id);
+  check("alat MCP tulis jalan setelah disetujui", task.result.includes("catatan-baru-tersimpan"), task.result);
+
+  await saveEmployee(a.id, { permissionMode: "bebas" });
+  task = (await giveTask(a.id, "TES-MCP-HTTP cek kantor")).task;
+  task = await waitTask(task.id);
+  check("bebas: alat MCP HTTP yang hanya membaca jalan tanpa kartu",
+    task.status === "selesai" && task.result.includes("http-mcp"), task.result);
+  task = (await giveTask(a.id, "TES-MCP-HAPUS sekarang")).task;
+  card = await waitCard();
+  check("bebas pun alat MCP berbahaya selalu minta izin",
+    card.level === "kritis" && Boolean(card.criticalReason), JSON.stringify(card));
+  await api("POST", `/api/approvals/${card.id}`, { approved: false });
+  task = await waitTask(task.id);
+  check("alat MCP berbahaya yang ditolak tidak dipanggil",
+    task.result.includes("Ditolak pemilik") && !(await readFile(mcpLog, "utf8")).includes("hapus_semua"),
+    task.result);
+
+  // Delegasi dua otak berbeda: Ayu di harness utama, Bima di Codex.
+  const parent = (await giveTask(a.id, "TES-DELEGASI proyek besar dua bagian")).task;
+  const finishedParent = await waitTask(parent.id);
+  state = await api("GET", "/api/office");
+  const subtask = state.tasks.find((t) => t.parentTaskId === parent.id);
+  check("delegasi: sub-tugas masuk ke rekan dengan otaknya sendiri",
+    subtask && subtask.npcId === b.id && subtask.depth === 1 && subtask.delegatedBy === a.id &&
+    subtask.status === "selesai" && subtask.result.includes("codex"), JSON.stringify(subtask));
+  check("delegasi: hasil kembali dan dirangkum jadi hasil akhir",
+    finishedParent.status === "selesai" && finishedParent.result.includes("Rangkuman akhir") &&
+    finishedParent.result.includes("Bagian Bima selesai"), finishedParent.result);
+  check("pohon tugas: akar, induk, dan rantai tersimpan",
+    subtask.rootTaskId === parent.id && subtask.chain.join(",") === `${a.id},${b.id}`);
+  check("memori delegasi masuk karyawan terkait dan kantor",
+    state.officeMemory.includes("Delegasi Ayu → Bima") &&
+    state.employees.find((e) => e.id === a.id).memory.includes("Delegasi ke Bima") &&
+    state.employees.find((e) => e.id === b.id).memory.includes("Sub-tugas delegasi"));
+
+  // Antrean: Cici lagi kerja, sub-tugas Ayu mengantre di dia.
+  const slow = (await giveTask(c.id, "TES-LAMBAT-DELEGASI pekerjaan panjang")).task;
+  const queueParent = (await giveTask(a.id, "TES-ANTREAN minta bantuan Cici")).task;
+  const queued = await waitFor("sub-tugas mengantre", async () => {
+    const rows = (await api("GET", "/api/office")).tasks;
+    return rows.find((t) => t.parentTaskId === queueParent.id && t.status === "antrean") || null;
+  }, 5000);
+  check("sub-tugas mengantre selama karyawannya sibuk", queued.npcId === c.id);
+  const slowDone = await waitTask(slow.id);
+  check("delegasi yang saling menunggu ditolak, bukan macet",
+    slowDone.result.includes("saling menunggu"), slowDone.result);
+  const queueDone = await waitTask(queueParent.id);
+  check("antrean jalan sendiri lalu dirangkum induknya",
+    queueDone.result.includes("Sub antrean selesai"), queueDone.result);
+
+  // Delegasi tidak bisa mengelak izin berbahaya.
+  const dangerParent = (await giveTask(a.id, "TES-DELEGASI-BERBAHAYA bersihkan folder")).task;
+  card = await waitCard();
+  check("aksi berbahaya di sub-tugas tetap minta izin pemilik",
+    card.level === "kritis" && card.employeeName === "Bima", JSON.stringify(card));
+  await api("POST", `/api/approvals/${card.id}`, { approved: false });
+  const dangerDone = await waitTask(dangerParent.id);
+  state = await api("GET", "/api/office");
+  check("penolakan izin di sub-tugas tercatat dan induknya tetap selesai",
+    dangerDone.status === "selesai" &&
+    state.tasks.find((t) => t.parentTaskId === dangerParent.id).result.includes("Ditolak pemilik"));
+
+  for (const [marker, label, needle] of [
+    ["TES-DELEGASI-DIRI", "delegasi ke diri sendiri", "dirinya sendiri"],
+    ["TES-MELINGKAR", "delegasi melingkar", "melingkar"],
+    ["TES-KEDALAMAN", "batas kedalaman", "batas kedalaman delegasi"],
+  ]) {
+    task = (await giveTask(a.id, `${marker} uji batas`)).task;
+    task = await waitTask(task.id);
+    check(`${label} ditolak server`, task.result.includes(needle), task.result);
+  }
+  state = await api("GET", "/api/office");
+  const depthRoot = state.tasks.find((t) => t.brief.startsWith("TES-KEDALAMAN"));
+  check("pohon kedalaman berhenti di tingkat 2",
+    state.tasks.filter((t) => t.rootTaskId === depthRoot.id).map((t) => t.depth).sort().join(",") === "0,1,2");
+
+  task = (await giveTask(a.id, "TES-BATAS-SUB pecah terus")).task;
+  task = await waitTask(task.id);
+  state = await api("GET", "/api/office");
+  check("batas jumlah sub-tugas ditegakkan",
+    state.tasks.filter((t) => t.parentTaskId === task.id).length === 4 &&
+    task.result.includes("sudah punya 4 sub-tugas"), task.result);
+
+  // Rapat v0.2 tadi: tindak lanjutnya jadi tugas beneran, sekali saja.
+  const delegated = await api("POST", `/api/meetings/${meeting.id}/delegate`, { playerName: "Pemilik" });
+  check("tindak lanjut rapat jadi tugas delegasi",
+    delegated.tasks.length === 1 && delegated.tasks[0].source === "rapat" &&
+    delegated.tasks[0].meetingId === meeting.id, JSON.stringify(delegated));
+  await waitTask(delegated.tasks[0].id);
+  const again = await api("POST", `/api/meetings/${meeting.id}/delegate`, { playerName: "Pemilik" });
+  check("tindak lanjut yang sama tidak dijalankan dua kali",
+    again.tasks.length === 0 && again.skipped.length === 1);
+  state = await api("GET", "/api/office");
+  check("hasil tindak lanjut rapat masuk memori kantor",
+    state.officeMemory.includes("Tindak lanjut rapat oleh Ayu"));
+
   // Rekam tur sudah tidak ada.
   const bundle = await readFile(path.join(ROOT, "public", "app.js"), "utf8");
   check("rekam tur tidak ada di bundle", !bundle.includes("Rekam tur") && !bundle.includes("Mulai rekam"));
   check("src/tour.ts sudah dihapus", !(await stat(path.join(ROOT, "src", "tour.ts")).catch(() => null)));
+  check("panel skill MCP dan pohon tugas ada di bundle",
+    bundle.includes("Server MCP") && bundle.includes("Buat skill sendiri") &&
+    bundle.includes("Jalankan semua tindak lanjut") && bundle.includes("sub-tugas tingkat"));
 
   // Restart: data dan memori terbaca lagi.
   await stopOffice();
   await startOffice();
   state = await api("GET", "/api/office");
   check("setelah restart karyawan dan memori terbaca lagi",
-    state.employees.length === 2 && state.officeMemory.includes("melati-7"));
+    state.employees.length === 3 && state.officeMemory.includes("melati-7"));
+  check("setelah restart MCP, skill, dan pohon tugas terbaca lagi",
+    state.mcpServers.length === 2 && state.skills.length === 5 &&
+    state.tasks.some((t) => t.parentTaskId && t.depth === 2) &&
+    !JSON.stringify(state).includes(MCP_SECRET));
   check("harness utama tetap", state.harness.mainHarness === "openai");
 
-  console.log(`\n${passed} pemeriksaan lolos. Mock untuk akun/CLI sungguhan; jalur mexoffice-nya yang dibuktikan.`);
+  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, dan MCP HTTP mock — jalur mexoffice-nya yang dibuktikan.`);
 } finally {
   await stopOffice();
   mock.close();

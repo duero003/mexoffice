@@ -30,6 +30,72 @@ export function brainLabel(id: string): string {
   return BRAIN_OPTIONS.find((brain) => brain.id === id)?.label ?? id;
 }
 
+/** The office's own tools, standard for every employee. */
+export const BUILTIN_TOOLS = [
+  { id: "list_files", label: "Lihat folder kerja" },
+  { id: "read_file", label: "Baca file" },
+  { id: "write_file", label: "Tulis file" },
+  { id: "delete_file", label: "Hapus file" },
+  { id: "run_command", label: "Perintah terminal" },
+] as const;
+
+export type ToolLevel = "biasa" | "berisiko" | "kritis";
+
+/** One tool an installed MCP server offers, as the office classifies it. */
+export interface McpTool {
+  /** mcp:<server>:<tool> — the exact name an employee calls. */
+  key: string;
+  serverId: string;
+  serverName: string;
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations: Record<string, boolean>;
+  level: ToolLevel;
+  criticalReason: string;
+}
+
+/** An MCP server as the browser may see it: never a secret value. */
+export interface McpServer {
+  id: string;
+  name: string;
+  transport: "stdio" | "http";
+  command: string;
+  argsCount: number;
+  envKeys: string[];
+  url: string;
+  hasToken: boolean;
+  headerKeys: string[];
+  tools: McpTool[];
+  lastError: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface McpServerInput {
+  name: string;
+  transport: "stdio" | "http";
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  url: string;
+  token: string;
+  headers: Record<string, string>;
+}
+
+/** Instructions plus the tools they allow, installed per employee. */
+export interface Skill {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  /** Built-in tool ids and/or MCP tool keys. */
+  tools: string[];
+  example: boolean;
+}
+
+export type SkillInput = Omit<Skill, "id" | "example">;
+
 export type EmployeeCharacter =
   | { type: "library"; id: string }
   | { type: "upload"; imageDataUrl: string };
@@ -46,6 +112,10 @@ export interface Employee {
   permissionMode: PermissionMode | null;
   memory: string;
   workspace: string;
+  /** Skills installed for this employee. */
+  skillIds: string[];
+  /** MCP tool keys installed directly; skills can add more. */
+  mcpTools: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -59,6 +129,8 @@ export interface EmployeeInput {
   permissionMode: PermissionMode | null;
   memory: string;
   workspace: string;
+  skillIds: string[];
+  mcpTools: string[];
 }
 
 export interface Note {
@@ -72,11 +144,20 @@ export interface OfficeTask {
   id: number;
   npcId: string;
   brief: string;
-  status: "dikerjakan" | "selesai" | "gagal";
+  status: "antrean" | "dikerjakan" | "selesai" | "gagal";
   result: string | null;
   harnessId?: string;
   createdAt: string;
   completedAt: string | null;
+  /** Delegation tree: null parent is a root task. */
+  parentTaskId: number | null;
+  rootTaskId: number;
+  depth: number;
+  chain: string[];
+  delegatedBy: string | null;
+  source: "pemilik" | "delegasi" | "rapat";
+  meetingId: number | null;
+  playerName?: string;
 }
 
 export interface Meeting {
@@ -118,6 +199,8 @@ export interface OfficeData {
   tasks: OfficeTask[];
   meetings: Meeting[];
   officeMemory: string;
+  skills: Skill[];
+  mcpServers: McpServer[];
   approvals: Approval[];
   harness: HarnessStatus;
 }
@@ -241,6 +324,34 @@ export const api = {
 
   deleteMeeting: (args: { id: number }) =>
     request<{ ok: boolean }>(`/api/meetings/${args.id}`, { method: "DELETE" }),
+
+  /** Turn meeting follow-ups (all, or one employee's) into queued tasks. */
+  delegateMeeting: (args: { id: number; playerName: string; npcId?: string }) =>
+    request<{ tasks: OfficeTask[]; skipped: string[] }>(
+      `/api/meetings/${args.id}/delegate`,
+      json("POST", { playerName: args.playerName, npcId: args.npcId ?? "" }),
+    ),
+
+  addSkill: (input: SkillInput) =>
+    request<{ skill: Skill }>("/api/skills", json("POST", input)),
+
+  updateSkill: (id: string, input: SkillInput) =>
+    request<{ skill: Skill }>(`/api/skills/${encodeURIComponent(id)}`, json("PUT", input)),
+
+  deleteSkill: (id: string) =>
+    request<{ ok: boolean }>(`/api/skills/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  addMcpServer: (input: McpServerInput) =>
+    request<{ server: McpServer }>("/api/mcp/servers", json("POST", input)),
+
+  refreshMcpServer: (id: string) =>
+    request<{ server: McpServer }>(
+      `/api/mcp/servers/${encodeURIComponent(id)}/refresh`,
+      json("POST", {}),
+    ),
+
+  deleteMcpServer: (id: string) =>
+    request<{ ok: boolean }>(`/api/mcp/servers/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   getHarness: () => request<HarnessSettings>("/api/settings/harness"),
 

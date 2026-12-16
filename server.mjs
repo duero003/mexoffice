@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 
-// mexoffice v0.2 — kantor harness lokal.
+// mexoffice v0.3 — kantor harness lokal.
 //
 // Satu server lokal tanpa dependency runtime. Ia menyimpan kantor, memori,
 // dan pengaturan harness di folder data/ milik pengguna, lalu menjalankan
@@ -30,6 +30,13 @@ import { spawn } from "node:child_process";
 // punya alat bawaan mereka sendiri: mexoffice meminta mereka memakai
 // alat mexoffice dan membatasi CLI dengan flag paling ketat yang stabil,
 // tetapi izin di dalam harness itu sendiri tetap harus diatur di sana.
+//
+// v0.3 menambah kemampuan: skill (instruksi + alat yang diizinkan) dan
+// server MCP (stdio lokal atau HTTP) yang alatnya dipasangkan per
+// karyawan lewat lapisan alat yang sama, plus delegasi antar karyawan
+// dengan antrean, pohon tugas, dan batas kedalaman / jumlah / lingkaran.
+// Delegasi tidak pernah mengelak kartu izin: aksi berbahaya di sub-tugas
+// tetap berhenti dan menunggu pemilik kantor.
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -39,6 +46,13 @@ const MAX_EMPLOYEES = 8;
 const MAX_TOOL_STEPS = 12;
 const MAX_MEMORY = 12_000;
 const APPROVAL_TIMEOUT_MS = 30 * 60_000;
+const MAX_MCP_SERVERS = 12;
+const MAX_SKILLS = 40;
+/** Tugas pemilik tingkat 0; sub-tugas boleh turun dua tingkat lagi. */
+const MAX_DELEGATION_DEPTH = 2;
+const MAX_SUBTASKS_PER_TASK = 4;
+const MAX_TREE_TASKS = 12;
+const MCP_PROTOCOL_VERSION = "2025-03-26";
 
 async function loadDotEnv() {
   try {
@@ -147,6 +161,52 @@ const PRAYER_CITIES = new Set([
   "medan", "denpasar", "makassar", "balikpapan", "jayapura",
 ]);
 
+/**
+ * Skill contoh generik yang aman: hanya instruksi dan alat kantor biasa,
+ * tanpa nama orang, tanpa jobdesk bawaan, dan tanpa alat MCP. Pemilik
+ * kantor memasangnya ke karyawan yang ia pilih, atau membuat skill
+ * sendiri. Skill contoh tidak tersimpan di data dan tidak bisa diedit;
+ * salin idenya ke skill sendiri kalau mau diubah.
+ */
+const EXAMPLE_SKILLS = [
+  {
+    id: "contoh-riset",
+    name: "Riset rapi",
+    description: "Memisahkan fakta, dugaan, dan yang belum diketahui.",
+    instructions:
+      "Pisahkan fakta yang terverifikasi dari dugaan dan hal yang belum diketahui. Sebutkan dari mana tiap klaim penting berasal — file yang kamu baca, alat yang mengembalikannya, atau bahan dari pemilik kantor. Jangan pernah mengarang sumber, angka, tanggal, atau URL; kalau buktinya belum ada, katakan belum ada dan sebutkan apa yang perlu diperiksa. Tutup dengan ringkasan pendek yang bisa langsung dipakai.",
+    tools: ["list_files", "read_file"],
+    example: true,
+  },
+  {
+    id: "contoh-tulisan",
+    name: "Tulisan & naskah",
+    description: "Tulisan yang jelas, satu ide per bagian, siap dibaca.",
+    instructions:
+      "Tulis untuk pembaca yang sibuk: kalimat pertama langsung ke inti, satu ide per bagian, bahasa konkret tanpa hiasan kosong. Ikuti bahasa dan panjang yang diminta; kalau tidak disebut, tanyakan lewat hasilmu apa yang kamu asumsikan. Periksa ulang nama, angka, dan janji di tulisanmu — jangan menambah fakta yang tidak diberikan. Serahkan tulisan jadinya, bukan rencana tulisan.",
+    tools: ["read_file", "write_file"],
+    example: true,
+  },
+  {
+    id: "contoh-coding",
+    name: "Coding hati-hati",
+    description: "Baca dulu, ubah sekecil mungkin, lalu buktikan jalan.",
+    instructions:
+      "Baca file yang relevan sebelum mengubah apa pun, dan buat perubahan sekecil mungkin yang menyelesaikan tugasnya. Jangan mengganti gaya atau struktur yang tidak diminta. Setelah mengubah, jalankan pemeriksaan yang tersedia lewat alat terminal bila diizinkan, dan laporkan hasil aslinya — termasuk kalau gagal. Jangan menghapus file atau memasang paket tanpa alasan yang jelas di tugasnya.",
+    tools: ["list_files", "read_file", "write_file", "run_command"],
+    example: true,
+  },
+  {
+    id: "contoh-admin",
+    name: "Administrasi & checklist",
+    description: "Checklist, tindak lanjut, dan catatan yang tidak ada yang hilang.",
+    instructions:
+      "Ubah pekerjaan jadi checklist yang urut: apa, siapa, dan apa tandanya selesai. Tandai yang menunggu orang lain dan yang berisiko telat. Jangan mengarang tanggal, nama, atau status yang tidak ada di bahanmu; kosongkan dan tandai \"belum diisi\" supaya pemilik kantor yang melengkapi. Akhiri dengan tiga langkah berikutnya yang paling penting.",
+    tools: ["list_files", "read_file", "write_file"],
+    example: true,
+  },
+];
+
 class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -155,12 +215,14 @@ class HttpError extends Error {
 }
 
 const emptyData = () => ({
-  version: 2,
+  version: 3,
   profile: null,
   employees: [],
   notes: [],
   tasks: [],
   meetings: [],
+  /** Skill buatan pemilik kantor; skill contoh ada di EXAMPLE_SKILLS. */
+  skills: [],
   officeMemory: "",
   counters: { note: 1, task: 1, meeting: 1 },
 });
@@ -171,11 +233,17 @@ const emptyBrain = () => ({
 });
 
 const emptyConfig = () => ({
-  version: 2,
+  version: 3,
   mainHarness: "openai",
   permissionMode: "tanya-semua",
   workspaceRoot: "",
   brains: Object.fromEntries(Object.keys(BRAINS).map((id) => [id, emptyBrain()])),
+  /**
+   * Server MCP milik kantor, termasuk token / env / header-nya. Tinggal
+   * di config.json (0600, .gitignore) bersama kunci harness, dan nilai
+   * rahasianya tidak pernah dikirim balik ke browser.
+   */
+  mcpServers: [],
 });
 
 async function readJson(file, fallback) {
@@ -202,16 +270,32 @@ async function writeJson(file, value) {
 
 function normalizeData(raw) {
   const data = { ...emptyData(), ...(raw && typeof raw === "object" ? raw : {}) };
-  data.version = 2;
+  data.version = 3;
   data.employees = (Array.isArray(data.employees) ? data.employees : [])
     .slice(0, MAX_EMPLOYEES)
     .map((employee) => ({
       harnessId: null, permissionMode: null, memory: "", workspace: "",
       ...employee,
+      skillIds: Array.isArray(employee.skillIds) ? employee.skillIds.filter((id) => typeof id === "string") : [],
+      mcpTools: Array.isArray(employee.mcpTools) ? employee.mcpTools.filter((id) => typeof id === "string") : [],
     }));
   data.notes = Array.isArray(data.notes) ? data.notes : [];
-  data.tasks = Array.isArray(data.tasks) ? data.tasks : [];
+  // Tugas v0.2 adalah akar pohonnya sendiri: tanpa induk, tingkat 0.
+  data.tasks = (Array.isArray(data.tasks) ? data.tasks : []).map((task) => ({
+    parentTaskId: null, rootTaskId: task?.id ?? null, depth: 0,
+    chain: task?.npcId ? [task.npcId] : [], delegatedBy: null,
+    source: "pemilik", meetingId: null, playerName: "Pemilik",
+    ...task,
+  }));
   data.meetings = Array.isArray(data.meetings) ? data.meetings : [];
+  data.skills = (Array.isArray(data.skills) ? data.skills : [])
+    .filter((skill) => skill && typeof skill.id === "string")
+    .slice(0, MAX_SKILLS)
+    .map((skill) => ({
+      name: "", description: "", instructions: "", ...skill,
+      tools: Array.isArray(skill.tools) ? skill.tools.filter((id) => typeof id === "string") : [],
+      example: false,
+    }));
   data.officeMemory = typeof data.officeMemory === "string" ? data.officeMemory : "";
   data.counters = { note: 1, task: 1, meeting: 1, ...(data.counters || {}) };
   for (const [kind, rows] of [
@@ -232,7 +316,7 @@ function normalizeConfig(raw) {
   const config = { ...base, ...source };
   delete config.providers;
   delete config.activeProvider;
-  config.version = 2;
+  config.version = 3;
   if (!BRAINS[config.mainHarness]) {
     config.mainHarness = BRAINS[source.activeProvider] ? source.activeProvider : "openai";
   }
@@ -249,6 +333,18 @@ function normalizeConfig(raw) {
       config.brains[id].format = "openai";
     }
   }
+  config.mcpServers = (Array.isArray(source.mcpServers) ? source.mcpServers : [])
+    .filter((server) => server && typeof server.id === "string")
+    .slice(0, MAX_MCP_SERVERS)
+    .map((server) => ({
+      name: server.id, transport: "stdio", command: "", url: "", token: "",
+      lastError: "", tools: [], createdAt: "", updatedAt: "",
+      ...server,
+      args: Array.isArray(server.args) ? server.args.map((item) => String(item)) : [],
+      env: server.env && typeof server.env === "object" && !Array.isArray(server.env) ? server.env : {},
+      headers: server.headers && typeof server.headers === "object" && !Array.isArray(server.headers) ? server.headers : {},
+      tools: Array.isArray(server.tools) ? server.tools.filter((tool) => tool && typeof tool.name === "string") : [],
+    }));
   return config;
 }
 
@@ -257,7 +353,8 @@ let data = normalizeData(await readJson(DATA_FILE, emptyData));
 let config = normalizeConfig(await readJson(CONFIG_FILE, emptyConfig));
 
 // A brain call cannot survive the local server stopping, and neither can
-// a permission card somebody was waiting on. Say so plainly.
+// a permission card somebody was waiting on. Say so plainly. Tasks still
+// in the queue never started, so they simply run when the office is back.
 let interrupted = false;
 for (const task of data.tasks) {
   if (task.status === "dikerjakan") {
@@ -377,7 +474,18 @@ function validateEmployee(raw) {
     permissionMode,
     memory: cleanString(raw.memory ?? "", "Memori karyawan", { max: MAX_MEMORY }),
     workspace: cleanString(raw.workspace ?? "", "Folder kerja", { max: 500 }),
+    // Skill dan alat MCP yang dipasangkan pemilik kantor ke karyawan ini.
+    // Id yang sudah tidak ada (skill dihapus, alat hilang setelah refresh)
+    // dibuang, bukan membuat editornya macet.
+    skillIds: cleanIdList(raw.skillIds, new Set(allSkills().map((skill) => skill.id))),
+    mcpTools: cleanIdList(raw.mcpTools, new Set(mcpCatalog().map((tool) => tool.key))),
   };
+}
+
+/** A list of ids from the browser, kept to the ones that really exist. */
+function cleanIdList(value, allowed) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id) => typeof id === "string" && allowed.has(id)))];
 }
 
 /* ------------------------------------------------------------------ */
@@ -851,8 +959,8 @@ function parseToolRequest(text) {
   } catch {
     return { error: "Blok mexoffice-tool bukan JSON valid. Kirim satu blok JSON persis seperti contoh." };
   }
-  if (!isObject(parsed) || !TOOL_NAMES.has(parsed.tool)) {
-    return { error: `Alat tidak dikenal. Alat yang ada: ${[...TOOL_NAMES].join(", ")}.` };
+  if (!isObject(parsed) || typeof parsed.tool !== "string" || !parsed.tool.trim()) {
+    return { error: "Blok mexoffice-tool harus menyebut satu alat di field tool." };
   }
   return {
     tool: parsed.tool,
@@ -1057,21 +1165,508 @@ async function executeTool(employee, request, action) {
   ].filter(Boolean).join("\n\n");
 }
 
-const TOOL_INSTRUCTIONS = [
-  "Alat mexoffice yang bisa kamu pakai untuk tugas ini:",
-  '- list_files {"path":"."} — lihat isi folder kerja',
-  '- read_file {"path":"catatan.md"} — baca satu file teks',
-  '- write_file {"path":"hasil.md","content":"..."} — tulis satu file',
-  '- delete_file {"path":"lama.md"} — hapus satu file',
-  '- run_command {"command":"node","args":["--version"]} — satu perintah terminal tanpa shell, di folder kerjamu',
-  "",
-  "Kalau butuh alat, balas HANYA dengan satu blok seperti ini, tanpa teks lain:",
-  "```mexoffice-tool",
-  '{"tool":"read_file","args":{"path":"catatan.md"},"reason":"perlu isinya untuk tugas ini"}',
-  "```",
-  "Satu alat per balasan. Hasil alat (atau penolakan pemilik kantor) akan dikirim balik, lalu kamu lanjut. Pemilik kantor bisa diminta izin dulu sebelum aksi jalan; kalau ditolak, jangan coba mengakali — kerjakan yang bisa tanpa aksi itu dan katakan batasnya.",
-  "JANGAN memakai alat bawaan harness/CLI-mu sendiri untuk file, terminal, atau jaringan: semua aksi lewat alat mexoffice di atas supaya izin pemilik kantor berlaku. Kalau tugasnya cukup dijawab dengan teks, jangan pakai alat sama sekali — langsung tulis hasil lengkapnya.",
-].join("\n");
+/* ------------------------------------------------------------------ */
+/* Skill & MCP                                                         */
+/*                                                                     */
+/* Skill adalah paket instruksi + alat yang diizinkan, dipasang per    */
+/* karyawan. Alat kantor bawaan (file + terminal di folder kerja)     */
+/* adalah peralatan standar semua karyawan; alat MCP hanya terlihat   */
+/* karyawan yang memang dipasangi — langsung, atau lewat skill yang   */
+/* ia pakai — dan server menolak alat yang tidak dipasangkan, apa pun */
+/* yang diminta otak karyawan. Alat MCP melewati kartu izin yang sama:*/
+/* yang dinyatakan server hanya membaca adalah aksi biasa, yang       */
+/* dinyatakan tidak merusak berisiko, dan sisanya — termasuk yang     */
+/* tidak dinyatakan apa-apa — kritis dan selalu minta izin.           */
+/* ------------------------------------------------------------------ */
+
+function allSkills() {
+  return [...EXAMPLE_SKILLS, ...data.skills];
+}
+
+function skillsFor(employee) {
+  const wanted = new Set(employee?.skillIds || []);
+  return allSkills().filter((skill) => wanted.has(skill.id));
+}
+
+function mcpToolKey(serverId, toolName) {
+  return `mcp:${serverId}:${toolName}`;
+}
+
+/** Why an MCP tool is biasa, berisiko, or kritis. Unknown means kritis. */
+function classifyMcpTool(tool) {
+  const annotations = isObject(tool.annotations) ? tool.annotations : {};
+  const tokens = String(tool.name || "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  const first = tokens[0] || "";
+  const categories = [
+    ["menghapus atau merusak", ["delete", "remove", "destroy", "drop", "purge", "erase", "hapus", "uninstall", "terminate", "kill", "wipe"]],
+    ["mengirim atau menerbitkan ke luar", ["send", "email", "publish", "post", "push", "deploy", "upload", "share", "invite", "kirim", "terbit", "unggah", "bagikan"]],
+    ["mengeluarkan biaya atau memindah uang", ["pay", "payment", "purchase", "buy", "checkout", "transfer", "bayar", "beli"]],
+    ["menjalankan kode, perintah, atau install", ["install", "exec", "execute", "shell", "terminal", "command", "run"]],
+  ];
+  const hard = new Set(["delete", "destroy", "purge", "hapus", "uninstall", "deploy", "publish", "payment", "checkout", "wipe"]);
+  for (const [reason, words] of categories) {
+    if (words.includes(first) || tokens.some((token) => hard.has(token) && words.includes(token))) {
+      return { level: "kritis", criticalReason: `alat MCP ini ${reason}` };
+    }
+  }
+  if (annotations.destructiveHint === true) {
+    return { level: "kritis", criticalReason: "server MCP menandai alat ini merusak" };
+  }
+  if (annotations.readOnlyHint === true) return { level: "biasa", criticalReason: "" };
+  if (annotations.destructiveHint === false) return { level: "berisiko", criticalReason: "" };
+  return {
+    level: "kritis",
+    criticalReason: "server MCP tidak menyatakan alat ini hanya membaca atau tidak merusak",
+  };
+}
+
+function mcpCatalog() {
+  return config.mcpServers.flatMap((server) =>
+    (server.tools || []).map((tool) => ({
+      key: mcpToolKey(server.id, tool.name),
+      serverId: server.id,
+      serverName: server.name,
+      name: tool.name,
+      description: tool.description || "",
+      inputSchema: isObject(tool.inputSchema) ? tool.inputSchema : { type: "object" },
+      annotations: isObject(tool.annotations) ? tool.annotations : {},
+      ...classifyMcpTool(tool),
+    })),
+  );
+}
+
+/** The MCP tools this employee may see: direct ones plus their skills'. */
+function mcpToolsFor(employee) {
+  const wanted = new Set([
+    ...(employee?.mcpTools || []),
+    ...skillsFor(employee).flatMap((skill) => skill.tools || []),
+  ]);
+  return mcpCatalog().filter((tool) => wanted.has(tool.key));
+}
+
+function validateSkill(raw) {
+  if (!isObject(raw)) throw new HttpError(400, "Skill tidak valid.");
+  const allowed = new Set([...TOOL_NAMES, ...mcpCatalog().map((tool) => tool.key)]);
+  return {
+    name: cleanString(raw.name, "Nama skill", { min: 1, max: 60 }),
+    description: cleanString(raw.description ?? "", "Keterangan skill", { max: 300 }),
+    instructions: cleanString(raw.instructions, "Instruksi skill", { min: 3, max: 6000 }),
+    tools: cleanIdList(raw.tools, allowed),
+  };
+}
+
+function cleanStringMap(value, field) {
+  if (!isObject(value)) return {};
+  const entries = Object.entries(value);
+  if (entries.length > 40) throw new HttpError(400, `${field} terlalu banyak. Maksimal 40 baris.`);
+  const cleaned = {};
+  for (const [rawKey, rawValue] of entries) {
+    const key = String(rawKey).trim();
+    if (!/^[A-Za-z0-9_.-]{1,120}$/.test(key)) throw new HttpError(400, `${field} "${key}" tidak valid.`);
+    if (typeof rawValue !== "string" || rawValue.length > 2000) {
+      throw new HttpError(400, `${field} ${key} harus teks maksimal 2.000 karakter.`);
+    }
+    cleaned[key] = rawValue;
+  }
+  return cleaned;
+}
+
+function validateMcpServer(raw) {
+  if (!isObject(raw)) throw new HttpError(400, "Server MCP tidak valid.");
+  const transport = choice(raw.transport, new Set(["stdio", "http"]), "Jenis server MCP");
+  const base = {
+    name: cleanString(raw.name, "Nama server MCP", { min: 1, max: 60 }),
+    transport,
+    command: "", args: [], env: {}, url: "", token: "", headers: {},
+  };
+  if (transport === "stdio") {
+    base.command = cleanString(raw.command, "Perintah server MCP", { min: 1, max: 500 });
+    const args = Array.isArray(raw.args) ? raw.args : [];
+    if (args.length > 40 || args.some((item) => typeof item !== "string" || item.length > 1000)) {
+      throw new HttpError(400, "Argumen server MCP maksimal 40 baris, tiap baris maksimal 1.000 karakter.");
+    }
+    base.args = args;
+    base.env = cleanStringMap(raw.env, "Environment variable MCP");
+    return base;
+  }
+  base.url = validateBaseUrl(raw.url);
+  if (!base.url) throw new HttpError(400, "URL server MCP belum diisi.");
+  base.token = typeof raw.token === "string" ? raw.token.trim() : "";
+  if (base.token.length > 2000) throw new HttpError(400, "Token MCP terlalu panjang.");
+  base.headers = cleanStringMap(raw.headers, "Header MCP");
+  return base;
+}
+
+/** What the browser may see of an MCP server: never a secret value. */
+function mcpServerView(server) {
+  let url = "";
+  try {
+    const parsed = new URL(server.url || "");
+    url = `${parsed.origin}${parsed.pathname}`;
+  } catch { /* stdio, atau URL lama yang rusak */ }
+  return {
+    id: server.id,
+    name: server.name,
+    transport: server.transport,
+    command: server.transport === "stdio" ? server.command : "",
+    // Argumen bisa membawa kunci; yang ditampilkan cuma jumlahnya.
+    argsCount: (server.args || []).length,
+    envKeys: Object.keys(server.env || {}),
+    url,
+    hasToken: Boolean(server.token),
+    headerKeys: Object.keys(server.headers || {}),
+    tools: mcpCatalog().filter((tool) => tool.serverId === server.id),
+    lastError: server.lastError || "",
+    createdAt: server.createdAt || "",
+    updatedAt: server.updatedAt || "",
+  };
+}
+
+function mcpSecrets(server) {
+  return [server.token, ...Object.values(server.env || {}), ...Object.values(server.headers || {})]
+    .filter((value) => typeof value === "string" && value.length >= 4);
+}
+
+function redactSecrets(text, secrets) {
+  let safe = String(text || "");
+  for (const secret of secrets) safe = safe.split(secret).join("[kunci disembunyikan]");
+  return safe.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [disembunyikan]");
+}
+
+function mcpErrorText(error) {
+  if (typeof error?.message === "string" && error.message) return error.message;
+  return "server MCP mengembalikan error tanpa pesan";
+}
+
+const MCP_INITIALIZE = {
+  protocolVersion: MCP_PROTOCOL_VERSION,
+  capabilities: {},
+  clientInfo: { name: "mexoffice", version: "0.3.0" },
+};
+
+/**
+ * One MCP session: initialize, do the work, hang up. The server is
+ * started (stdio) or called (HTTP) only when the office needs it, so a
+ * broken MCP server never keeps the office from opening.
+ */
+async function withMcpStdio(server, work) {
+  const child = spawn(server.command, server.args || [], {
+    cwd: DATA_DIR,
+    env: { ...process.env, ...(server.env || {}) },
+    shell: process.platform === "win32",
+    windowsHide: true,
+  });
+  const pending = new Map();
+  let buffer = "";
+  let stderr = "";
+  let failure = null;
+  let nextId = 1;
+  const failAll = (error) => {
+    failure = failure || error;
+    for (const [, waiting] of pending) {
+      clearTimeout(waiting.timer);
+      waiting.reject(failure);
+    }
+    pending.clear();
+  };
+  const send = (payload) => child.stdin?.write(`${JSON.stringify(payload)}\n`);
+  child.stdout?.on("data", (chunk) => {
+    buffer += chunk;
+    let at;
+    while ((at = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, at).trim();
+      buffer = buffer.slice(at + 1);
+      if (!line) continue;
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue; // log server yang nyasar ke stdout bukan jawaban MCP
+      }
+      if (message.id !== undefined && pending.has(message.id)) {
+        const waiting = pending.get(message.id);
+        pending.delete(message.id);
+        clearTimeout(waiting.timer);
+        if (message.error) waiting.reject(new Error(mcpErrorText(message.error)));
+        else waiting.resolve(message.result ?? {});
+      } else if (message.method && message.id !== undefined) {
+        // Permintaan dari server: ping dijawab, sisanya tidak kami dukung.
+        send(message.method === "ping"
+          ? { jsonrpc: "2.0", id: message.id, result: {} }
+          : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "mexoffice tidak mendukung permintaan ini." } });
+      }
+    }
+  });
+  child.stderr?.on("data", (chunk) => { stderr = (stderr + chunk).slice(-4000); });
+  child.on("error", (error) => failAll(new Error(
+    error?.code === "ENOENT"
+      ? `perintah "${server.command}" tidak ketemu di komputer ini`
+      : error.message,
+  )));
+  child.on("close", (code) => failAll(new Error(
+    `server MCP berhenti${code === null ? "" : ` dengan kode ${code}`}${stderr.trim() ? `: ${stderr.trim().split("\n").slice(-3).join(" ")}` : ""}`,
+  )));
+  child.stdin?.on("error", () => undefined);
+  const request = (method, params = {}, timeoutMs = 30_000) => new Promise((resolve, reject) => {
+    if (failure) return reject(failure);
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`server MCP tidak menjawab ${method} dalam ${Math.round(timeoutMs / 1000)} detik`));
+    }, timeoutMs);
+    pending.set(id, { resolve, reject, timer });
+    send({ jsonrpc: "2.0", id, method, params });
+  });
+  try {
+    await request("initialize", MCP_INITIALIZE);
+    send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    return await work(request);
+  } finally {
+    child.stdin?.end();
+    child.kill("SIGTERM");
+    setTimeout(() => child.kill("SIGKILL"), 3000).unref?.();
+  }
+}
+
+async function withMcpHttp(server, work) {
+  let sessionId = "";
+  let nextId = 1;
+  const post = async (payload, timeoutMs) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(server.url, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+          ...(server.headers || {}),
+          ...(server.token ? { Authorization: `Bearer ${server.token}` } : {}),
+          ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+      sessionId = response.headers.get("mcp-session-id") || sessionId;
+      const text = await response.text();
+      if (!response.ok) {
+        throw new Error(`server MCP HTTP menolak (${response.status})${text.trim() ? `: ${text.trim().slice(0, 400)}` : ""}`);
+      }
+      return text;
+    } catch (error) {
+      if (error?.name === "AbortError") throw new Error("server MCP HTTP terlalu lama menjawab");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const messageFor = (text, id) => {
+    const trimmed = String(text || "").trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      return (Array.isArray(parsed) ? parsed : [parsed]).find((item) => item?.id === id) || null;
+    } catch { /* mungkin text/event-stream */ }
+    for (const line of trimmed.split(/\r?\n/)) {
+      if (!line.startsWith("data:")) continue;
+      try {
+        const parsed = JSON.parse(line.slice(5).trim());
+        if (parsed?.id === id) return parsed;
+      } catch { /* baris SSE lain */ }
+    }
+    return null;
+  };
+  const request = async (method, params = {}, timeoutMs = 30_000) => {
+    const id = nextId++;
+    const message = messageFor(await post({ jsonrpc: "2.0", id, method, params }, timeoutMs), id);
+    if (!message) throw new Error(`server MCP HTTP tidak mengembalikan jawaban untuk ${method}`);
+    if (message.error) throw new Error(mcpErrorText(message.error));
+    return message.result ?? {};
+  };
+  await request("initialize", MCP_INITIALIZE);
+  await post({ jsonrpc: "2.0", method: "notifications/initialized" }, 30_000).catch(() => "");
+  return work(request);
+}
+
+function withMcp(server, work) {
+  return server.transport === "http" ? withMcpHttp(server, work) : withMcpStdio(server, work);
+}
+
+function cleanMcpTool(raw) {
+  if (!isObject(raw) || typeof raw.name !== "string" || !raw.name.trim()) return null;
+  const annotations = {};
+  for (const hint of ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"]) {
+    if (typeof raw.annotations?.[hint] === "boolean") annotations[hint] = raw.annotations[hint];
+  }
+  const schema = isObject(raw.inputSchema) && JSON.stringify(raw.inputSchema).length <= 12_000
+    ? raw.inputSchema
+    : { type: "object" };
+  return {
+    name: raw.name.trim().slice(0, 128),
+    description: typeof raw.description === "string" ? raw.description.slice(0, 2000) : "",
+    inputSchema: schema,
+    annotations,
+  };
+}
+
+async function discoverMcpTools(server) {
+  return withMcp(server, async (request) => {
+    const tools = [];
+    let cursor = "";
+    for (let page = 0; page < 10; page++) {
+      const result = await request("tools/list", cursor ? { cursor } : {});
+      for (const raw of Array.isArray(result.tools) ? result.tools : []) {
+        const tool = cleanMcpTool(raw);
+        if (tool && !tools.some((item) => item.name === tool.name)) tools.push(tool);
+      }
+      cursor = typeof result.nextCursor === "string" ? result.nextCursor : "";
+      if (!cursor || tools.length >= 200) break;
+    }
+    return tools.slice(0, 200);
+  });
+}
+
+/** Ask the server for its tools again; a failure keeps the old list. */
+async function refreshMcpServer(id) {
+  const server = config.mcpServers.find((candidate) => candidate.id === id);
+  if (!server) throw new HttpError(404, "Server MCP-nya tidak ketemu.");
+  try {
+    const tools = await discoverMcpTools(server);
+    await mutateConfig((current) => {
+      const saved = current.mcpServers.find((candidate) => candidate.id === id);
+      if (!saved) return;
+      saved.tools = tools;
+      saved.lastError = "";
+      saved.updatedAt = new Date().toISOString();
+    });
+  } catch (error) {
+    const message = redactSecrets(error instanceof Error ? error.message : "tidak diketahui", mcpSecrets(server)).slice(0, 600);
+    await mutateConfig((current) => {
+      const saved = current.mcpServers.find((candidate) => candidate.id === id);
+      if (saved) saved.lastError = message;
+    }).catch(() => undefined);
+    throw new HttpError(502, `Server MCP "${server.name}" belum bisa dihubungi: ${message}`);
+  }
+  return config.mcpServers.find((candidate) => candidate.id === id);
+}
+
+function mcpResultText(result) {
+  const parts = [];
+  for (const item of Array.isArray(result?.content) ? result.content : []) {
+    if (item?.type === "text" && typeof item.text === "string") parts.push(item.text);
+    else if (item?.type === "image") parts.push(`[gambar dari alat MCP: ${item.mimeType || "image"}, tidak ditampilkan sebagai teks]`);
+    else if (item?.type === "audio") parts.push(`[audio dari alat MCP: ${item.mimeType || "audio"}, tidak ditampilkan sebagai teks]`);
+    else if (item?.type === "resource") parts.push(item.resource?.text || item.resource?.uri || "[resource MCP]");
+    else if (item?.type === "resource_link") parts.push(`${item.name || "Resource"}: ${item.uri || ""}`.trim());
+  }
+  if (result?.structuredContent !== undefined) {
+    parts.push(JSON.stringify(result.structuredContent, null, 2));
+  }
+  return parts.filter(Boolean).join("\n\n").slice(0, 60_000);
+}
+
+async function callMcpTool(tool, args) {
+  const server = config.mcpServers.find((candidate) => candidate.id === tool.serverId);
+  if (!server) throw new Error("Server MCP-nya sudah dihapus dari kantor.");
+  try {
+    const result = await withMcp(server, (request) =>
+      request("tools/call", { name: tool.name, arguments: args }, 120_000));
+    const text = mcpResultText(result);
+    if (result?.isError) throw new Error(text || "alat MCP mengembalikan error tanpa pesan");
+    return text || "(alat MCP selesai tanpa mengembalikan teks)";
+  } catch (error) {
+    throw new Error(redactSecrets(error instanceof Error ? error.message : "tidak diketahui", mcpSecrets(server)).slice(0, 1000));
+  }
+}
+
+function describeMcpAction(tool, request) {
+  const argsJson = JSON.stringify(request.args, null, 2);
+  if (argsJson.length > 20_000) {
+    return { error: "Argumen alat MCP terlalu besar untuk satu aksi (maksimal 20.000 karakter)." };
+  }
+  return {
+    level: tool.level,
+    criticalReason: tool.criticalReason,
+    title: `Alat MCP ${tool.name}`,
+    detail: [
+      `Server: ${tool.serverName} (${tool.serverId})`,
+      `Alat: ${tool.name}`,
+      tool.description ? `\n${tool.description}` : "",
+      `\nArgumen lengkap:\n${argsJson}`,
+    ].filter(Boolean).join("\n"),
+    mcpTool: tool,
+  };
+}
+
+/**
+ * The tools one employee can see on one task — office tools, the MCP
+ * tools installed for them, and delegation while the limits allow it.
+ */
+function toolInstructions(employee, task) {
+  const mcp = mcpToolsFor(employee);
+  const chain = Array.isArray(task?.chain) && task.chain.length ? task.chain : [employee.id];
+  const nameOf = (id) => data.employees.find((candidate) => candidate.id === id)?.name || "Karyawan lama";
+  const colleagues = data.employees.filter((candidate) => !chain.includes(candidate.id));
+  const depth = Number(task?.depth) || 0;
+  const lines = [
+    "Alat mexoffice yang bisa kamu pakai untuk tugas ini:",
+    '- list_files {"path":"."} — lihat isi folder kerja',
+    '- read_file {"path":"catatan.md"} — baca satu file teks',
+    '- write_file {"path":"hasil.md","content":"..."} — tulis satu file',
+    '- delete_file {"path":"lama.md"} — hapus satu file',
+    '- run_command {"command":"node","args":["--version"]} — satu perintah terminal tanpa shell, di folder kerjamu',
+  ];
+  if (mcp.length) {
+    lines.push("", "Alat MCP yang dipasangkan ke kamu (pakai nama lengkapnya persis):");
+    for (const tool of mcp) {
+      lines.push(`- ${tool.key} — [${tool.serverName}] ${tool.description || tool.name}`);
+      lines.push(`  Argumen (JSON Schema): ${JSON.stringify(tool.inputSchema).slice(0, 2000)}`);
+    }
+  } else {
+    lines.push("", "Tidak ada alat MCP yang dipasangkan ke kamu untuk tugas ini.");
+  }
+  lines.push(
+    "",
+    `Id karyawanmu: ${employee.id}`,
+    `Rantai delegasi tugas ini: ${chain.map((id) => `${nameOf(id)} (id: ${id})`).join(" → ")}`,
+  );
+  if (depth < MAX_DELEGATION_DEPTH && colleagues.length) {
+    lines.push(
+      "",
+      "Delegasi: kalau sebagian tugas ini jelas masuk jobdesk rekan lain, kamu boleh mendelegasikan sub-tugas yang berdiri sendiri ke dia. Sub-tugas masuk antreannya, hasilnya kembali ke kamu, lalu kamulah yang merangkum hasil akhir. Jangan delegasikan seluruh tugasmu begitu saja, dan jangan delegasi kalau kamu bisa menyelesaikannya sendiri dengan baik.",
+      `Batasnya ditegakkan server: kedalaman maksimal ${MAX_DELEGATION_DEPTH} (tugas ini tingkat ${depth}), maksimal ${MAX_SUBTASKS_PER_TASK} sub-tugas per tugas, tidak boleh ke diri sendiri, dan tidak boleh melingkar ke orang yang sudah ada di rantai di atas. Izin alat berbahaya di sub-tugas tetap minta izin pemilik kantor.`,
+      "Rekan yang bisa menerima delegasi darimu:",
+      ...colleagues.map((candidate) =>
+        `- ${candidate.name} (id: ${candidate.id}, ${candidate.role}): ${candidate.jobdesk.replace(/\s+/g, " ").slice(0, 300)}`),
+      "Bentuknya sama seperti alat lain:",
+      "```mexoffice-tool",
+      '{"tool":"delegate_task","args":{"employeeId":"id rekan","brief":"sub-tugas lengkap yang berdiri sendiri"},"reason":"bagian ini jobdesk dia"}',
+      "```",
+    );
+  } else {
+    lines.push(
+      "",
+      depth >= MAX_DELEGATION_DEPTH
+        ? `Delegasi tidak tersedia lagi: tugas ini sudah di batas kedalaman delegasi (${MAX_DELEGATION_DEPTH}). Selesaikan bagianmu sendiri.`
+        : "Delegasi tidak tersedia: tidak ada rekan di luar rantai tugas ini.",
+    );
+  }
+  lines.push(
+    "",
+    "Kalau butuh alat atau delegasi, balas HANYA dengan satu blok seperti ini, tanpa teks lain:",
+    "```mexoffice-tool",
+    '{"tool":"read_file","args":{"path":"catatan.md"},"reason":"perlu isinya untuk tugas ini"}',
+    "```",
+    "Satu alat per balasan. Hasilnya (atau penolakan pemilik kantor) akan dikirim balik, lalu kamu lanjut. Pemilik kantor bisa diminta izin dulu sebelum aksi jalan; kalau ditolak, jangan coba mengakali — kerjakan yang bisa tanpa aksi itu dan katakan batasnya.",
+    "JANGAN memakai alat bawaan harness/CLI-mu sendiri untuk file, terminal, jaringan, atau MCP: semua aksi lewat alat mexoffice di atas supaya izin pemilik kantor berlaku. Alat yang tidak ada di daftar di atas tidak dipasangkan ke kamu dan akan ditolak server. Kalau tugasnya cukup dijawab dengan teks, jangan pakai alat sama sekali — langsung tulis hasil lengkapnya.",
+  );
+  return lines.join("\n");
+}
 
 /* ------------------------------------------------------------------ */
 /* Karyawan, memori, tugas, rapat                                      */
@@ -1102,21 +1697,29 @@ function memoryBlock(employee) {
 }
 
 function employeeSystem(employee, playerName) {
+  const skills = skillsFor(employee);
   return [
     `Kamu adalah ${employee.name}, ${employee.role}, di kantor harness lokal milik ${playerName}. Otakmu: ${BRAINS[brainIdFor(employee)].label}. Folder kerjamu: ${workspaceFor(employee)}`,
     "",
     "Jobdesk yang ditulis pemilik kantor untukmu:",
     employee.jobdesk,
+    skills.length
+      ? [
+          "",
+          "Skill yang dipasangkan pemilik kantor ke kamu. Ikuti instruksinya saat relevan dengan pekerjaanmu:",
+          ...skills.map((skill) => `\nSkill "${skill.name}":\n${skill.instructions}`),
+        ].join("\n")
+      : "",
     "",
     "Tim kantor saat ini:",
     teamSummary(),
     memoryBlock(employee) ? `\n${memoryBlock(employee)}` : "",
     "",
     "Batas yang harus jujur:",
-    "- Aksi file dan terminal hanya lewat alat mexoffice saat mengerjakan tugas, dan pemilik kantor bisa diminta izin dulu. Aksi kritis selalu minta izin.",
-    "- Jangan mengaku sudah membaca file, membuka internet, mengirim pesan, atau mengubah aplikasi lain kalau alat mexoffice tidak benar-benar mengembalikan hasil itu.",
+    "- Aksi file, terminal, dan alat MCP hanya lewat alat mexoffice saat mengerjakan tugas, dan pemilik kantor bisa diminta izin dulu. Aksi kritis selalu minta izin, termasuk di sub-tugas delegasi.",
+    "- Kamu hanya bisa memakai alat MCP yang dipasangkan ke kamu. Jangan mengaku sudah membaca file, membuka internet, mengirim pesan, atau mengubah aplikasi lain kalau alat mexoffice tidak benar-benar mengembalikan hasil itu.",
     "- Kalau pekerjaan butuh data terkini atau akses yang tidak ada, katakan batasnya dan minta bahan yang diperlukan. Jangan mengarang fakta, angka, sumber, atau URL.",
-    "- Tetap pada jobdesk-mu. Kalau sebagian pekerjaan lebih cocok untuk rekan lain, kerjakan bagianmu dan sebutkan siapa yang cocok untuk sisanya.",
+    "- Tetap pada jobdesk-mu. Saat mengerjakan tugas, bagian yang jelas jobdesk rekan lain boleh kamu delegasikan sesuai batas di instruksi alat; di luar tugas, sebutkan siapa yang cocok untuk sisanya.",
   ].filter((line) => line !== "").join("\n");
 }
 
@@ -1125,16 +1728,273 @@ function appendMemory(current, line) {
   return next.length > MAX_MEMORY ? next.slice(next.length - MAX_MEMORY) : next;
 }
 
-async function runTask(taskId, employee, brief, playerName) {
+/* ------------------------------------------------------------------ */
+/* Antrean tugas & delegasi                                            */
+/*                                                                     */
+/* Satu karyawan mengerjakan satu tugas dalam satu waktu; sisanya      */
+/* antre. Karyawan boleh mendelegasikan sub-tugas ke rekan sesuai      */
+/* jobdesk-nya: sub-tugas masuk antrean rekan itu, hasilnya kembali    */
+/* ke yang mendelegasikan, dan dialah yang merangkum hasil akhir.      */
+/* Batasnya ditegakkan di sini, bukan cuma di prompt: kedalaman,       */
+/* jumlah sub-tugas, ukuran pohon, tidak ke diri sendiri, dan tidak    */
+/* melingkar. Kartu izin berlaku penuh di setiap tingkat.              */
+/* ------------------------------------------------------------------ */
+
+const runningEmployees = new Set();
+const taskWaiters = new Map();
+
+function addTask(current, fields) {
+  const id = current.counters.task++;
+  const task = {
+    id,
+    status: "antrean",
+    result: null,
+    createdAt: new Date().toISOString(),
+    completedAt: null,
+    parentTaskId: null,
+    rootTaskId: id,
+    depth: 0,
+    chain: [fields.npcId],
+    delegatedBy: null,
+    source: "pemilik",
+    meetingId: null,
+    ...fields,
+  };
+  current.tasks.push(task);
+  return task;
+}
+
+function waitForTask(id) {
+  const task = data.tasks.find((candidate) => candidate.id === id);
+  if (task && !["antrean", "dikerjakan"].includes(task.status)) {
+    return Promise.resolve(structuredClone(task));
+  }
+  return new Promise((resolve) => {
+    taskWaiters.set(id, [...(taskWaiters.get(id) || []), resolve]);
+  });
+}
+
+function notifyTaskDone(id) {
+  const task = data.tasks.find((candidate) => candidate.id === id);
+  const waiting = taskWaiters.get(id) || [];
+  taskWaiters.delete(id);
+  for (const resolve of waiting) resolve(task ? structuredClone(task) : null);
+}
+
+let pumping = false;
+let pumpAgain = false;
+
+/** Start every queued task whose employee is free, oldest first. */
+async function pumpTasks() {
+  if (pumping) {
+    pumpAgain = true;
+    return;
+  }
+  pumping = true;
+  try {
+    do {
+      pumpAgain = false;
+      const queued = data.tasks
+        .filter((task) => task.status === "antrean")
+        .sort((a, b) => a.id - b.id);
+      for (const task of queued) {
+        if (runningEmployees.has(task.npcId)) continue;
+        if (data.tasks.some((candidate) => candidate.npcId === task.npcId && candidate.status === "dikerjakan")) continue;
+        if (!data.employees.some((employee) => employee.id === task.npcId)) {
+          await mutateData((current) => {
+            const row = current.tasks.find((candidate) => candidate.id === task.id);
+            if (!row || row.status !== "antrean") return;
+            row.status = "gagal";
+            row.result = "Karyawannya sudah dihapus sebelum tugas ini mulai.";
+            row.completedAt = new Date().toISOString();
+          });
+          notifyTaskDone(task.id);
+          continue;
+        }
+        runningEmployees.add(task.npcId);
+        const started = await mutateData((current) => {
+          const row = current.tasks.find((candidate) => candidate.id === task.id);
+          if (!row || row.status !== "antrean") return false;
+          row.status = "dikerjakan";
+          return true;
+        });
+        if (!started) {
+          runningEmployees.delete(task.npcId);
+          continue;
+        }
+        void executeTask(task.id);
+      }
+    } while (pumpAgain);
+  } finally {
+    pumping = false;
+  }
+}
+
+async function executeTask(taskId) {
+  const task = data.tasks.find((candidate) => candidate.id === taskId);
+  const employee = data.employees.find((candidate) => candidate.id === task?.npcId);
+  try {
+    if (task && employee) await runTask(structuredClone(task), structuredClone(employee));
+  } finally {
+    if (task) runningEmployees.delete(task.npcId);
+    notifyTaskDone(taskId);
+    void pumpTasks();
+  }
+}
+
+/**
+ * One delegation attempt. Every limit is checked here, so a brain that
+ * ignores its instructions still cannot delegate in a circle, too deep,
+ * or without end — and the refusal goes back to it in plain words.
+ */
+async function delegateFrom(parent, employee, request) {
+  const refuse = (reason) => ({
+    text: `Delegasi ditolak: ${reason} Selesaikan yang bisa kamu kerjakan sendiri, atau jelaskan batasnya di hasil akhir.`,
+    action: `✕ Delegasi ditolak — ${reason}`,
+  });
+  const depth = Number(parent.depth) || 0;
+  if (depth >= MAX_DELEGATION_DEPTH) {
+    return refuse(`tugas ini sudah di batas kedalaman delegasi (${MAX_DELEGATION_DEPTH}).`);
+  }
+  const wanted = String(request.args.employeeId || request.args.npcId || "").trim();
+  const wantedName = String(request.args.employeeName || "").trim().toLowerCase();
+  const target = data.employees.find((candidate) =>
+    wanted ? candidate.id === wanted : wantedName && candidate.name.toLowerCase() === wantedName);
+  if (!target) return refuse("rekan tujuannya tidak ketemu di kantor ini.");
+  if (target.id === employee.id) return refuse("karyawan tidak bisa mendelegasikan ke dirinya sendiri.");
+  const chain = Array.isArray(parent.chain) && parent.chain.length ? parent.chain : [employee.id];
+  if (chain.includes(target.id)) {
+    return refuse(`${target.name} sudah ada di rantai tugas ini, jadi delegasi itu melingkar.`);
+  }
+  // Dua pohon tugas juga tidak boleh saling menunggu: kalau rekan itu
+  // (langsung atau berantai) sedang menunggu kamu, delegasi ini macet.
+  const waitingOn = (employeeId) => {
+    const running = data.tasks.find((task) => task.npcId === employeeId && task.status === "dikerjakan");
+    const child = running && data.tasks.find((task) =>
+      task.parentTaskId === running.id && ["antrean", "dikerjakan"].includes(task.status));
+    return child?.npcId || "";
+  };
+  for (let at = target.id, hops = 0; at && hops <= MAX_EMPLOYEES; hops++) {
+    at = waitingOn(at);
+    if (at === employee.id) {
+      return refuse(`${target.name} sedang menunggu hasil darimu, jadi delegasi ini akan saling menunggu.`);
+    }
+  }
+  const brief = typeof request.args.brief === "string" ? request.args.brief.trim() : "";
+  if (brief.length < 3) return refuse("sub-tugasnya kosong. Tulis sub-tugas yang berdiri sendiri.");
+  if (brief.length > 4000) return refuse("sub-tugasnya terlalu panjang (maksimal 4.000 karakter).");
+  try {
+    requireBrain(brainIdFor(target));
+  } catch (error) {
+    return refuse(error instanceof Error ? error.message : `otak ${target.name} belum siap.`);
+  }
+  let subtask;
+  try {
+    subtask = await mutateData((current) => {
+      const siblings = current.tasks.filter((candidate) => candidate.parentTaskId === parent.id);
+      if (siblings.length >= MAX_SUBTASKS_PER_TASK) {
+        throw new Error(`tugas ini sudah punya ${MAX_SUBTASKS_PER_TASK} sub-tugas, batasnya segitu.`);
+      }
+      const tree = current.tasks.filter((candidate) => candidate.rootTaskId === (parent.rootTaskId || parent.id));
+      if (tree.length >= MAX_TREE_TASKS) {
+        throw new Error(`pohon tugas ini sudah ${MAX_TREE_TASKS} tugas, batasnya segitu.`);
+      }
+      return addTask(current, {
+        npcId: target.id,
+        brief,
+        harnessId: brainIdFor(target),
+        playerName: parent.playerName || "Pemilik",
+        parentTaskId: parent.id,
+        rootTaskId: parent.rootTaskId || parent.id,
+        depth: depth + 1,
+        chain: [...chain, target.id],
+        delegatedBy: employee.id,
+        source: "delegasi",
+        meetingId: parent.meetingId || null,
+      });
+    });
+  } catch (error) {
+    return refuse(error instanceof Error ? error.message : "sub-tugasnya gagal dicatat.");
+  }
+  const done = waitForTask(subtask.id);
+  await pumpTasks();
+  const finished = await done;
+  const status = finished?.status || "gagal";
+  return {
+    text: [
+      `Hasil delegasi dari ${target.name} (sub-tugas #${subtask.id}, ${status === "selesai" ? "selesai" : "belum berhasil"}):`,
+      String(finished?.result || "Sub-tugasnya tidak mengembalikan hasil.").slice(0, 30_000),
+      "",
+      "Kamulah yang merangkum hasil akhir tugas induknya. Pakai hasil rekanmu apa adanya — jangan mengarang bagian yang tidak ia kerjakan, dan sebutkan kalau ada yang belum berhasil.",
+    ].join("\n"),
+    action: `${status === "selesai" ? "✓" : "✕"} Delegasi ke ${target.name} — ${brief.replace(/\s+/g, " ").slice(0, 120)} (${status === "selesai" ? "selesai" : "belum berhasil"})`,
+  };
+}
+
+/** Save one task's ending and the memories it belongs in. */
+async function finishTask(task, employee, status, result, memoryText) {
+  await mutateData((current) => {
+    const row = current.tasks.find((candidate) => candidate.id === task.id);
+    if (!row || row.status !== "dikerjakan") return;
+    row.status = status;
+    row.result = String(result).slice(0, 60_000);
+    row.completedAt = new Date().toISOString();
+    const today = new Date().toISOString().slice(0, 10);
+    const briefShort = String(task.brief || "").replace(/\s+/g, " ").slice(0, 160);
+    const firstLine = String(memoryText ?? result).split("\n").find((line) => line.trim()) || "";
+    const owner = current.employees.find((candidate) => candidate.id === employee.id);
+    if (owner) {
+      const label = task.parentTaskId ? "Sub-tugas delegasi" : task.source === "rapat" ? "Tugas rapat" : "Tugas";
+      owner.memory = appendMemory(
+        owner.memory,
+        `[${today}] ${label}: ${briefShort} → ${firstLine.slice(0, 200)}`,
+      );
+    }
+    if (task.delegatedBy) {
+      const delegator = current.employees.find((candidate) => candidate.id === task.delegatedBy);
+      if (delegator) {
+        delegator.memory = appendMemory(
+          delegator.memory,
+          `[${today}] Delegasi ke ${employee.name}: ${briefShort} → ${firstLine.slice(0, 200)}`,
+        );
+      }
+      current.officeMemory = appendMemory(
+        current.officeMemory,
+        `[${today}] Delegasi ${delegator?.name || "Karyawan lama"} → ${employee.name}: ${briefShort} → ${firstLine.slice(0, 200)}`,
+      );
+    } else if (task.source === "rapat") {
+      current.officeMemory = appendMemory(
+        current.officeMemory,
+        `[${today}] Tindak lanjut rapat oleh ${employee.name}: ${briefShort} → ${firstLine.slice(0, 200)}`,
+      );
+    }
+  });
+}
+
+async function runTask(task, employee) {
+  const taskId = task.id;
+  const brief = task.brief;
+  const playerName = task.playerName || "Pemilik";
   const brainId = brainIdFor(employee);
+  const delegator = task.delegatedBy
+    ? data.employees.find((candidate) => candidate.id === task.delegatedBy)
+    : null;
   const system = [
     employeeSystem(employee, playerName),
     "",
-    TOOL_INSTRUCTIONS,
+    toolInstructions(employee, task),
     "",
-    "Kamu sedang mengerjakan tugas dari papan tugas. Simpan hasil lengkap yang siap dipakai, bukan janji. Tulis teks polos yang rapi dibaca di HP. Ikuti bahasa yang diminta di tugas; kalau tidak disebut, pakai Bahasa Indonesia. Kalau kamu menulis file, sebutkan path-nya di hasil akhir.",
+    task.parentTaskId
+      ? `Ini sub-tugas delegasi tingkat ${task.depth} dari ${delegator?.name || "rekanmu"}. Kerjakan bagian ini saja sampai selesai; hasilmu kembali ke dia untuk dirangkum jadi hasil akhir, dan juga tersimpan di papan tugas.`
+      : "Kamu sedang mengerjakan tugas dari papan tugas.",
+    "Simpan hasil lengkap yang siap dipakai, bukan janji. Tulis teks polos yang rapi dibaca di HP. Ikuti bahasa yang diminta di tugas; kalau tidak disebut, pakai Bahasa Indonesia. Kalau kamu menulis file, sebutkan path-nya di hasil akhir.",
   ].join("\n");
-  const messages = [{ role: "user", content: `Tugas dari ${playerName}:\n\n${brief}` }];
+  const origin = task.parentTaskId
+    ? `Tugas dari ${delegator?.name || "rekanmu"} (delegasi tingkat ${task.depth}, tugas induk #${task.parentTaskId})`
+    : task.source === "rapat"
+      ? `Tugas dari rapat tim (dijalankan ${playerName})`
+      : `Tugas dari ${playerName}`;
+  const messages = [{ role: "user", content: `${origin}:\n\n${brief}` }];
   const actions = [];
   try {
     let result = "";
@@ -1151,7 +2011,7 @@ async function runTask(taskId, employee, brief, playerName) {
       if (step === MAX_TOOL_STEPS) {
         messages.push(
           { role: "assistant", content: answer },
-          { role: "user", content: "Batas langkah alat sudah habis. Tulis hasil akhir sekarang dengan apa yang sudah kamu punya, tanpa alat lagi." },
+          { role: "user", content: "Batas langkah alat sudah habis. Tulis hasil akhir sekarang dengan apa yang sudah kamu punya, tanpa alat atau delegasi lagi." },
         );
         result = await callBrain({
           brainId, system, messages,
@@ -1162,64 +2022,59 @@ async function runTask(taskId, employee, brief, playerName) {
       let toolResult;
       if (request.error) {
         toolResult = `Alat tidak jalan: ${request.error}`;
+      } else if (request.tool === "delegate_task") {
+        const outcome = await delegateFrom(task, employee, request);
+        actions.push(outcome.action);
+        toolResult = outcome.text;
       } else {
-        const action = describeAction(employee, request);
-        if (action.error) {
-          toolResult = `Alat tidak jalan: ${action.error}`;
+        const mcpTool = mcpToolsFor(employee).find((tool) => tool.key === request.tool);
+        if (!TOOL_NAMES.has(request.tool) && !mcpTool) {
+          actions.push(`✕ Alat tidak dipasangkan: ${String(request.tool).slice(0, 120)}`);
+          toolResult = `Alat "${request.tool}" tidak dipasangkan ke kamu, jadi server menolaknya. Pakai hanya alat di daftarmu, atau selesaikan tugasnya tanpa alat itu dan katakan batasnya.`;
         } else {
-          let approved = true;
-          let note = "";
-          if (needsApproval(employee, action.level)) {
-            const decision = await requestApproval(taskId, employee, request, action);
-            approved = decision.approved;
-            note = decision.note || "";
-          }
-          if (!approved) {
-            actions.push(`✕ Ditolak pemilik: ${action.title} — ${action.detail.split("\n")[0]}`);
-            toolResult = `Pemilik kantor menolak aksi ini${note ? ` (${note})` : ""}. Aksi tidak dijalankan. Lanjut tanpa aksi itu, atau jelaskan di hasil akhir kenapa tugasnya berhenti di sini.`;
+          const action = mcpTool ? describeMcpAction(mcpTool, request) : describeAction(employee, request);
+          if (action.error) {
+            toolResult = `Alat tidak jalan: ${action.error}`;
           } else {
-            try {
-              const output = await executeTool(employee, request, action);
-              actions.push(`✓ ${action.title} — ${action.detail.split("\n")[0]}`);
-              toolResult = `Hasil ${request.tool}:\n${output}`;
-            } catch (error) {
-              actions.push(`✕ Gagal: ${action.title} — ${action.detail.split("\n")[0]}`);
-              toolResult = `Alat gagal: ${error instanceof Error ? error.message : "tidak diketahui"}`;
+            let approved = true;
+            let note = "";
+            if (needsApproval(employee, action.level)) {
+              const decision = await requestApproval(taskId, employee, request, action);
+              approved = decision.approved;
+              note = decision.note || "";
+            }
+            if (!approved) {
+              actions.push(`✕ Ditolak pemilik: ${action.title} — ${action.detail.split("\n")[0]}`);
+              toolResult = `Pemilik kantor menolak aksi ini${note ? ` (${note})` : ""}. Aksi tidak dijalankan. Lanjut tanpa aksi itu, atau jelaskan di hasil akhir kenapa tugasnya berhenti di sini.`;
+            } else {
+              try {
+                const output = mcpTool
+                  ? await callMcpTool(mcpTool, request.args)
+                  : await executeTool(employee, request, action);
+                actions.push(`✓ ${action.title} — ${action.detail.split("\n")[0]}`);
+                toolResult = `Hasil ${request.tool}:\n${output}`;
+              } catch (error) {
+                actions.push(`✕ Gagal: ${action.title} — ${action.detail.split("\n")[0]}`);
+                toolResult = `Alat gagal: ${error instanceof Error ? error.message : "tidak diketahui"}`;
+              }
             }
           }
         }
       }
       messages.push(
         { role: "assistant", content: answer },
-        { role: "user", content: `${toolResult}\n\nLanjut. Pakai satu alat lagi kalau memang perlu, atau tulis hasil akhir lengkapnya.` },
+        { role: "user", content: `${toolResult}\n\nLanjut. Pakai satu alat atau delegasi lagi kalau memang perlu, atau tulis hasil akhir lengkapnya.` },
       );
     }
     const full = actions.length
-      ? `${result}\n\n— Aksi alat di tugas ini:\n${actions.join("\n")}`
+      ? `${result}\n\n— Aksi alat dan delegasi di tugas ini:\n${actions.join("\n")}`
       : result;
-    await mutateData((current) => {
-      const task = current.tasks.find((candidate) => candidate.id === taskId);
-      if (!task || task.status !== "dikerjakan") return;
-      task.status = "selesai";
-      task.result = full.slice(0, 60_000);
-      task.completedAt = new Date().toISOString();
-      const owner = current.employees.find((candidate) => candidate.id === employee.id);
-      if (owner) {
-        const firstLine = result.split("\n").find((line) => line.trim()) || "";
-        owner.memory = appendMemory(
-          owner.memory,
-          `[${new Date().toISOString().slice(0, 10)}] Tugas: ${brief.replace(/\s+/g, " ").slice(0, 160)} → ${firstLine.slice(0, 200)}`,
-        );
-      }
-    });
+    await finishTask(task, employee, "selesai", full, result);
   } catch (error) {
-    await mutateData((current) => {
-      const task = current.tasks.find((candidate) => candidate.id === taskId);
-      if (!task || task.status !== "dikerjakan") return;
-      task.status = "gagal";
-      task.result = error instanceof Error ? error.message : "Harness-nya gagal menjawab.";
-      task.completedAt = new Date().toISOString();
-    }).catch(() => undefined);
+    await finishTask(
+      task, employee, "gagal",
+      error instanceof Error ? error.message : "Harness-nya gagal menjawab.",
+    ).catch(() => undefined);
   }
 }
 
@@ -1404,7 +2259,7 @@ async function handleApi(request, response, url) {
   const body = method === "POST" || method === "PUT" ? await readBody(request) : {};
 
   if (method === "GET" && pathname === "/api/health") {
-    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.2.0" });
+    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.0" });
   }
 
   if (method === "GET" && pathname === "/api/office") {
@@ -1412,8 +2267,10 @@ async function handleApi(request, response, url) {
       profile: data.profile,
       employees: data.employees,
       notes: [...data.notes].sort((a, b) => a.id - b.id),
-      tasks: [...data.tasks].sort((a, b) => b.id - a.id).slice(0, 100),
+      tasks: [...data.tasks].sort((a, b) => b.id - a.id).slice(0, 200),
       meetings: [...data.meetings].sort((a, b) => b.id - a.id).slice(0, 50),
+      skills: allSkills(),
+      mcpServers: config.mcpServers.map(mcpServerView),
       officeMemory: data.officeMemory,
       approvals: approvalList(),
       harness: harnessStatus(),
@@ -1512,6 +2369,94 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, { ok: true });
   }
 
+  if (method === "POST" && pathname === "/api/skills") {
+    const input = validateSkill(body);
+    const skill = await mutateData((current) => {
+      if (current.skills.length >= MAX_SKILLS) {
+        throw new HttpError(400, `Kantor ini menyimpan maksimal ${MAX_SKILLS} skill sendiri.`);
+      }
+      const created = { id: randomUUID(), ...input, example: false };
+      current.skills.push(created);
+      return created;
+    });
+    return sendJson(response, 201, { skill });
+  }
+
+  const skillMatch = pathname.match(/^\/api\/skills\/([^/]+)$/);
+  if (skillMatch && method === "PUT") {
+    const id = decodeURIComponent(skillMatch[1]);
+    const input = validateSkill(body);
+    const skill = await mutateData((current) => {
+      const existing = current.skills.find((candidate) => candidate.id === id);
+      if (!existing) throw new HttpError(404, "Skill sendiri itu tidak ketemu. Skill contoh tidak bisa diedit.");
+      Object.assign(existing, input);
+      return existing;
+    });
+    return sendJson(response, 200, { skill });
+  }
+  if (skillMatch && method === "DELETE") {
+    const id = decodeURIComponent(skillMatch[1]);
+    await mutateData((current) => {
+      const before = current.skills.length;
+      current.skills = current.skills.filter((skill) => skill.id !== id);
+      if (current.skills.length === before) {
+        throw new HttpError(404, "Skill sendiri itu tidak ketemu. Skill contoh tidak bisa dihapus.");
+      }
+      for (const employee of current.employees) {
+        employee.skillIds = (employee.skillIds || []).filter((skillId) => skillId !== id);
+      }
+    });
+    return sendJson(response, 200, { ok: true });
+  }
+
+  if (method === "POST" && pathname === "/api/mcp/servers") {
+    const input = validateMcpServer(body);
+    const created = await mutateConfig((current) => {
+      if (current.mcpServers.length >= MAX_MCP_SERVERS) {
+        throw new HttpError(400, `Kantor ini menampung maksimal ${MAX_MCP_SERVERS} server MCP.`);
+      }
+      const slug = input.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "").slice(0, 32) || "mcp";
+      let id = slug;
+      for (let n = 2; current.mcpServers.some((server) => server.id === id); n++) id = `${slug}-${n}`;
+      const now = new Date().toISOString();
+      const server = { id, ...input, tools: [], lastError: "", createdAt: now, updatedAt: now };
+      current.mcpServers.push(server);
+      return server;
+    });
+    // Pasang lalu langsung tanya alatnya. Kalau servernya belum bisa
+    // dihubungi, pengaturannya tetap tersimpan dengan alasannya, supaya
+    // pemilik bisa memperbaikinya dan menekan Lihat alat lagi.
+    await refreshMcpServer(created.id).catch(() => undefined);
+    const saved = config.mcpServers.find((server) => server.id === created.id);
+    return sendJson(response, 201, { server: mcpServerView(saved) });
+  }
+
+  const mcpRefreshMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)\/refresh$/);
+  if (mcpRefreshMatch && method === "POST") {
+    const server = await refreshMcpServer(decodeURIComponent(mcpRefreshMatch[1]));
+    return sendJson(response, 200, { server: mcpServerView(server) });
+  }
+
+  const mcpMatch = pathname.match(/^\/api\/mcp\/servers\/([^/]+)$/);
+  if (mcpMatch && method === "DELETE") {
+    const id = decodeURIComponent(mcpMatch[1]);
+    await mutateConfig((current) => {
+      const before = current.mcpServers.length;
+      current.mcpServers = current.mcpServers.filter((server) => server.id !== id);
+      if (current.mcpServers.length === before) throw new HttpError(404, "Server MCP-nya tidak ketemu.");
+    });
+    await mutateData((current) => {
+      for (const employee of current.employees) {
+        employee.mcpTools = (employee.mcpTools || []).filter((key) => !key.startsWith(`mcp:${id}:`));
+      }
+      for (const skill of current.skills) {
+        skill.tools = (skill.tools || []).filter((key) => !key.startsWith(`mcp:${id}:`));
+      }
+    });
+    return sendJson(response, 200, { ok: true });
+  }
+
   if (method === "POST" && pathname === "/api/chat") {
     const employee = employeeById(cleanString(body.npcId, "Karyawan", { min: 1, max: 100 }));
     const message = cleanString(body.message, "Pesan", { min: 1, max: 1000 });
@@ -1533,7 +2478,7 @@ async function handleApi(request, response, url) {
         activity ? `Saat ini kamu lagi: ${activity}.` : "",
         room ? `${playerName} sedang berada di ${room}.` : "",
         "",
-        "Ini obrolan singkat di kantor, tanpa alat. Jawab isi pesannya secara konkret dalam 1-3 kalimat, maksimal sekitar 55 kata, tanpa markdown. Ikuti bahasa pengguna. Kalau dia meminta pekerjaan yang perlu file, terminal, atau hasil lengkap, arahkan untuk mengirimnya lewat tombol Tugas dan memilih namamu — di sana kamu punya alat mexoffice dengan kartu izin.",
+        "Ini obrolan singkat di kantor, tanpa alat. Jawab isi pesannya secara konkret dalam 1-3 kalimat, maksimal sekitar 55 kata, tanpa markdown. Ikuti bahasa pengguna. Kalau dia meminta pekerjaan yang perlu file, terminal, atau hasil lengkap, arahkan untuk mengirimnya lewat tombol Tugas dan memilih namamu — di sana kamu punya alat mexoffice, alat MCP yang dipasangkan ke kamu, dan delegasi ke rekan, semuanya dengan kartu izin.",
       ].filter(Boolean).join("\n"),
       messages: [...history, { role: "user", content: message }],
       maxTokens: 600, timeoutMs: 180_000, cwd: workspaceFor(employee),
@@ -1547,23 +2492,18 @@ async function handleApi(request, response, url) {
     const playerName = cleanString(body.playerName || "Pemilik", "Nama pemilik", { min: 1, max: 40 });
     requireBrain(brainIdFor(employee));
     const task = await mutateData((current) => {
-      if (current.tasks.some((candidate) => candidate.npcId === employee.id && candidate.status === "dikerjakan")) {
-        throw new HttpError(409, `${employee.name} lagi mengerjakan tugas lain. Tunggu selesai dulu ya.`);
+      if (current.tasks.some((candidate) =>
+        candidate.npcId === employee.id && ["antrean", "dikerjakan"].includes(candidate.status))) {
+        throw new HttpError(409, `${employee.name} lagi mengerjakan atau mengantre tugas lain. Tunggu selesai dulu ya.`);
       }
-      const created = {
-        id: current.counters.task++,
+      return addTask(current, {
         npcId: employee.id,
         brief,
-        status: "dikerjakan",
-        result: null,
         harnessId: brainIdFor(employee),
-        createdAt: new Date().toISOString(),
-        completedAt: null,
-      };
-      current.tasks.push(created);
-      return created;
+        playerName,
+      });
     });
-    void runTask(task.id, structuredClone(employee), brief, playerName);
+    await pumpTasks();
     return sendJson(response, 201, { task });
   }
 
@@ -1571,7 +2511,21 @@ async function handleApi(request, response, url) {
   if (taskMatch && method === "DELETE") {
     const id = Number(taskMatch[1]);
     await mutateData((current) => {
-      current.tasks = current.tasks.filter((task) => task.id !== id);
+      // Satu pohon dihapus utuh, dan tidak ada yang dihapus selagi jalan.
+      const doomed = new Set([id]);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const task of current.tasks) {
+          if (task.parentTaskId && doomed.has(task.parentTaskId) && !doomed.has(task.id)) {
+            doomed.add(task.id);
+            grew = true;
+          }
+        }
+      }
+      if (current.tasks.some((task) => doomed.has(task.id) && ["antrean", "dikerjakan"].includes(task.status))) {
+        throw new HttpError(409, "Tugas ini atau sub-tugasnya masih jalan atau mengantre. Tunggu selesai dulu ya.");
+      }
+      current.tasks = current.tasks.filter((task) => !doomed.has(task.id));
     });
     return sendJson(response, 200, { ok: true });
   }
@@ -1604,6 +2558,51 @@ async function handleApi(request, response, url) {
       current.meetings = current.meetings.filter((meeting) => meeting.id !== id);
     });
     return sendJson(response, 200, { ok: true });
+  }
+
+  const meetingDelegateMatch = pathname.match(/^\/api\/meetings\/(\d+)\/delegate$/);
+  if (meetingDelegateMatch && method === "POST") {
+    const meeting = data.meetings.find((candidate) => candidate.id === Number(meetingDelegateMatch[1]));
+    if (!meeting) throw new HttpError(404, "Rapatnya tidak ketemu.");
+    const playerName = cleanString(body.playerName || "Pemilik", "Nama pemilik", { min: 1, max: 40 });
+    const only = typeof body.npcId === "string" && body.npcId ? body.npcId : "";
+    const followups = (meeting.followups || []).filter((item) => !only || item.npcId === only);
+    if (!followups.length) throw new HttpError(400, "Rapat ini tidak punya tindak lanjut untuk dijalankan.");
+    const created = [];
+    const skipped = [];
+    await mutateData((current) => {
+      for (const followup of followups) {
+        const employee = current.employees.find((candidate) => candidate.id === followup.npcId);
+        if (!employee) {
+          skipped.push("Karyawan tindak lanjutnya sudah dihapus.");
+          continue;
+        }
+        const already = current.tasks.some((task) =>
+          task.meetingId === meeting.id && task.npcId === employee.id && !task.parentTaskId &&
+          ["antrean", "dikerjakan", "selesai"].includes(task.status));
+        if (already) {
+          skipped.push(`Tindak lanjut ${employee.name} sudah pernah dijalankan.`);
+          continue;
+        }
+        try {
+          requireBrain(brainIdFor(employee));
+        } catch (error) {
+          skipped.push(error instanceof Error ? error.message : `Otak ${employee.name} belum siap.`);
+          continue;
+        }
+        // Karyawan yang lagi sibuk tetap dapat tugasnya: antre, bukan ditolak.
+        created.push(addTask(current, {
+          npcId: employee.id,
+          brief: followup.task,
+          harnessId: brainIdFor(employee),
+          playerName,
+          source: "rapat",
+          meetingId: meeting.id,
+        }));
+      }
+    });
+    await pumpTasks();
+    return sendJson(response, 201, { tasks: created, skipped });
   }
 
   if (method === "GET" && pathname === "/api/settings/harness") {
@@ -1708,8 +2707,11 @@ const server = createServer(async (request, response) => {
   }
 });
 
+// Tugas yang masih antre sebelum server berhenti lanjut dari antreannya.
+void pumpTasks();
+
 server.listen(PORT, HOST, () => {
-  console.log(`mexoffice v0.2.0 — kantor harness jalan di http://${HOST}:${PORT}`);
+  console.log(`mexoffice v0.3.0 — kantor harness jalan di http://${HOST}:${PORT}`);
   console.log(`Data lokal: ${DATA_DIR}`);
   console.log("Tekan Ctrl+C untuk berhenti.");
 });

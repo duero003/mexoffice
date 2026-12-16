@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { OneScreen } from "./layout";
 import {
   BRAIN_OPTIONS,
+  BUILTIN_TOOLS,
   PERMISSION_OPTIONS,
   api,
   brainLabel,
@@ -20,11 +21,15 @@ import {
   type EmployeeInput,
   type HarnessSettings,
   type HarnessStatus,
+  type McpServer,
+  type McpTool,
   type Meeting,
   type Note,
   type NoteColor,
   type OfficeTask,
   type PermissionMode,
+  type Skill,
+  type ToolLevel,
 } from "./api";
 import {
   CHARACTER_LIBRARY,
@@ -209,6 +214,37 @@ function Avatar({ look, bg, className = "" }: { look: Appearance; bg: string; cl
   return <canvas ref={ref} width={168} height={196} className={className} aria-hidden="true" />;
 }
 
+/** MCP tools an employee really has: direct ones plus their skills'. */
+function effectiveMcpTools(employee: Employee, skills: Skill[], servers: McpServer[]): McpTool[] {
+  const wanted = new Set([
+    ...employee.mcpTools,
+    ...skills.filter((skill) => employee.skillIds.includes(skill.id)).flatMap((skill) => skill.tools),
+  ]);
+  return servers.flatMap((server) => server.tools).filter((tool) => wanted.has(tool.key));
+}
+
+const TOOL_LEVEL_LABEL: Record<ToolLevel, string> = {
+  biasa: "hanya membaca",
+  berisiko: "mengubah sesuatu",
+  kritis: "berbahaya — selalu tanya",
+};
+
+function ToolLevelBadge({ level }: { level: ToolLevel }) {
+  return (
+    <span
+      className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+        level === "kritis"
+          ? "bg-[#c2543a] text-white"
+          : level === "berisiko"
+            ? "bg-[#f2c14e] text-[#2b2119]"
+            : "bg-[#4caf7d] text-white"
+      }`}
+    >
+      {TOOL_LEVEL_LABEL[level]}
+    </span>
+  );
+}
+
 export function App() {
   const queryClient = useQueryClient();
   const office = useQuery({
@@ -217,7 +253,7 @@ export function App() {
     // While somebody is working — or parked on a permission card — keep
     // an eye out, so the card appears while they are still waiting.
     refetchInterval: (query) =>
-      query.state.data?.tasks.some((t) => t.status === "dikerjakan") ||
+      query.state.data?.tasks.some((t) => t.status === "dikerjakan" || t.status === "antrean") ||
       (query.state.data?.approvals.length ?? 0) > 0
         ? 2000
         : false,
@@ -279,7 +315,9 @@ export function App() {
   const tasks = office.data?.tasks ?? [];
   const meetings = office.data?.meetings ?? [];
   const approvals = office.data?.approvals ?? [];
-  const runningTasks = tasks.filter((t) => t.status === "dikerjakan");
+  const skills = office.data?.skills ?? [];
+  const mcpServers = office.data?.mcpServers ?? [];
+  const runningTasks = tasks.filter((t) => t.status === "dikerjakan" || t.status === "antrean");
   const ready = Boolean(office.data);
   const openAddEmployee = () => {
     setEditingEmployee(null);
@@ -1158,6 +1196,35 @@ export function App() {
                     {employee.memory.trim() ? " · punya memori" : ""}
                   </p>
                   <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-[13px] leading-snug text-[var(--dim)]">{npc.jobdesk}</p>
+                  {(() => {
+                    const ownSkills = skills.filter((skill) => employee.skillIds.includes(skill.id));
+                    const ownTools = effectiveMcpTools(employee, skills, mcpServers);
+                    return (
+                      <div className="mt-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
+                          Skill &amp; alat
+                        </p>
+                        {ownSkills.length || ownTools.length ? (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {ownSkills.map((skill) => (
+                              <span key={skill.id} className="rounded-full bg-[#62d7e8]/30 px-2 py-0.5 text-[11px] font-bold text-[var(--text)]">
+                                {skill.name}
+                              </span>
+                            ))}
+                            {ownTools.map((tool) => (
+                              <span key={tool.key} className="font-game rounded-full bg-[var(--chip)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--text)]">
+                                {tool.serverName}: {tool.name}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="mt-0.5 text-[12px] font-semibold text-[var(--dim)]">
+                            Alat kantor saja. Pasang skill atau alat MCP dari Edit.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {deletingEmployeeId === npc.id ? (
                     <div className="mt-2 rounded-2xl bg-[#c2543a]/12 p-2.5">
                       <p className="text-[12.5px] font-semibold leading-snug text-[var(--text)]">
@@ -1308,6 +1375,8 @@ export function App() {
             key={editingEmployee?.id ?? "karyawan-baru"}
             initial={editingEmployee}
             mainLabel={provider.label}
+            skills={skills}
+            mcpServers={mcpServers}
             onCancel={() => setPanel("tim")}
             onSaved={(employee, created) => {
               invalidate();
@@ -1325,8 +1394,15 @@ export function App() {
       )}
 
       {panel === "harness" && (
-        <Sheet title="Harness & memori" onClose={() => setPanel(null)}>
+        <Sheet title="Harness, skill & MCP" onClose={() => setPanel(null)}>
           <HarnessSettingsPanel onChanged={invalidate} showToast={showToast} />
+          <AbilitiesPanel
+            employees={employees}
+            skills={skills}
+            mcpServers={mcpServers}
+            onChanged={invalidate}
+            showToast={showToast}
+          />
         </Sheet>
       )}
 
@@ -1872,7 +1948,26 @@ function TasksBoard({
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const npc = employees.find((n) => n.id === selectedId) ?? employees[0];
-  const busyTask = npc ? tasks.find((t) => t.npcId === npc.id && t.status === "dikerjakan") : undefined;
+  const busyTask = npc
+    ? tasks.find((t) => t.npcId === npc.id && (t.status === "dikerjakan" || t.status === "antrean"))
+    : undefined;
+  // Pohon tugas: induk dulu, sub-tugasnya menjorok di bawahnya.
+  const orderedTasks = (() => {
+    const ids = new Set(tasks.map((t) => t.id));
+    const children = new Map<number, Task[]>();
+    for (const task of tasks) {
+      if (task.parentTaskId && ids.has(task.parentTaskId)) {
+        children.set(task.parentTaskId, [...(children.get(task.parentTaskId) ?? []), task]);
+      }
+    }
+    const flat: Task[] = [];
+    const walk = (task: Task) => {
+      flat.push(task);
+      for (const child of [...(children.get(task.id) ?? [])].sort((a, b) => a.id - b.id)) walk(child);
+    };
+    for (const root of tasks.filter((t) => !t.parentTaskId || !ids.has(t.parentTaskId))) walk(root);
+    return flat;
+  })();
 
   const assign = useMutation({
     mutationFn: () => {
@@ -1895,7 +1990,7 @@ function TasksBoard({
   return (
     <div>
       <p className="text-sm text-[var(--dim)]">
-        Kasih kerjaan sesuai jobdesk yang kamu tulis. Karyawan kerja dengan otaknya sendiri dan bisa memakai alat mexoffice — baca dan tulis file di folder kerjanya, jalankan perintah — sesuai mode izinmu. Tugas berbahaya selalu minta izin dulu lewat kartu izin.
+        Kasih kerjaan sesuai jobdesk yang kamu tulis. Karyawan kerja dengan otaknya sendiri, bisa memakai alat mexoffice dan alat MCP yang dipasangkan ke dia, dan boleh mendelegasikan bagian yang jobdesk rekan lain — sub-tugasnya antre di rekan itu, hasilnya kembali untuk dirangkum, dan pohon tugasnya kelihatan di bawah. Tugas berbahaya selalu minta izin dulu lewat kartu izin, di tingkat mana pun.
       </p>
       <ProviderNotice provider={provider} onOpenProvider={onOpenProvider} />
 
@@ -1918,7 +2013,7 @@ function TasksBoard({
         <>
           <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
             {employees.map((n) => {
-              const busy = tasks.some((t) => t.npcId === n.id && t.status === "dikerjakan");
+              const busy = tasks.some((t) => t.npcId === n.id && (t.status === "dikerjakan" || t.status === "antrean"));
               return (
                 <button
                   key={n.id}
@@ -2006,7 +2101,7 @@ function TasksBoard({
         Papan tugas
         {tasks.length > 0 && (
           <span className="ml-2 text-[12.5px] font-semibold text-[var(--dim)]">
-            {tasks.filter((t) => t.status === "dikerjakan").length} dikerjakan · {tasks.filter((t) => t.status === "selesai").length} selesai
+            {tasks.filter((t) => t.status === "dikerjakan").length} dikerjakan · {tasks.filter((t) => t.status === "antrean").length} antre · {tasks.filter((t) => t.status === "selesai").length} selesai
           </span>
         )}
       </h3>
@@ -2020,13 +2115,19 @@ function TasksBoard({
         </div>
       ) : (
         <ul className="mt-2.5 grid gap-2.5">
-          {tasks.map((task) => {
+          {orderedTasks.map((task) => {
             const owner = employees.find((n) => n.id === task.npcId);
+            const delegator = task.delegatedBy ? employees.find((n) => n.id === task.delegatedBy) : undefined;
+            const subtasks = tasks.filter((t) => t.parentTaskId === task.id).length;
             const open = expanded.has(task.id);
             const result = task.result ?? "";
             const long = result.length > 420;
             return (
-              <li key={task.id} className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+              <li
+                key={task.id}
+                style={{ marginLeft: `${Math.min(task.depth, 2) * 18}px` }}
+                className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
+              >
                 <div className="flex items-center gap-2.5">
                   {owner && <Avatar look={owner.look} bg={avatarBg(owner.id)} className="h-11 w-10 shrink-0 rounded-xl" />}
                   <div className="min-w-0 flex-1">
@@ -2036,18 +2137,38 @@ function TasksBoard({
                     <p className="text-[11.5px] font-semibold text-[var(--dim)]">
                       {taskTime(task.createdAt)}{task.completedAt && task.status === "selesai" ? ` → selesai ${taskTime(task.completedAt)}` : ""}
                     </p>
+                    {(task.parentTaskId || task.source === "rapat" || subtasks > 0) && (
+                      <p className="mt-0.5 flex flex-wrap gap-1">
+                        {task.parentTaskId ? (
+                          <span className="rounded-full bg-[#62d7e8]/30 px-2 py-0.5 text-[10.5px] font-bold text-[var(--text)]">
+                            ↳ sub-tugas tingkat {task.depth} dari {delegator?.name ?? "rekan"} · induk #{task.parentTaskId}
+                          </span>
+                        ) : task.source === "rapat" ? (
+                          <span className="rounded-full bg-[#62d7e8]/30 px-2 py-0.5 text-[10.5px] font-bold text-[var(--text)]">
+                            tindak lanjut rapat
+                          </span>
+                        ) : null}
+                        {subtasks > 0 && (
+                          <span className="rounded-full bg-[var(--chip)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--text)]">
+                            {subtasks} sub-tugas di bawah
+                          </span>
+                        )}
+                      </p>
+                    )}
                   </div>
                   <span
                     className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-bold ${
                       task.status === "dikerjakan"
                         ? "bg-[#62d7e8] text-[#2b2119]"
-                        : task.status === "selesai"
-                          ? "bg-[#4caf7d] text-white"
-                          : "bg-[#c2543a] text-white"
+                        : task.status === "antrean"
+                          ? "bg-[#f2c14e] text-[#2b2119]"
+                          : task.status === "selesai"
+                            ? "bg-[#4caf7d] text-white"
+                            : "bg-[#c2543a] text-white"
                     }`}
                   >
                     {task.status === "dikerjakan" && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2b2119]" />}
-                    {task.status === "dikerjakan" ? "Dikerjakan" : task.status === "selesai" ? "Selesai" : "Belum berhasil"}
+                    {task.status === "dikerjakan" ? "Dikerjakan" : task.status === "antrean" ? "Antrean" : task.status === "selesai" ? "Selesai" : "Belum berhasil"}
                   </span>
                 </div>
 
@@ -2056,6 +2177,11 @@ function TasksBoard({
                 {task.status === "dikerjakan" && (
                   <p className="mt-1.5 text-[13px] text-[var(--dim)]">
                     {owner?.name ?? "Karyawan ini"} lagi fokus di mejanya. Halaman ini ngecek sendiri — hasilnya muncul begitu selesai.
+                  </p>
+                )}
+                {task.status === "antrean" && (
+                  <p className="mt-1.5 text-[13px] text-[var(--dim)]">
+                    Mengantre di {owner?.name ?? "karyawan ini"} — mulai sendiri begitu tugas sebelumnya selesai.
                   </p>
                 )}
                 {task.status === "gagal" && owner && (
@@ -2118,7 +2244,7 @@ function TasksBoard({
                       Kasih lagi
                     </button>
                   )}
-                  {task.status !== "dikerjakan" && (
+                  {task.status !== "dikerjakan" && task.status !== "antrean" && (
                     <button
                       type="button"
                       aria-label={`Hapus tugas ${owner?.name ?? ""}: ${task.brief.slice(0, 40)}`}
@@ -2273,21 +2399,27 @@ function MeetingsBoard({
   const [topic, setTopic] = useState("");
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState<number | null>(initialOpenId);
-  const [assigned, setAssigned] = useState<Set<string>>(new Set());
+  const [notice, setNotice] = useState("");
   const [copiedId, setCopiedId] = useState<number | null>(null);
   useEffect(() => {
     if (initialOpenId) document.getElementById(`meeting-${initialOpenId}`)?.scrollIntoView({ block: "start" });
   }, [initialOpenId]);
 
-  const assign = useMutation({
-    mutationFn: (vars: { npcId: string; brief: string; key: string }) =>
-      api.assignTask({ npcId: vars.npcId, brief: vars.brief, playerName }),
-    onSuccess: (_data, vars) => {
-      setAssigned((all) => new Set(all).add(vars.key));
-      setError("");
+  // Tindak lanjut rapat jadi tugas beneran: yang lagi sibuk mengantre,
+  // dan tiap tugasnya boleh mendelegasikan lagi ke rekan sesuai batas.
+  const delegate = useMutation({
+    mutationFn: (vars: { id: number; npcId?: string }) =>
+      api.delegateMeeting({ id: vars.id, playerName, npcId: vars.npcId }),
+    onSuccess: (data) => {
+      setError(data.tasks.length ? "" : data.skipped.join(" "));
+      setNotice(
+        data.tasks.length
+          ? `${data.tasks.length} tindak lanjut masuk papan tugas${data.skipped.length ? `. Dilewati: ${data.skipped.join(" ")}` : "."}`
+          : "",
+      );
       onChanged();
     },
-    onError: (e) => setError(errorMessage(e, "Tugasnya gagal dikirim. Coba lagi ya.")),
+    onError: (e) => setError(errorMessage(e, "Tindak lanjutnya gagal dijalankan. Coba lagi ya.")),
   });
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteMeeting({ id }),
@@ -2298,8 +2430,13 @@ function MeetingsBoard({
   return (
     <div>
       <p className="text-sm text-[var(--dim)]">
-        Tulis topiknya, semua karyawan kumpul dan bahas dari jobdesk yang kamu tulis — keputusan dan tindak lanjutnya tersimpan di sini.
+        Tulis topiknya, semua karyawan kumpul dan bahas dari jobdesk yang kamu tulis — keputusan dan tindak lanjutnya tersimpan di sini, dan tindak lanjutnya bisa dijalankan jadi tugas delegasi beneran.
       </p>
+      {notice && (
+        <p role="status" className="mt-2 rounded-2xl bg-[#4caf7d]/14 px-3.5 py-2.5 text-[13px] font-semibold text-[var(--text)]">
+          {notice}
+        </p>
+      )}
       <ProviderNotice provider={provider} onOpenProvider={onOpenProvider} />
       <button type="button" onClick={onGoRoom} className="mt-2 rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95">
         Lihat ruangannya dulu
@@ -2402,13 +2539,30 @@ function MeetingsBoard({
 
                 {meeting.followups.length > 0 && (
                   <>
-                    <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-[var(--accent)]">Tindak lanjut</p>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <p className="text-[12px] font-bold uppercase tracking-wide text-[var(--accent)]">Tindak lanjut</p>
+                      <button
+                        type="button"
+                        disabled={delegate.isPending}
+                        aria-label={`Jalankan semua tindak lanjut rapat: ${meeting.topic.slice(0, 40)}`}
+                        onClick={() => delegate.mutate({ id: meeting.id })}
+                        className="ml-auto rounded-full bg-[#62d7e8] px-3.5 py-1.5 text-[12.5px] font-bold text-[#2b2119] active:scale-95 disabled:opacity-55"
+                      >
+                        Jalankan semua tindak lanjut
+                      </button>
+                    </div>
                     <ul className="mt-1.5 grid gap-2">
                       {meeting.followups.map((f) => {
                         const owner = employees.find((n) => n.id === f.npcId);
                         const key = `${meeting.id}-${f.npcId}`;
-                        const busy = tasks.some((task) => task.npcId === f.npcId && task.status === "dikerjakan");
-                        const done = assigned.has(key);
+                        const busy = tasks.some(
+                          (task) => task.npcId === f.npcId && (task.status === "dikerjakan" || task.status === "antrean"),
+                        );
+                        const existing = tasks.find(
+                          (task) =>
+                            task.meetingId === meeting.id && task.npcId === f.npcId &&
+                            !task.parentTaskId && task.status !== "gagal",
+                        );
                         return (
                           <li key={key} className="flex items-start gap-2.5 rounded-2xl bg-[var(--chip)] px-3 py-2.5">
                             {owner && <Avatar look={owner.look} bg={avatarBg(owner.id)} className="h-11 w-10 shrink-0 rounded-xl" />}
@@ -2419,12 +2573,22 @@ function MeetingsBoard({
                               <p className="mt-0.5 text-[13.5px] leading-snug text-[var(--text)]">{f.task}</p>
                               <button
                                 type="button"
-                                disabled={!owner || done || busy || assign.isPending}
-                                aria-label={`Kasih tugas tindak lanjut ke ${owner?.name ?? f.npcId}: ${f.task.slice(0, 40)}`}
-                                onClick={() => assign.mutate({ npcId: f.npcId, brief: f.task, key })}
+                                disabled={!owner || Boolean(existing) || delegate.isPending}
+                                aria-label={`Jalankan tugas tindak lanjut ke ${owner?.name ?? f.npcId}: ${f.task.slice(0, 40)}`}
+                                onClick={() => delegate.mutate({ id: meeting.id, npcId: f.npcId })}
                                 className="mt-1.5 rounded-full bg-[#26313a] px-3.5 py-1.5 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95 disabled:opacity-55"
                               >
-                                {!owner ? "Karyawan sudah dihapus" : done ? "Sudah dikerjakan ✓" : busy ? `${owner.name} lagi kerja` : "Kasih tugas ini"}
+                                {!owner
+                                  ? "Karyawan sudah dihapus"
+                                  : existing?.status === "selesai"
+                                    ? "Selesai ✓ — lihat papan tugas"
+                                    : existing?.status === "dikerjakan"
+                                      ? "Lagi dikerjakan"
+                                      : existing
+                                        ? "Mengantre di papan tugas"
+                                        : busy
+                                          ? "Antrekan tugas ini"
+                                          : "Jalankan tugas ini"}
                               </button>
                             </div>
                           </li>
@@ -2724,11 +2888,15 @@ const INPUT_CLASS =
 function EmployeeEditor({
   initial,
   mainLabel,
+  skills,
+  mcpServers,
   onCancel,
   onSaved,
 }: {
   initial: Employee | null;
   mainLabel: string;
+  skills: Skill[];
+  mcpServers: McpServer[];
   onCancel: () => void;
   onSaved: (employee: Employee, created: boolean) => void;
 }) {
@@ -2746,6 +2914,10 @@ function EmployeeEditor({
   const [permissionMode, setPermissionMode] = useState<string>(initial?.permissionMode ?? "");
   const [memory, setMemory] = useState(initial?.memory ?? "");
   const [workspace, setWorkspace] = useState(initial?.workspace ?? "");
+  const [skillIds, setSkillIds] = useState<string[]>(initial?.skillIds ?? []);
+  const [mcpTools, setMcpTools] = useState<string[]>(initial?.mcpTools ?? []);
+  const toggle = (list: string[], set: (next: string[]) => void, id: string) =>
+    set(list.includes(id) ? list.filter((item) => item !== id) : [...list, id]);
   const [error, setError] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
 
@@ -2801,6 +2973,8 @@ function EmployeeEditor({
           permissionMode: (permissionMode || null) as PermissionMode | null,
           memory: memory.trim(),
           workspace: workspace.trim(),
+          skillIds,
+          mcpTools,
         });
       }}
     >
@@ -2984,6 +3158,108 @@ function EmployeeEditor({
         placeholder="Kosong = subfolder sendiri di folder kerja kantor"
         className={`${INPUT_CLASS} mt-1.5 font-game`}
       />
+
+      <Field label="Skill terpasang">
+        <p className="mb-2 text-[12.5px] leading-snug text-[var(--dim)]">
+          Instruksi skill yang dipilih ikut dibaca karyawan ini, dan alat MCP di dalam skill ikut
+          terpasang. Skill sendiri dibuat di tombol Harness, bagian Skill &amp; MCP.
+        </p>
+        <div className="grid gap-2">
+          {skills.map((skill) => (
+            <label
+              key={skill.id}
+              className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 ${
+                skillIds.includes(skill.id)
+                  ? "border-[#62d7e8] bg-[var(--surface)]"
+                  : "border-transparent bg-[var(--chip)]"
+              }`}
+            >
+              <input
+                type="checkbox"
+                aria-label={`Pasang skill ${skill.name}`}
+                checked={skillIds.includes(skill.id)}
+                onChange={() => toggle(skillIds, setSkillIds, skill.id)}
+                className="mt-1 h-4 w-4 shrink-0"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="text-[14px] font-bold text-[var(--text)]">
+                  {skill.name}
+                  {skill.example && (
+                    <span className="ml-2 rounded-full bg-[var(--chip)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--dim)]">
+                      contoh
+                    </span>
+                  )}
+                </span>
+                {skill.description && (
+                  <span className="block text-[12.5px] font-semibold leading-snug text-[var(--dim)]">
+                    {skill.description}
+                  </span>
+                )}
+              </span>
+            </label>
+          ))}
+        </div>
+      </Field>
+
+      <Field label="Alat MCP karyawan ini">
+        {mcpServers.every((server) => server.tools.length === 0) ? (
+          <p className="text-[12.5px] leading-snug text-[var(--dim)]">
+            Belum ada alat MCP di kantor. Pasang server MCP dulu di tombol Harness, bagian Skill
+            &amp; MCP, lalu alatnya bisa dipilih di sini. Alat kantor bawaan — file dan terminal di
+            folder kerjanya — tetap ada, sesuai mode izin.
+          </p>
+        ) : (
+          <>
+            <p className="mb-2 text-[12.5px] leading-snug text-[var(--dim)]">
+              Karyawan ini hanya melihat alat MCP yang dicentang di sini atau yang ada di
+              skill-nya. Yang berbahaya selalu minta izinmu, apa pun mode izinnya.
+            </p>
+            <div className="grid gap-3">
+              {mcpServers.filter((server) => server.tools.length > 0).map((server) => (
+                <div key={server.id}>
+                  <p className="text-[12px] font-bold text-[var(--text)]">
+                    {server.name}{" "}
+                    <span className="font-semibold text-[var(--dim)]">
+                      ({server.transport === "stdio" ? "stdio lokal" : "HTTP"})
+                    </span>
+                  </p>
+                  <div className="mt-1.5 grid gap-1.5">
+                    {server.tools.map((tool) => (
+                      <label
+                        key={tool.key}
+                        className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 ${
+                          mcpTools.includes(tool.key)
+                            ? "border-[#62d7e8] bg-[var(--surface)]"
+                            : "border-transparent bg-[var(--chip)]"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          aria-label={`Izinkan alat MCP ${tool.name} dari ${server.name}`}
+                          checked={mcpTools.includes(tool.key)}
+                          onChange={() => toggle(mcpTools, setMcpTools, tool.key)}
+                          className="mt-1 h-4 w-4 shrink-0"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-game text-[13px] font-bold text-[var(--text)]">{tool.name}</span>
+                            <ToolLevelBadge level={tool.level} />
+                          </span>
+                          {tool.description && (
+                            <span className="mt-0.5 block text-[12.5px] font-semibold leading-snug text-[var(--dim)]">
+                              {tool.description}
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </Field>
 
       <label htmlFor="employee-memory" className="mt-4 block text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
         Memori karyawan
@@ -3492,6 +3768,543 @@ function HarnessSettingsPanel({
         Tes koneksi API mengirim satu prompt sangat pendek dan bisa memakai sedikit kuota akunmu.
         Jangan buka server lokal ini ke internet tanpa autentikasi tambahan.
       </p>
+    </div>
+  );
+}
+
+
+/** "KUNCI=nilai" per baris, untuk env dan header MCP. */
+function parseKeyValues(text: string): Record<string, string> | null {
+  const map: Record<string, string> = {};
+  for (const line of text.split("\n").map((item) => item.trim()).filter(Boolean)) {
+    const at = line.indexOf("=");
+    if (at < 1) return null;
+    map[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+  return map;
+}
+
+/**
+ * Skill & MCP, di bawah pengaturan harness. Server MCP dipasang ke
+ * kantor (stdio lokal atau HTTP), alatnya ditanyakan langsung ke
+ * server itu, dan pemilik memilih karyawan mana yang boleh memakai
+ * alat mana dari editor karyawan. Token, env, dan header tinggal di
+ * server lokal; halaman ini hanya pernah melihat namanya.
+ */
+function AbilitiesPanel({
+  employees,
+  skills,
+  mcpServers,
+  onChanged,
+  showToast,
+}: {
+  employees: Employee[];
+  skills: Skill[];
+  mcpServers: McpServer[];
+  onChanged: () => void;
+  showToast: (message: string) => void;
+}) {
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [confirmId, setConfirmId] = useState("");
+  const [serverFormOpen, setServerFormOpen] = useState(false);
+  const [serverName, setServerName] = useState("");
+  const [transport, setTransport] = useState<"stdio" | "http">("stdio");
+  const [command, setCommand] = useState("");
+  const [argsText, setArgsText] = useState("");
+  const [envText, setEnvText] = useState("");
+  const [url, setUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [headersText, setHeadersText] = useState("");
+  const [skillFormOpen, setSkillFormOpen] = useState(false);
+  const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
+  const [skillName, setSkillName] = useState("");
+  const [skillDescription, setSkillDescription] = useState("");
+  const [skillInstructions, setSkillInstructions] = useState("");
+  const [skillTools, setSkillTools] = useState<string[]>([]);
+
+  const done = (message: string) => {
+    setError("");
+    setNotice(message);
+    setConfirmId("");
+    onChanged();
+  };
+  const failed = (fallback: string) => (e: unknown) => {
+    setNotice("");
+    setError(errorMessage(e, fallback));
+  };
+
+  const addServer = useMutation({
+    mutationFn: () => {
+      const env = parseKeyValues(envText);
+      const headers = parseKeyValues(headersText);
+      if (!env || !headers) throw new Error("Env dan header ditulis satu per baris: NAMA=nilai.");
+      return api.addMcpServer({
+        name: serverName.trim(),
+        transport,
+        command: command.trim(),
+        args: argsText.split("\n").map((line) => line.trim()).filter(Boolean),
+        env,
+        url: url.trim(),
+        token: token.trim(),
+        headers,
+      });
+    },
+    onSuccess: ({ server }) => {
+      setServerFormOpen(false);
+      setServerName("");
+      setCommand("");
+      setArgsText("");
+      setEnvText("");
+      setUrl("");
+      setToken("");
+      setHeadersText("");
+      done(
+        server.lastError
+          ? `${server.name} tersimpan, tapi belum bisa dihubungi: ${server.lastError}`
+          : `${server.name} terpasang dengan ${server.tools.length} alat. Pilih karyawan yang boleh memakainya dari panel Tim → Edit.`,
+      );
+      showToast(server.lastError ? "Server MCP tersimpan, belum terhubung." : "Server MCP terpasang.");
+    },
+    onError: failed("Server MCP gagal dipasang."),
+  });
+  const refreshServer = useMutation({
+    mutationFn: (id: string) => api.refreshMcpServer(id),
+    onSuccess: ({ server }) => done(`${server.name}: ${server.tools.length} alat terbaca dari servernya.`),
+    onError: failed("Alat MCP belum bisa dibaca lagi."),
+  });
+  const removeServer = useMutation({
+    mutationFn: (id: string) => api.deleteMcpServer(id),
+    onSuccess: () => done("Server MCP dihapus, dan alatnya dilepas dari semua karyawan dan skill."),
+    onError: failed("Server MCP gagal dihapus."),
+  });
+  const saveSkill = useMutation({
+    mutationFn: async () => {
+      const input = {
+        name: skillName.trim(),
+        description: skillDescription.trim(),
+        instructions: skillInstructions.trim(),
+        tools: skillTools,
+      };
+      return editingSkillId ? await api.updateSkill(editingSkillId, input) : await api.addSkill(input);
+    },
+    onSuccess: ({ skill }) => {
+      setSkillFormOpen(false);
+      setEditingSkillId(null);
+      done(`Skill "${skill.name}" tersimpan. Pasang ke karyawan dari panel Tim → Edit.`);
+      showToast("Skill tersimpan.");
+    },
+    onError: failed("Skill gagal disimpan."),
+  });
+  const removeSkill = useMutation({
+    mutationFn: (id: string) => api.deleteSkill(id),
+    onSuccess: () => done("Skill dihapus dan dilepas dari semua karyawan."),
+    onError: failed("Skill gagal dihapus."),
+  });
+
+  const toolLabel = (key: string) => {
+    const builtin = BUILTIN_TOOLS.find((tool) => tool.id === key);
+    if (builtin) return builtin.label;
+    const mcp = mcpServers.flatMap((server) => server.tools).find((tool) => tool.key === key);
+    return mcp ? `${mcp.serverName}: ${mcp.name}` : key;
+  };
+  const usersOf = (toolKey: string) =>
+    employees
+      .filter((employee) => effectiveMcpTools(employee, skills, mcpServers).some((tool) => tool.key === toolKey))
+      .map((employee) => employee.name);
+
+  return (
+    <div>
+      {notice && (
+        <p role="status" className="mt-4 rounded-2xl bg-[#4caf7d]/14 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
+          {notice}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-4 rounded-2xl bg-[#c2543a]/12 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
+          {error}
+        </p>
+      )}
+
+      <section aria-label="Server MCP" className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="min-w-0 flex-1 text-[16px] font-bold text-[var(--text)]">Server MCP</h3>
+          <button
+            type="button"
+            onClick={() => setServerFormOpen((open) => !open)}
+            className="rounded-full bg-[#26313a] px-3.5 py-2 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95"
+          >
+            {serverFormOpen ? "Tutup formulir" : "Pasang server MCP"}
+          </button>
+        </div>
+        <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
+          Alat tambahan untuk karyawan: email, kalender, GitHub, database, browser, dan server MCP
+          lain yang kamu percaya. Stdio menjalankan perintah lokal saat alatnya dipakai; HTTP
+          memanggil endpoint MCP-nya. Karyawan hanya melihat alat yang kamu pasangkan ke dia, izin
+          kantor dan karyawan berlaku sama, dan alat berbahaya — termasuk yang tidak dinyatakan
+          aman oleh servernya — selalu minta izinmu.
+        </p>
+
+        {mcpServers.length === 0 && !serverFormOpen && (
+          <p className="mt-3 rounded-2xl bg-[var(--chip)] px-3.5 py-2.5 text-[13px] font-semibold text-[var(--dim)]">
+            Belum ada server MCP. Karyawan tetap punya alat kantor bawaan.
+          </p>
+        )}
+
+        <div className="mt-3 grid gap-3">
+          {mcpServers.map((server) => (
+            <article key={server.id} className="rounded-2xl bg-[var(--chip)] px-3.5 py-3">
+              <p className="flex flex-wrap items-center gap-1.5 text-[14px] font-bold text-[var(--text)]">
+                {server.name}
+                <span className="rounded-full bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--dim)]">
+                  {server.transport === "stdio" ? "stdio lokal" : "HTTP"}
+                </span>
+                <span className="text-[12px] font-semibold text-[var(--dim)]">{server.tools.length} alat</span>
+              </p>
+              <p className="font-game mt-0.5 break-all text-[11.5px] text-[var(--dim)]">
+                {server.transport === "stdio"
+                  ? `${server.command}${server.argsCount ? ` · ${server.argsCount} argumen` : ""}${server.envKeys.length ? ` · env: ${server.envKeys.join(", ")}` : ""}`
+                  : `${server.url}${server.hasToken ? " · token tersimpan lokal" : ""}${server.headerKeys.length ? ` · header: ${server.headerKeys.join(", ")}` : ""}`}
+              </p>
+              {server.lastError && (
+                <p className="mt-1.5 rounded-xl bg-[#c2543a]/12 px-3 py-2 text-[12.5px] font-semibold leading-snug text-[var(--text)]">
+                  Belum terhubung: {server.lastError}
+                </p>
+              )}
+              {server.tools.length > 0 && (
+                <ul className="mt-2 grid gap-1.5">
+                  {server.tools.map((tool) => {
+                    const users = usersOf(tool.key);
+                    return (
+                      <li key={tool.key} className="rounded-xl bg-[var(--surface)] px-3 py-2">
+                        <p className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-game text-[12.5px] font-bold text-[var(--text)]">{tool.name}</span>
+                          <ToolLevelBadge level={tool.level} />
+                        </p>
+                        {tool.description && (
+                          <p className="mt-0.5 text-[12px] font-semibold leading-snug text-[var(--dim)]">{tool.description}</p>
+                        )}
+                        <p className="mt-0.5 text-[11.5px] font-semibold text-[var(--dim)]">
+                          {users.length ? `Dipakai: ${users.join(", ")}` : "Belum dipasangkan ke karyawan mana pun."}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  disabled={refreshServer.isPending}
+                  aria-label={`Lihat alat ${server.name} lagi`}
+                  onClick={() => refreshServer.mutate(server.id)}
+                  className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95 disabled:opacity-55"
+                >
+                  {refreshServer.isPending ? "Menghubungi server…" : "Lihat alat lagi"}
+                </button>
+                {confirmId === `mcp-${server.id}` ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={removeServer.isPending}
+                      onClick={() => removeServer.mutate(server.id)}
+                      className="rounded-full bg-[#c2543a] px-3.5 py-1.5 text-[12.5px] font-bold text-white active:scale-95 disabled:opacity-55"
+                    >
+                      Ya, hapus server ini
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmId("")}
+                      className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                    >
+                      Batal
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={`Hapus server MCP ${server.name}`}
+                    onClick={() => setConfirmId(`mcp-${server.id}`)}
+                    className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[#c2543a] active:scale-95"
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+
+        {serverFormOpen && (
+          <form
+            className="mt-3 rounded-2xl border border-[var(--border)] p-3.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!serverName.trim()) return setError("Nama server MCP belum diisi.");
+              if (transport === "stdio" && !command.trim()) return setError("Perintah server MCP belum diisi.");
+              if (transport === "http" && !url.trim()) return setError("URL server MCP belum diisi.");
+              setError("");
+              addServer.mutate();
+            }}
+          >
+            <p className="text-[14px] font-bold text-[var(--text)]">Pasang server MCP</p>
+            <p className="mt-1 text-[12.5px] leading-snug text-[var(--dim)]">
+              Hanya pasang server yang kamu percaya: server stdio adalah program lokal di
+              komputermu. Token, env, dan header disimpan server lokal di data/config.json dan
+              tidak pernah ditampilkan lagi di sini — taruh kunci di kolom itu, bukan di argumen.
+            </p>
+            <label htmlFor="mcp-name" className="mt-3 block text-[13px] font-bold text-[var(--text)]">Nama server</label>
+            <input id="mcp-name" aria-label="Nama server MCP" maxLength={60} required value={serverName}
+              onChange={(event) => setServerName(event.target.value)}
+              placeholder="Misalnya: Catatan lokal, GitHub, Kalender" className={`${INPUT_CLASS} mt-1.5`} />
+            <p className="mt-3 text-[13px] font-bold text-[var(--text)]">Jenis sambungan</p>
+            <div className="mt-1.5">
+              <ChoiceRow
+                options={[
+                  { id: "stdio", label: "Stdio lokal" },
+                  { id: "http", label: "HTTP" },
+                ]}
+                value={transport}
+                onChange={setTransport}
+              />
+            </div>
+            {transport === "stdio" ? (
+              <>
+                <label htmlFor="mcp-command" className="mt-3 block text-[13px] font-bold text-[var(--text)]">Perintah</label>
+                <input id="mcp-command" aria-label="Perintah server MCP" maxLength={500} required value={command}
+                  onChange={(event) => setCommand(event.target.value)}
+                  placeholder="npx, node, uvx, atau path programnya" className={`${INPUT_CLASS} font-game mt-1.5`} />
+                <label htmlFor="mcp-args" className="mt-3 block text-[13px] font-bold text-[var(--text)]">
+                  Argumen <span className="font-semibold text-[var(--dim)]">(satu per baris, boleh kosong)</span>
+                </label>
+                <textarea id="mcp-args" aria-label="Argumen server MCP, satu per baris" value={argsText}
+                  onChange={(event) => setArgsText(event.target.value)} rows={3}
+                  placeholder={"-y\n@contoh/server-mcp"} className={`${INPUT_CLASS} font-game mt-1.5 resize-none`} />
+                <label htmlFor="mcp-env" className="mt-3 block text-[13px] font-bold text-[var(--text)]">
+                  Environment variable <span className="font-semibold text-[var(--dim)]">(NAMA=nilai per baris, boleh kosong)</span>
+                </label>
+                <textarea id="mcp-env" aria-label="Environment variable server MCP" value={envText}
+                  onChange={(event) => setEnvText(event.target.value)} rows={2} autoComplete="off"
+                  placeholder="API_KEY=…" className={`${INPUT_CLASS} font-game mt-1.5 resize-none`} />
+              </>
+            ) : (
+              <>
+                <label htmlFor="mcp-url" className="mt-3 block text-[13px] font-bold text-[var(--text)]">URL endpoint MCP</label>
+                <input id="mcp-url" aria-label="URL server MCP" maxLength={500} required value={url}
+                  onChange={(event) => setUrl(event.target.value)}
+                  placeholder="https://…/mcp atau http://127.0.0.1:…/mcp" className={`${INPUT_CLASS} font-game mt-1.5`} />
+                <label htmlFor="mcp-token" className="mt-3 block text-[13px] font-bold text-[var(--text)]">
+                  Token bearer <span className="font-semibold text-[var(--dim)]">(boleh kosong)</span>
+                </label>
+                <input id="mcp-token" aria-label="Token server MCP" type="password" autoComplete="off" maxLength={2000} value={token}
+                  onChange={(event) => setToken(event.target.value)} className={`${INPUT_CLASS} mt-1.5`} />
+                <label htmlFor="mcp-headers" className="mt-3 block text-[13px] font-bold text-[var(--text)]">
+                  Header lain <span className="font-semibold text-[var(--dim)]">(Nama=nilai per baris, boleh kosong)</span>
+                </label>
+                <textarea id="mcp-headers" aria-label="Header server MCP" value={headersText}
+                  onChange={(event) => setHeadersText(event.target.value)} rows={2} autoComplete="off"
+                  className={`${INPUT_CLASS} font-game mt-1.5 resize-none`} />
+              </>
+            )}
+            <button
+              type="submit"
+              disabled={addServer.isPending}
+              className="mt-4 w-full rounded-full bg-[#62d7e8] px-5 py-3 text-[14px] font-bold text-[#14242c] active:scale-[0.98] disabled:opacity-55"
+            >
+              {addServer.isPending ? "Menghubungi server dan membaca alatnya…" : "Pasang dan lihat alatnya"}
+            </button>
+          </form>
+        )}
+      </section>
+
+      <section aria-label="Skill kantor" className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="min-w-0 flex-1 text-[16px] font-bold text-[var(--text)]">Skill</h3>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingSkillId(null);
+              setSkillName("");
+              setSkillDescription("");
+              setSkillInstructions("");
+              setSkillTools([]);
+              setSkillFormOpen((open) => !open);
+            }}
+            className="rounded-full bg-[#26313a] px-3.5 py-2 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95"
+          >
+            {skillFormOpen ? "Tutup formulir" : "Buat skill sendiri"}
+          </button>
+        </div>
+        <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
+          Skill adalah paket instruksi dan alat yang diizinkan, seperti peralatan di meja karyawan.
+          Empat skill contoh generik sudah tersedia; skill sendiri kamu yang menulis instruksinya.
+          Pasang atau lepas per karyawan dari panel Tim → Edit.
+        </p>
+
+        <div className="mt-3 grid gap-2.5">
+          {skills.map((skill) => {
+            const users = employees.filter((employee) => employee.skillIds.includes(skill.id));
+            return (
+              <article key={skill.id} className="rounded-2xl bg-[var(--chip)] px-3.5 py-3">
+                <p className="flex flex-wrap items-center gap-1.5 text-[14px] font-bold text-[var(--text)]">
+                  {skill.name}
+                  {skill.example && (
+                    <span className="rounded-full bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--dim)]">contoh</span>
+                  )}
+                </p>
+                {skill.description && (
+                  <p className="mt-0.5 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">{skill.description}</p>
+                )}
+                <details className="mt-1.5">
+                  <summary className="cursor-pointer text-[12.5px] font-bold text-[var(--text)]">
+                    Instruksi skill {skill.name}
+                  </summary>
+                  <p className="mt-1 whitespace-pre-wrap text-[12.5px] leading-snug text-[var(--dim)]">{skill.instructions}</p>
+                </details>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {skill.tools.length ? skill.tools.map((key) => (
+                    <span key={key} className="rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-bold text-[var(--text)]">
+                      {toolLabel(key)}
+                    </span>
+                  )) : (
+                    <span className="text-[11.5px] font-semibold text-[var(--dim)]">Tanpa alat tambahan.</span>
+                  )}
+                </div>
+                <p className="mt-1.5 text-[11.5px] font-semibold text-[var(--dim)]">
+                  {users.length ? `Dipasang ke: ${users.map((employee) => employee.name).join(", ")}` : "Belum dipasang ke karyawan mana pun."}
+                </p>
+                {!skill.example && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      aria-label={`Edit skill ${skill.name}`}
+                      onClick={() => {
+                        setEditingSkillId(skill.id);
+                        setSkillName(skill.name);
+                        setSkillDescription(skill.description);
+                        setSkillInstructions(skill.instructions);
+                        setSkillTools(skill.tools);
+                        setSkillFormOpen(true);
+                      }}
+                      className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                    >
+                      Edit
+                    </button>
+                    {confirmId === `skill-${skill.id}` ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={removeSkill.isPending}
+                          onClick={() => removeSkill.mutate(skill.id)}
+                          className="rounded-full bg-[#c2543a] px-3.5 py-1.5 text-[12.5px] font-bold text-white active:scale-95 disabled:opacity-55"
+                        >
+                          Ya, hapus skill ini
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmId("")}
+                          className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                        >
+                          Batal
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Hapus skill ${skill.name}`}
+                        onClick={() => setConfirmId(`skill-${skill.id}`)}
+                        className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[#c2543a] active:scale-95"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+
+        {skillFormOpen && (
+          <form
+            className="mt-3 rounded-2xl border border-[var(--border)] p-3.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!skillName.trim()) return setError("Nama skill belum diisi.");
+              if (skillInstructions.trim().length < 3) return setError("Instruksi skill belum diisi.");
+              setError("");
+              saveSkill.mutate();
+            }}
+          >
+            <p className="text-[14px] font-bold text-[var(--text)]">
+              {editingSkillId ? "Edit skill" : "Buat skill sendiri"}
+            </p>
+            <label htmlFor="skill-name" className="mt-3 block text-[13px] font-bold text-[var(--text)]">Nama skill</label>
+            <input id="skill-name" aria-label="Nama skill" maxLength={60} required value={skillName}
+              onChange={(event) => setSkillName(event.target.value)}
+              placeholder="Misalnya: Riset pasar, Naskah pendek, Review kode" className={`${INPUT_CLASS} mt-1.5`} />
+            <label htmlFor="skill-description" className="mt-3 block text-[13px] font-bold text-[var(--text)]">
+              Keterangan singkat <span className="font-semibold text-[var(--dim)]">(boleh kosong)</span>
+            </label>
+            <input id="skill-description" aria-label="Keterangan skill" maxLength={300} value={skillDescription}
+              onChange={(event) => setSkillDescription(event.target.value)} className={`${INPUT_CLASS} mt-1.5`} />
+            <label htmlFor="skill-instructions" className="mt-3 block text-[13px] font-bold text-[var(--text)]">Instruksi</label>
+            <textarea id="skill-instructions" aria-label="Instruksi skill" maxLength={6000} required value={skillInstructions}
+              onChange={(event) => setSkillInstructions(event.target.value)} rows={5}
+              placeholder="Cara karyawan mengerjakan pekerjaan jenis ini: langkahnya, gaya hasilnya, dan batas yang tidak boleh dilanggar…"
+              className={`${INPUT_CLASS} mt-1.5 resize-none leading-relaxed`} />
+            <p className="mt-3 text-[13px] font-bold text-[var(--text)]">Alat yang diizinkan skill ini</p>
+            <p className="mt-0.5 text-[12px] leading-snug text-[var(--dim)]">
+              Alat MCP yang dicentang ikut terpasang ke karyawan yang memakai skill ini. Izin alat
+              dan kartu izin berbahaya tetap berlaku.
+            </p>
+            <div className="mt-2 grid gap-1.5">
+              {BUILTIN_TOOLS.map((tool) => (
+                <label key={tool.id} className="flex cursor-pointer items-center gap-2.5 rounded-2xl bg-[var(--chip)] px-3.5 py-2.5">
+                  <input
+                    type="checkbox"
+                    aria-label={`Izinkan ${tool.label} di skill ini`}
+                    checked={skillTools.includes(tool.id)}
+                    onChange={() => setSkillTools((list) =>
+                      list.includes(tool.id) ? list.filter((item) => item !== tool.id) : [...list, tool.id])}
+                    className="h-4 w-4 shrink-0"
+                  />
+                  <span className="text-[13px] font-bold text-[var(--text)]">{tool.label}</span>
+                  <span className="font-game text-[11px] text-[var(--dim)]">{tool.id}</span>
+                </label>
+              ))}
+              {mcpServers.flatMap((server) => server.tools).map((tool) => (
+                <label key={tool.key} className="flex cursor-pointer items-start gap-2.5 rounded-2xl bg-[var(--chip)] px-3.5 py-2.5">
+                  <input
+                    type="checkbox"
+                    aria-label={`Izinkan alat MCP ${tool.name} dari ${tool.serverName} di skill ini`}
+                    checked={skillTools.includes(tool.key)}
+                    onChange={() => setSkillTools((list) =>
+                      list.includes(tool.key) ? list.filter((item) => item !== tool.key) : [...list, tool.key])}
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-game text-[12.5px] font-bold text-[var(--text)]">{tool.serverName}: {tool.name}</span>
+                      <ToolLevelBadge level={tool.level} />
+                    </span>
+                    {tool.description && (
+                      <span className="mt-0.5 block text-[12px] font-semibold leading-snug text-[var(--dim)]">{tool.description}</span>
+                    )}
+                  </span>
+                </label>
+              ))}
+            </div>
+            <button
+              type="submit"
+              disabled={saveSkill.isPending}
+              className="mt-4 w-full rounded-full bg-[#62d7e8] px-5 py-3 text-[14px] font-bold text-[#14242c] active:scale-[0.98] disabled:opacity-55"
+            >
+              {saveSkill.isPending ? "Menyimpan…" : editingSkillId ? "Simpan skill" : "Buat skill"}
+            </button>
+          </form>
+        )}
+      </section>
     </div>
   );
 }

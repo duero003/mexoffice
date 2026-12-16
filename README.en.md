@@ -1,4 +1,4 @@
-# mexoffice v0.2 — a harness office
+# mexoffice v0.3 — a harness office
 
 mexoffice is a **harness office**: like Hermes Agent, OpenClaw, or OpenBot, except the harness is a living isometric office. Every employee is a real agent with their own brain, tools, memory, and workspace folder. The office coordinates who does what, the meetings, the permission cards, and the results.
 
@@ -6,7 +6,7 @@ On first launch the office is **empty**: no employees, tasks, minutes, notes, or
 
 Versi Bahasa Indonesia: [README.md](README.md)
 
-## What v0.2 contains — the harness foundation
+## What v0.3 contains — capabilities: skills, MCP, delegation
 
 - A complete isometric office: work areas, lab, robotics, meeting rooms, control room, servers, atrium, studio, lounge, and a back wing (universal worship room, gym, pool, rooftop garden). 360° room interiors and a day-night cycle that follows your real clock.
 - A library with the Muse robot and seven other characters, none with a built-in name or job description. Uploading your own character still works.
@@ -22,13 +22,19 @@ Versi Bahasa Indonesia: [README.md](README.md)
 - **Per-employee memory and shared office memory**: stored locally, visible and editable in the office, used in chat, tasks, and meetings. Task results land in the employee's memory; meeting decisions land in the office memory.
 - Real team meetings: every employee speaks through their own brain, and the main harness writes the minutes.
 - The office tour recording is **removed** in v0.2. That was a content feature, not a harness feature.
+- **Skills per employee**: instructions plus the tools they allow. Four safe generic example skills (careful research, writing, careful coding, administration and checklists), plus your own skills, written, edited, installed, and removed per employee.
+- **MCP servers**: install a **local stdio** or **HTTP** MCP server into the office, see the tools it offers, and choose which employee may use which tool. An employee only sees tools installed for them — directly or through a skill — and the server refuses the rest.
+- **The same permission cards for MCP**: office and employee permission modes apply, and dangerous MCP tools — including ones their server does not declare safe — always ask and cannot be switched off. MCP tokens, env, and headers stay on this computer and are never shown in the browser again.
+- **Delegation between employees**: an employee may delegate a sub-task to a colleague whose job it is. The sub-task joins that colleague's queue, the result comes back to be summarised, and the task tree is visible on the task board.
+- **Delegation limits enforced by the server**: depth at most 2, at most 4 sub-tasks per task and 12 per tree, no delegating to yourself, no circles, and dangerous actions still ask you at every level.
+- **Meetings become real work**: meeting follow-ups can run all at once or one by one; busy employees queue, and each task may delegate further.
 
 ## Roadmap
 
 Version by version, each one really working:
 
-- **v0.2 — harness foundation** (this release): every brain path, main harness plus per-employee brains, tool permissions, employee and office memory.
-- **v0.3 — capabilities**: skills and MCP tools per employee, delegation between employees, meetings as the place the team aligns on big work.
+- **v0.2 — harness foundation**: every brain path, main harness plus per-employee brains, tool permissions, employee and office memory.
+- **v0.3 — capabilities** (this release): skills and MCP tools per employee, delegation with queues and task trees, meeting follow-ups as real tasks.
 - **v0.4 — alive on its own**: scheduled tasks, employees reachable over WhatsApp/Telegram, full cost and log records per employee.
 
 ## Running it
@@ -72,7 +78,7 @@ CLIs run with their strictest stable flags — Claude Code `dontAsk`, Codex `rea
 - **OpenBot** — through OpenBot's official Local scripts API. Turn on **Local scripts** for the agent in OpenBot (agent settings → Permissions), then enter that agent's name or id in the office. The local server reads the URL and token from OpenBot's automation files when a task runs; the token is not stored by mexoffice.
 - **Generic adapter** — for other harnesses with an OpenAI- or Anthropic-compatible HTTP endpoint. Enter the endpoint, key, model, and format yourself.
 
-**An honest note on testing:** the Hermes, OpenClaw, and OpenBot paths are implemented from each project's official documentation and verified against local mocks of those APIs (see `scripts/verify.mjs`), the same way providers and CLIs that need an account are. Nothing in this release claims to have been tested against a real account or installation — the connection-test button is what proves it on your computer. External harnesses also have their own tools and permissions; set those in the harness itself too, because mexoffice's permission cards cover the actions mexoffice runs.
+**An honest note on testing:** the project owner has tried the OpenCode path against a real installation and it answered. The Hermes, OpenClaw, and OpenBot paths are implemented from each project's official documentation and verified against local mocks of those APIs (see `scripts/verify.mjs`), the same way other providers and CLIs that need an account are — the connection-test button is what proves them on your computer. For MCP, verification runs a real local stdio MCP program and a mock HTTP MCP endpoint (including SSE responses); specific third-party MCP servers are not claimed to have been tested one by one. External harnesses also have their own tools and permissions; set those in the harness itself too, because mexoffice's permission cards cover the actions mexoffice runs.
 
 ## 2. Add employees, job descriptions, and brains
 
@@ -99,20 +105,48 @@ In every mode, **dangerous actions always ask and cannot be switched off**: dele
 
 Free mode means you trust that employee in their workspace. Terminal command classification is a fence, not a perfect sandbox — for work you do not trust, use ask-for-everything.
 
-## 4. Memory
+## 4. Skills and MCP servers
+
+Under the **Harness** button, below the harness and memory settings, are the **Server MCP** and **Skill** sections.
+
+**MCP servers.** Install a server as either:
+
+- **Local stdio** — the MCP program's command on your computer (for example `npx`, `node`, `uvx`, or a program path), arguments one per line, and environment variables as `NAME=value` lines. The server runs only when its tools are read or used.
+- **HTTP** — the MCP endpoint URL (HTTPS, or HTTP on localhost), a bearer token, and any other headers. JSON and text/event-stream responses are both read.
+
+Installing contacts the server, asks for its tool list, and shows each tool with its danger level; the list can be read again at any time. Only install servers you trust — a stdio server is a local program on your computer. Put keys in the token/env/header fields, not in arguments; their values live in `data/config.json` and are never displayed again. To change a server's key or command, delete it and install it again.
+
+No tool is usable until you install it for someone: open an employee in the team panel and tick their MCP tools, or put the tool in a skill they use. An employee only sees tools installed for them; mexoffice's server refuses anything else, even if their brain asks for it.
+
+MCP tool levels: tools their server declares read-only are ordinary, tools declared non-destructive are risky, and everything else — destructive, sending data out, spending money, running code, or **declaring nothing at all** — is dangerous and always asks. That is a careful fence, not a guarantee about what an MCP server does: use ask-for-everything for servers you do not know yet.
+
+**Skills.** A skill is instructions plus allowed tools, like equipment on an employee's desk. Four generic example skills are included, with nobody's name or job description. Your own skills carry your name, description, instructions, and allowed tools — office tools and MCP tools. MCP tools in a skill are installed for employees who use it. Install and remove skills per employee in the team panel; each employee's skills and tools are visible on their team card.
+
+The built-in office tools — files and terminal in their workspace — are standard equipment for every employee, still under your permission mode. A skill adds instructions and MCP tools; it never switches the permission cards off.
+
+## 5. Delegation and meeting follow-ups
+
+On a task, an employee may delegate the part that clearly belongs to a colleague's job. The sub-task joins that colleague's **queue** — one task per employee at a time — then the result comes back to the delegating employee, who summarises the final result. On the task board, sub-tasks are indented under their parent with their level, parent, owner, and status: queued, working, done, or not successful.
+
+The limits are enforced by the server, not just asked of the model: depth at most **2**, at most **4 sub-tasks per task** and **12 tasks per tree**, no delegating to yourself, no circles back to anyone already in the task chain, and two task trees may not wait on each other. Delegation cannot dodge permissions either: a dangerous action in a sub-task still stops and shows your permission card. Delegation results land in the memory of the employee who did the work, the employee who delegated, and the office.
+
+**Meeting** follow-ups are now real tasks: run them all, or one by one from the meeting card. Busy employees queue, the same follow-up never runs twice, and each meeting task may delegate further under the same limits.
+
+## 6. Memory
 
 - **Office memory** lives under the Harness button: every employee reads it, and meeting decisions are added to it automatically.
 - **Employee memory** lives in each employee's editor in the team panel: their task results are added automatically.
 
 Both are plain text you can view, edit, or delete at any time. There is no hidden memory.
 
-## 5. Using the office
+## 7. Using the office
 
 - Drag to move the camera; click the floor to walk.
 - Click the same room three times quickly to zoom in, then enter its 360° interior.
 - Click an employee to chat (no tools).
-- **Tugas** (tasks) for real work with tools and permission cards.
-- **Rapat** (meeting) to gather everyone; each person speaks through their own brain.
+- **Tugas** (tasks) for real work with tools, MCP, delegation, queues, and permission cards.
+- **Rapat** (meeting) to gather everyone; each person speaks through their own brain, and follow-ups can run as tasks.
+- **Harness** for brains, permissions, office memory, MCP servers, and skills.
 - **Papan** for notes, **Karakterku** for your name, office, look, worship room, and prayer-schedule city.
 - Keyboard: WASD or arrow keys, `E` to interact, `Esc` to go back.
 
@@ -120,15 +154,15 @@ The worship room can be a mosque, church, Chinese temple, Hindu temple, vihara, 
 
 ## Local data and security
 
-- `data/office.json` — profile, employees, memory, notes, tasks, meetings.
-- `data/config.json` — harnesses, models, endpoints, and local keys.
+- `data/office.json` — profile, employees, your own skills, memory, notes, task trees, meetings.
+- `data/config.json` — harnesses, models, endpoints, local keys, and MCP servers including their tokens, env, and headers.
 - `data/workspace/` — employee workspaces, unless you change them.
 
 All of it is in `.gitignore`. Keys are never sent back to the browser and never enter the repo. CLI logins stay with the CLIs; the OpenBot token is read when a task runs and is not stored. To back up, stop the server and copy the `data/` folder.
 
 By default the server only listens on `127.0.0.1`. mexoffice has no login or multi-user support, and employees can run tools on your computer within your permissions — **do not expose this server directly to the internet**.
 
-Upgrading from v0.1: your active provider becomes the main harness and its key carries over; existing employees follow the main harness until you give them a brain of their own.
+Upgrading from v0.1: your active provider becomes the main harness and its key carries over; existing employees follow the main harness until you give them a brain of their own. Upgrading from v0.2: existing employees start with no skills or MCP tools, old tasks become roots of their own trees, and queued tasks continue from their queue.
 
 ## Verification
 
@@ -136,7 +170,7 @@ Upgrading from v0.1: your active provider becomes the main harness and its key c
 node scripts/verify.mjs
 ```
 
-Runs the server with temporary data plus mocks of every HTTP format, fake CLIs, and a fake OpenBot, then checks the empty office, main harness, per-employee brains, the three permission modes, dangerous actions always asking, memory, a mixed-brain meeting, and the absence of the tour recording. Linux/macOS.
+Runs the server with temporary data plus mocks of every HTTP format, fake CLIs, a fake OpenBot, a local stdio MCP program, and a mock HTTP MCP endpoint, then checks the v0.2 regression and v0.3: stdio/HTTP MCP and its permission cards, an employee without a tool being refused, example and custom skills, mixed-brain delegation, queues, task trees, every delegation limit, meeting follow-ups, memory, and the absence of the tour recording. Linux/macOS.
 
 ## Rebuilding from source
 
