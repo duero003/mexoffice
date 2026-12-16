@@ -1,0 +1,71 @@
+mexoffice — Lisensi Penggunaan Sendiri
+Copyright (c) 2026 mex (duero003)
+
+BAHASA INDONESIA
+
+Kamu boleh:
+
+1. Mengunduh dan memakai mexoffice untuk diri sendiri atau kebutuhan
+   internal organisasimu sendiri.
+2. Mengubah salinanmu untuk kebutuhanmu sendiri.
+3. Membuat fork repo resmi untuk penggunaanmu sendiri, selama file
+   lisensi ini tetap disertakan.
+4. Membagikan tautan ke repo resmi mexoffice.
+
+Kamu tidak boleh:
+
+1. Menjual mexoffice, salinannya, atau versi modifikasinya.
+2. Menyewakan, melisensikan ulang, atau mengenakan biaya untuk akses ke
+   mexoffice atau versi modifikasinya.
+3. Memasukkan mexoffice, karakter, atau aset visualnya ke dalam produk,
+   paket aset, atau layanan berbayar.
+4. Mendistribusikan ulang salinan atau versi modifikasi di luar fork
+   untuk penggunaan sendiri tanpa izin tertulis dari pemegang hak cipta.
+5. Menghapus pemberitahuan hak cipta atau lisensi ini.
+
+Karakter dan aset visual yang disertakan hanya boleh dipakai sebagai
+bagian dari mexoffice berdasarkan lisensi ini. Hak yang tidak secara
+jelas diberikan di atas tetap milik pemegang hak cipta.
+
+Perangkat lunak ini disediakan "sebagaimana adanya", tanpa jaminan apa
+pun. Pemegang hak cipta tidak bertanggung jawab atas kerusakan, kehilangan
+data, biaya provider AI, atau kerugian lain yang timbul dari penggunaannya.
+Kamu bertanggung jawab atas API key, data, dan biaya layanan pihak ketiga
+yang kamu hubungkan.
+
+Dependency pihak ketiga tetap tunduk pada lisensi masing-masing.
+
+---
+
+ENGLISH
+
+You may:
+
+1. Download and use mexoffice for yourself or for your own organization's
+   internal needs.
+2. Modify your copy for your own needs.
+3. Fork the official repository for your own use, as long as this license
+   file remains included.
+4. Share a link to the official mexoffice repository.
+
+You may not:
+
+1. Sell mexoffice, a copy of it, or a modified version of it.
+2. Rent it out, sublicense it, or charge for access to mexoffice or a
+   modified version of it.
+3. Include mexoffice, its characters, or its visual assets in a paid
+   product, asset pack, or service.
+4. Redistribute a copy or modified version beyond a fork for your own use
+   without written permission from the copyright holder.
+5. Remove this copyright or license notice.
+
+The included characters and visual assets may only be used as part of
+mexoffice under this license. All rights not expressly granted above are
+reserved by the copyright holder.
+
+This software is provided "as is", without warranty of any kind. The
+copyright holder is not liable for damage, data loss, AI provider charges,
+or other losses arising from its use. You are responsible for the API keys,
+data, and third-party service costs you connect.
+
+Third-party dependencies remain subject to their own licenses.

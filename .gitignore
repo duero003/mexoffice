@@ -1,0 +1,13 @@
+# Data dan API key lokal — jangan pernah di-commit
+data/
+.env
+.env.*
+!.env.example
+
+# Dependency dan hasil kerja lokal
+node_modules/
+.tsbuildinfo
+*.tsbuildinfo
+coverage/
+*.log
+.DS_Store
