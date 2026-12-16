@@ -88,6 +88,8 @@ export interface NpcDef {
   /** Which neutral workstation this employee calls home. */
   homeIndex: number;
   isRobot?: boolean;
+  /** Which harness this employee runs on, for the boards. */
+  harnessLabel?: string;
 }
 
 export interface LibraryCharacter {
@@ -5235,13 +5237,6 @@ export interface InteriorState {
   };
 }
 
-/** One exact camera position for a recorded tour, in isometric coordinates. */
-export interface TourCamera {
-  x: number;
-  y: number;
-  scale: number;
-}
-
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const pick = <T,>(arr: T[]): T | undefined => arr[Math.floor(Math.random() * arr.length)];
 
@@ -5412,13 +5407,6 @@ export class OfficeGame {
   /** True while the 3D interior is open: the office keeps living, but
    *  nobody paints it, so the phone only ever draws one scene. */
   private interiorActive = false;
-  /**
-   * The recorded tour's camera. While it is set, the simulation keeps
-   * living exactly as usual, but input, room spotlights, and the player's
-   * floor ring stay out of the footage.
-   */
-  private recordingCamera: TourCamera | null = null;
-  private lastRenderAt = 0;
   /** The lighting on screen right now, easing toward the hour's colours. */
   private lighting: DayLighting = lightingForHour(new Date().getHours() + new Date().getMinutes() / 60);
 
@@ -5598,82 +5586,6 @@ export class OfficeGame {
   }
 
   /**
-   * Frame the whole diorama, one room, or a group of rooms for the exact
-   * crop a tour is recording. `fill` moves from fitting everything in
-   * (0) toward filling the frame and cropping the long side (1), which
-   * is what keeps a wide isometric room readable in a vertical Short
-   * instead of leaving it as a small island in the middle.
-   */
-  tourCameraFor(
-    roomIds: readonly string[] | null,
-    aspect: number,
-    options: { zoom?: number; fill?: number; panX?: number; panY?: number } = {},
-  ): TourCamera {
-    const zones = (roomIds ?? [])
-      .map((id) => roomZoneById(id))
-      .filter((zone): zone is RoomZone => Boolean(zone));
-    const pts = zones.flatMap((zone) => roomSilhouettePts(zone));
-    const pad = zones.length ? 18 : 30;
-    const minX = (pts.length ? Math.min(...pts.map((q) => q.x)) : ISO_BOUNDS.minX) - pad;
-    const maxX = (pts.length ? Math.max(...pts.map((q) => q.x)) : ISO_BOUNDS.maxX) + pad;
-    const minY = (pts.length ? Math.min(...pts.map((q) => q.y)) : ISO_BOUNDS.minY) - pad;
-    const maxY = (pts.length ? Math.max(...pts.map((q) => q.y)) : ISO_BOUNDS.maxY) + pad;
-    const boundsW = Math.max(1, maxX - minX);
-    const boundsH = Math.max(1, maxY - minY);
-    const viewW = Math.max(10, this.view.w);
-    const viewH = Math.max(10, this.view.h);
-    const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : viewW / viewH;
-    const cropW = Math.min(viewW, viewH * safeAspect);
-    const cropH = cropW / safeAspect;
-    const fit = Math.min(cropW / boundsW, cropH / boundsH);
-    const fillScale = Math.max(cropW / boundsW, cropH / boundsH);
-    const fill = Math.min(1, Math.max(0, options.fill ?? 0));
-    // A tour renders a little denser than a 1x desktop screen (see
-    // resize), so cap the push-in against those real pixels: the baked
-    // art and character sprites stay sharp instead of being stretched.
-    const effectiveDpr = Math.min(2, Math.max(window.devicePixelRatio || 1, 1.35));
-    const scale = Math.min(
-      3.4 / effectiveDpr,
-      fit * Math.pow(fillScale / Math.max(0.001, fit), fill) * (options.zoom ?? 1),
-    );
-    return {
-      x: (minX + maxX) / 2 + (options.panX ?? 0) * boundsW,
-      y: (minY + maxY) / 2 + (options.panY ?? 0) * boundsH,
-      scale,
-    };
-  }
-
-  /**
-   * Hand the camera to a recorded tour, or give it back. The tour moves
-   * it every frame itself, so there is no second easing layer here to
-   * make the footage lag behind the shot that was asked for.
-   */
-  setTourCamera(camera: TourCamera | null) {
-    const wasRecording = Boolean(this.recordingCamera);
-    this.recordingCamera = camera;
-    if (camera) {
-      this.keys.clear();
-      this.hoveredRoomId = null;
-      this.pointerPress = null;
-      this.activePointers.clear();
-      this.pinch = null;
-      this.panVelocity = { x: 0, y: 0 };
-      this.cam = { x: camera.x, y: camera.y };
-      this.displayScale = camera.scale;
-      this.view.scale = camera.scale;
-      this.camReady = true;
-    }
-    if (wasRecording !== Boolean(camera)) this.resize();
-    // Some webviews throttle animation frames even while a page is
-    // visible. The tour clock still runs there, so paint the shot it
-    // asked for when the ordinary loop has gone quiet; on a normal
-    // screen the loop is always fresher than this and nothing doubles.
-    if (camera && !this.interiorActive && performance.now() - this.lastRenderAt > 34) {
-      this.render();
-    }
-  }
-
-  /**
    * The 3D interior opened or closed. The simulation never stops —
    * people keep walking, tasks keep running, the hour keeps moving —
    * only the isometric painting pauses while the interior is on screen.
@@ -5839,11 +5751,8 @@ export class OfficeGame {
     // A momentary zero size during a layout change must not poison the camera.
     if (rect.width < 10 || rect.height < 10) return;
     // The screen's real pixels, capped at two: past that the extra pixels
-    // are invisible at this art size and only cost paint time. A recorded
-    // tour asks for a little more on a 1x desktop, because its centre
-    // crop is enlarged into a 720p video; phones already render at two.
-    const actualDpr = window.devicePixelRatio || 1;
-    const dpr = Math.min(2, this.recordingCamera ? Math.max(actualDpr, 1.35) : actualDpr);
+    // are invisible at this art size and only cost paint time.
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.dpr = dpr;
     const nextW = Math.max(1, Math.round(rect.width * dpr));
     const nextH = Math.max(1, Math.round(rect.height * dpr));
@@ -6081,7 +5990,7 @@ export class OfficeGame {
   }
 
   private onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 || this.interiorActive || this.meetingActive || this.recordingCamera) return;
+    if (e.button !== 0 || this.interiorActive || this.meetingActive) return;
     this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try {
       this.canvas.setPointerCapture(e.pointerId);
@@ -6122,7 +6031,6 @@ export class OfficeGame {
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    if (this.recordingCamera) return;
     if (this.activePointers.has(e.pointerId)) {
       this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
@@ -6224,7 +6132,7 @@ export class OfficeGame {
   };
 
   private onWheel = (e: WheelEvent) => {
-    if (this.interiorActive || this.meetingActive || this.recordingCamera) return;
+    if (this.interiorActive || this.meetingActive) return;
     e.preventDefault();
     if (this.focusedRoomId) return;
     // A trackpad pinch arrives as ctrl+wheel with smaller deltas.
@@ -6287,7 +6195,7 @@ export class OfficeGame {
   private onKeyDown = (e: KeyboardEvent) => {
     // Inside a room the interior owns the keys, Esc included, so leaving
     // the 3D scene never also cancels the zoom waiting underneath.
-    if (this.interiorActive || this.recordingCamera) return;
+    if (this.interiorActive) return;
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
     const key = e.key.toLowerCase();
@@ -6934,16 +6842,6 @@ export class OfficeGame {
       if (!this.focusedRoomId && this.focusAlpha === 0) this.dimRoomId = null;
     }
 
-    // A recorded tour owns the camera outright; everyone above has
-    // already taken their real step for this frame.
-    if (this.recordingCamera) {
-      this.cam = { x: this.recordingCamera.x, y: this.recordingCamera.y };
-      this.displayScale = this.recordingCamera.scale;
-      this.view.scale = this.recordingCamera.scale;
-      this.camReady = true;
-      return;
-    }
-
     // Camera, in order: the zoomed room, a camera the owner dragged,
     // the meeting table, and otherwise the player as the office always
     // has. A manual camera is never quietly taken back.
@@ -7037,7 +6935,6 @@ export class OfficeGame {
     };
   }
   private render() {
-    this.lastRenderAt = performance.now();
     const c = this.ctx;
     const dpr = this.dpr;
     const { w, h, scale } = this.view;
@@ -7072,9 +6969,7 @@ export class OfficeGame {
     drawWindows(c, this.lighting);
     drawWallClock(c, date);
     // The room under the cursor lights up on its floor, under everyone.
-    // A recorded tour leaves both that and the player's ring out: they
-    // are controls for the owner, not part of the office being filmed.
-    if (!this.recordingCamera) {
+    {
       const hovered = roomZoneById(this.hoveredRoomId);
       if (hovered && hovered.id !== this.focusedRoomId && !this.meetingActive) {
         drawRoomFloorHighlight(c, hovered, 0.85 + Math.sin(this.t * 4) * 0.15);
@@ -7169,14 +7064,12 @@ export class OfficeGame {
     // office lights glowing back through it, and the room labels on top
     drawDayNight(c, this.lighting, vx0, vy0, vx1, vy1);
     // Zoomed in, every other room falls into shadow; labels stay on top.
-    // Footage keeps the whole building lit and the signs in their normal
-    // state, even when the tour started from a zoomed room.
-    const dimZone = this.recordingCamera ? null : roomZoneById(this.dimRoomId);
+    const dimZone = roomZoneById(this.dimRoomId);
     if (dimZone && this.focusAlpha > 0.01) drawRoomDim(c, dimZone, this.focusAlpha, vx0, vy0, vx1, vy1);
     drawRoomSigns(
       c, vx0, vy0, vx1, vy1,
-      this.meetingActive || this.recordingCamera ? null : this.hoveredRoomId,
-      this.recordingCamera ? null : this.focusedRoomId,
+      this.meetingActive ? null : this.hoveredRoomId,
+      this.focusedRoomId,
       this.profile.worship,
     );
 

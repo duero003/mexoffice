@@ -10,16 +10,21 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { OneScreen } from "./layout";
 import {
+  BRAIN_OPTIONS,
+  PERMISSION_OPTIONS,
   api,
+  brainLabel,
+  type Approval,
+  type BrainId,
   type Employee,
   type EmployeeInput,
+  type HarnessSettings,
+  type HarnessStatus,
   type Meeting,
   type Note,
   type NoteColor,
   type OfficeTask,
-  type ProviderId,
-  type ProviderSettings,
-  type ProviderStatus,
+  type PermissionMode,
 } from "./api";
 import {
   CHARACTER_LIBRARY,
@@ -51,28 +56,6 @@ import {
   type PrayerCityId,
   type WorshipKind,
 } from "./worship";
-import {
-  TOUR_FORMATS,
-  TOUR_SEND_LIMIT_BYTES,
-  buildTourTimeline,
-  centreCrop,
-  drawTourBlack,
-  drawTourCrop,
-  formatTourBytes,
-  formatTourClock,
-  interpolateTourCamera,
-  tourEstimatedBytes,
-  tourExtension,
-  tourFade,
-  tourRecordingSupport,
-  tourSlug,
-  tourVideoBitsPerSecond,
-  type TourFormat,
-  type TourMode,
-  type TourOfficeSpec,
-  type TourSegment,
-  type TourSettings,
-} from "./tour";
 
 /** The same input limits the local server enforces. */
 const LIMITS = {
@@ -90,7 +73,7 @@ const LIMITS = {
   apiKey: 1000,
 } as const;
 
-type Panel = "tim" | "tugas" | "papan" | "karakter" | "rapat" | "provider" | "karyawan" | null;
+type Panel = "tim" | "tugas" | "papan" | "karakter" | "rapat" | "harness" | "karyawan" | null;
 interface MeetingSession {
   topic: string;
   phase: "kumpul" | "diskusi" | "selesai" | "gagal";
@@ -101,50 +84,6 @@ interface MeetingSession {
 }
 type Task = OfficeTask;
 type ChatTurn = { role: "user" | "employee"; text: string };
-interface TourUiState {
-  elapsed: number;
-  duration: number;
-  label: string;
-  format: TourFormat;
-}
-interface TourResult {
-  url: string;
-  filename: string;
-  size: number;
-  duration: number;
-  label: string;
-  format: TourFormat;
-  mimeType: string;
-  notice: string;
-}
-/** Everything one recording owns, kept out of React's per-frame path. */
-interface ActiveTour {
-  settings: TourSettings;
-  timeline: TourSegment[];
-  recorder: MediaRecorder;
-  stream: MediaStream;
-  output: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
-  chunks: Blob[];
-  mimeType: string | null;
-  startedAt: number;
-  elapsed: number;
-  label: string;
-  timer: ReturnType<typeof setInterval> | null;
-  lastDrawAt: number;
-  lastUiAt: number;
-  interiorRoomId: InteriorRoomId | null;
-  interiorFailed: boolean;
-  cancelled: boolean;
-  stopping: boolean;
-  finished: boolean;
-  notice: string;
-  error: string;
-  resultLabel: string;
-  filenameBase: string;
-  wakeLock: WakeLockSentinel | null;
-}
-
 const GENERIC_LOOK: Appearance = {
   skin: "#d99c6a",
   hairStyle: "short",
@@ -212,7 +151,7 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 /** A hired employee, in the shape the living office draws and walks. */
-function employeeToNpc(employee: Employee, index: number): NpcDef {
+function employeeToNpc(employee: Employee, index: number, mainHarness: BrainId = "openai"): NpcDef {
   const library = employee.character.type === "library" ? libraryCharacter(employee.character.id) : null;
   return {
     id: employee.id,
@@ -230,6 +169,7 @@ function employeeToNpc(employee: Employee, index: number): NpcDef {
       : ["Fokus dulu…", "Catat, catat.", "Satu-satu ya.", "Kopi dulu?"],
     homeIndex: index,
     isRobot: Boolean(library?.isRobot),
+    harnessLabel: brainLabel(employee.harnessId ?? mainHarness),
   };
 }
 
@@ -274,9 +214,13 @@ export function App() {
   const office = useQuery({
     queryKey: ["office"],
     queryFn: () => api.getOffice({}),
-    // While somebody is working, keep an eye out for the finished job.
+    // While somebody is working — or parked on a permission card — keep
+    // an eye out, so the card appears while they are still waiting.
     refetchInterval: (query) =>
-      query.state.data?.tasks.some((t) => t.status === "dikerjakan") ? 4000 : false,
+      query.state.data?.tasks.some((t) => t.status === "dikerjakan") ||
+      (query.state.data?.approvals.length ?? 0) > 0
+        ? 2000
+        : false,
   });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gameRef = useRef<OfficeGame | null>(null);
@@ -307,18 +251,6 @@ export function App() {
   const [focusedRoomId, setFocusedRoomId] = useState<string | null>(null);
   const [interiorRoom, setInteriorRoom] = useState<InteriorRoomId | null>(null);
   const clockTaps = useRef({ count: 0, last: 0 });
-  const [recordOpen, setRecordOpen] = useState(false);
-  const [tourMode, setTourMode] = useState<TourMode>("kantor");
-  const [tourRoomId, setTourRoomId] = useState<InteriorRoomId>("rapat");
-  const [tourDuration, setTourDuration] = useState(35);
-  const [tourFormat, setTourFormat] = useState<TourFormat>("vertikal");
-  const [tourError, setTourError] = useState("");
-  const [tourUi, setTourUi] = useState<TourUiState | null>(null);
-  const [tourResult, setTourResult] = useState<TourResult | null>(null);
-  const activeTourRef = useRef<ActiveTour | null>(null);
-  const interiorEngineRef = useRef<RoomInterior | null>(null);
-  const recordingSupport = useMemo(() => tourRecordingSupport(), []);
-
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -331,17 +263,22 @@ export function App() {
     [savedProfile],
   );
   const employees = useMemo(() => office.data?.employees ?? [], [office.data?.employees]);
-  const npcs = useMemo(() => employees.map(employeeToNpc), [employees]);
+  const provider: HarnessStatus = office.data?.harness ?? {
+    mainHarness: "openai",
+    label: "OpenAI",
+    model: "",
+    configured: false,
+    permissionMode: "tanya-semua",
+  };
+  const npcs = useMemo(
+    () => employees.map((employee, index) => employeeToNpc(employee, index, provider.mainHarness)),
+    [employees, provider.mainHarness],
+  );
   npcsRef.current = npcs;
   const notes = office.data?.notes ?? [];
   const tasks = office.data?.tasks ?? [];
   const meetings = office.data?.meetings ?? [];
-  const provider: ProviderStatus = office.data?.provider ?? {
-    activeProvider: "openai",
-    label: "OpenAI",
-    model: "",
-    configured: false,
-  };
+  const approvals = office.data?.approvals ?? [];
   const runningTasks = tasks.filter((t) => t.status === "dikerjakan");
   const ready = Boolean(office.data);
   const openAddEmployee = () => {
@@ -472,374 +409,6 @@ export function App() {
   };
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["office"] });
-
-  const tourRoomName = useCallback(
-    (id: string) => {
-      const zone = ROOM_ZONES.find((candidate) => candidate.id === id);
-      return zone ? displayZone(zone, profile.worship).name : id;
-    },
-    [profile.worship],
-  );
-
-  /**
-   * Copy one living canvas into the recorded one, at most thirty times
-   * a second. Panels, buttons, and the REC indicator are DOM around the
-   * canvases, so they cannot appear in the file even by accident.
-   */
-  const drawTourSource = (active: ActiveTour, source: HTMLCanvasElement, force = false) => {
-    const at = performance.now();
-    if (!force && at - active.lastDrawAt < 31) return;
-    active.lastDrawAt = at;
-    const format = TOUR_FORMATS[active.settings.format];
-    drawTourCrop(
-      active.ctx,
-      source,
-      format.width,
-      format.height,
-      tourFade(active.timeline, active.elapsed, active.settings.duration),
-    );
-  };
-  const drawTourBlackFrame = (active: ActiveTour, force = false) => {
-    const at = performance.now();
-    if (!force && at - active.lastDrawAt < 31) return;
-    active.lastDrawAt = at;
-    const format = TOUR_FORMATS[active.settings.format];
-    drawTourBlack(active.ctx, format.width, format.height);
-  };
-
-  const finishTour = (active: ActiveTour) => {
-    if (active.finished) return;
-    active.finished = true;
-    if (active.timer) clearInterval(active.timer);
-    interiorEngineRef.current?.setCaptureSink(null);
-    active.stream.getTracks().forEach((track) => track.stop());
-    active.output.remove();
-    void active.wakeLock?.release().catch(() => undefined);
-    gameRef.current?.setTourCamera(null);
-    if (activeTourRef.current === active) activeTourRef.current = null;
-    setInteriorRoom(null);
-    setTourUi(null);
-    if (active.cancelled) {
-      showToast("Rekaman tur dibatalkan.");
-      return;
-    }
-    if (active.error) {
-      setTourError(active.error);
-      setRecordOpen(true);
-      return;
-    }
-    const mimeType = active.recorder.mimeType || active.mimeType || "video/webm";
-    const blob = new Blob(active.chunks, { type: mimeType });
-    if (!blob.size) {
-      setTourError("Rekamannya kosong di perangkat ini. Coba lagi, atau pakai Chrome atau Safari versi terbaru ya.");
-      setRecordOpen(true);
-      return;
-    }
-    setTourResult({
-      url: URL.createObjectURL(blob),
-      filename: `${active.filenameBase}.${tourExtension(mimeType)}`,
-      size: blob.size,
-      duration: active.elapsed,
-      label: active.resultLabel,
-      format: active.settings.format,
-      mimeType,
-      notice: active.notice,
-    });
-  };
-
-  const stopTour = (cancelled = false) => {
-    const active = activeTourRef.current;
-    if (!active || active.stopping) return;
-    active.cancelled = cancelled;
-    active.stopping = true;
-    if (active.timer) clearInterval(active.timer);
-    try {
-      if (active.recorder.state !== "inactive") active.recorder.stop();
-      else finishTour(active);
-    } catch {
-      finishTour(active);
-    }
-  };
-
-  const runTourFrame = (active: ActiveTour, at: number) => {
-    if (activeTourRef.current !== active || active.stopping) return;
-    const game = gameRef.current;
-    const canvas = canvasRef.current;
-    if (!game || !canvas) {
-      active.error = "Kantornya terputus di tengah rekaman. Coba rekam lagi ya.";
-      stopTour(false);
-      return;
-    }
-    active.elapsed = Math.min(active.settings.duration, Math.max(0, (at - active.startedAt) / 1000));
-    const segment =
-      active.timeline.find((candidate) => active.elapsed >= candidate.start && active.elapsed < candidate.end) ??
-      active.timeline[active.timeline.length - 1];
-    if (!segment) {
-      stopTour(false);
-      return;
-    }
-    active.label = segment.label;
-    const progress = (active.elapsed - segment.start) / Math.max(0.001, segment.end - segment.start);
-    const aspect = TOUR_FORMATS[active.settings.format].aspect;
-    const applyOffice = (from: TourOfficeSpec, to: TourOfficeSpec) => {
-      if (active.interiorRoomId) {
-        active.interiorRoomId = null;
-        interiorEngineRef.current?.setCaptureSink(null);
-        setInteriorRoom(null);
-      }
-      game.setTourCamera(
-        interpolateTourCamera(
-          game.tourCameraFor(from.rooms, aspect, from),
-          game.tourCameraFor(to.rooms, aspect, to),
-          progress,
-        ),
-      );
-      drawTourSource(active, canvas);
-    };
-
-    if (segment.kind === "office") {
-      applyOffice(segment.from, segment.to);
-    } else if (active.interiorFailed) {
-      // A device without WebGL still gets a complete, moving tour.
-      applyOffice(
-        { rooms: [segment.roomId], fill: 0.54, zoom: 1, panX: -0.08, panY: 0 },
-        { rooms: [segment.roomId], fill: 0.68, zoom: 1.08, panX: 0.08, panY: 0 },
-      );
-    } else {
-      if (active.interiorRoomId !== segment.roomId) {
-        active.interiorRoomId = segment.roomId;
-        setInteriorRoom(segment.roomId);
-        drawTourBlackFrame(active, true);
-      }
-      const engine = interiorEngineRef.current;
-      if (engine) engine.setTourProgress(progress, segment.sweepDegrees);
-      else drawTourBlackFrame(active);
-    }
-
-    if (at - active.lastUiAt >= 100 || active.elapsed >= active.settings.duration) {
-      active.lastUiAt = at;
-      setTourUi({
-        elapsed: active.elapsed,
-        duration: active.settings.duration,
-        label: active.label,
-        format: active.settings.format,
-      });
-    }
-    if (active.elapsed >= active.settings.duration) {
-      if (segment.kind === "office") drawTourSource(active, canvas, true);
-      stopTour(false);
-      return;
-    }
-  };
-
-  const handleInteriorEngine = (engine: RoomInterior | null) => {
-    interiorEngineRef.current = engine;
-    const active = activeTourRef.current;
-    if (engine && active) {
-      engine.setCaptureSink((source) => {
-        if (activeTourRef.current === active && !active.stopping && active.interiorRoomId) {
-          drawTourSource(active, source);
-        }
-      });
-    }
-  };
-  const handleInteriorFailed = () => {
-    const active = activeTourRef.current;
-    if (!active) return;
-    active.interiorFailed = true;
-    active.interiorRoomId = null;
-    active.notice = "Interior 360° tidak bisa dibuka di perangkat ini, jadi bagian itu tetap memakai tampilan isometrik.";
-    setInteriorRoom(null);
-  };
-
-  // A backgrounded webview stops painting. Save the clean footage that
-  // exists instead of letting the recorder collect a frozen stretch.
-  useEffect(() => {
-    const onVisibility = () => {
-      const active = activeTourRef.current;
-      if (!document.hidden || !active || active.stopping) return;
-      active.notice = "Rekaman berhenti saat aplikasi pindah ke belakang, jadi yang tersimpan hanya bagian sebelum itu.";
-      stopTour(false);
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-    // stopTour only touches refs and stable setters.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(
-    () => () => {
-      const active = activeTourRef.current;
-      if (!active) return;
-      active.cancelled = true;
-      if (active.timer) clearInterval(active.timer);
-      interiorEngineRef.current?.setCaptureSink(null);
-      if (active.recorder.state !== "inactive") active.recorder.stop();
-      active.stream.getTracks().forEach((track) => track.stop());
-      void active.wakeLock?.release().catch(() => undefined);
-      gameRef.current?.setTourCamera(null);
-    },
-    [],
-  );
-
-  const openTour = (roomId?: string) => {
-    setHintSeen(true);
-    setTourError("");
-    const selected =
-      roomId && hasInterior(roomId)
-        ? roomId
-        : focusedRoomId && hasInterior(focusedRoomId)
-          ? focusedRoomId
-          : null;
-    if (selected) {
-      setTourMode("ruangan");
-      setTourRoomId(selected);
-    }
-    setRecordOpen(true);
-  };
-
-  const closeTourResult = () => {
-    if (tourResult) URL.revokeObjectURL(tourResult.url);
-    setTourResult(null);
-  };
-
-  const startTour = () => {
-    if (activeTourRef.current) return;
-    const game = gameRef.current;
-    const canvas = canvasRef.current;
-    if (!game || !canvas) {
-      setTourError("Kantornya belum siap direkam. Tunggu sebentar lalu coba lagi ya.");
-      return;
-    }
-    const support = tourRecordingSupport();
-    if (!support.supported) {
-      setTourError("Perangkat ini belum bisa merekam video dari kantor. Coba Chrome atau Safari versi terbaru ya.");
-      return;
-    }
-    const settings: TourSettings = {
-      mode: tourMode,
-      roomId: tourRoomId,
-      duration: tourDuration,
-      format: tourFormat,
-    };
-    const format = TOUR_FORMATS[settings.format];
-    const output = document.createElement("canvas");
-    output.width = format.width;
-    output.height = format.height;
-    // In the page, but never visible: some browsers only capture a
-    // canvas that is really attached, and the bitmap keeps its full
-    // 720p size however small its CSS box is.
-    output.setAttribute("aria-hidden", "true");
-    output.style.cssText =
-      "position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0;pointer-events:none;z-index:-1";
-    document.body.appendChild(output);
-    const ctx = output.getContext("2d", { alpha: false });
-    if (!ctx) {
-      output.remove();
-      setTourError("Kanvas videonya belum bisa disiapkan di perangkat ini. Coba browser lain ya.");
-      return;
-    }
-    let stream: MediaStream | null = null;
-    let recorder: MediaRecorder;
-    try {
-      // A frame whenever the canvas changes; the tour draws thirty a
-      // second itself, so no second browser timer can starve it.
-      stream = output.captureStream();
-      recorder = new MediaRecorder(stream, {
-        ...(support.mimeType ? { mimeType: support.mimeType } : {}),
-        // Bitrate follows the chosen duration, so even a 90-second
-        // tour lands under the chat's 25 MB sending limit.
-        videoBitsPerSecond: tourVideoBitsPerSecond(settings.duration),
-      });
-    } catch {
-      stream?.getTracks().forEach((track) => track.stop());
-      output.remove();
-      setTourError("Perekam videonya belum bisa dimulai di perangkat ini. Coba browser lain ya.");
-      return;
-    }
-    if (!stream) return;
-
-    const timeline = buildTourTimeline(settings, tourRoomName, session ? "rapat" : "atrium");
-    const resultLabel = settings.mode === "ruangan" ? tourRoomName(settings.roomId) : "Kantor penuh";
-    const stamp = new Date();
-    const pad = (value: number) => String(value).padStart(2, "0");
-    const active: ActiveTour = {
-      settings,
-      timeline,
-      recorder,
-      stream,
-      output,
-      ctx,
-      chunks: [],
-      mimeType: support.mimeType,
-      startedAt: performance.now(),
-      elapsed: 0,
-      label: timeline[0]?.label ?? "Kantor penuh",
-      timer: null,
-      lastDrawAt: 0,
-      lastUiAt: 0,
-      interiorRoomId: null,
-      interiorFailed: false,
-      cancelled: false,
-      stopping: false,
-      finished: false,
-      notice: "",
-      error: "",
-      resultLabel,
-      filenameBase: `tur-${tourSlug(resultLabel)}-${settings.format}-${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())}-${pad(stamp.getHours())}${pad(stamp.getMinutes())}`,
-      wakeLock: null,
-    };
-
-    setPanel(null);
-    setDialogue(null);
-    setDebugOpen(false);
-    setToast("");
-    setRecordOpen(false);
-    setTourError("");
-    setInteriorRoom(null);
-    if (tourResult) {
-      URL.revokeObjectURL(tourResult.url);
-      setTourResult(null);
-    }
-    game.returnCameraToPlayer();
-    // Mex really walks there; nobody is teleported for the camera. In a
-    // meeting he is already at the table, so the tour leaves him seated.
-    if (!session) game.walkToRoom(settings.mode === "ruangan" ? settings.roomId : "atrium");
-
-    activeTourRef.current = active;
-    setTourUi({ elapsed: 0, duration: settings.duration, label: active.label, format: settings.format });
-    recorder.ondataavailable = (event) => {
-      if (event.data.size) active.chunks.push(event.data);
-    };
-    recorder.onerror = () => {
-      active.error = "Rekamannya terputus di tengah. Coba lagi, atau pilih durasi yang lebih pendek ya.";
-      if (!active.stopping) stopTour(false);
-    };
-    recorder.onstop = () => finishTour(active);
-    drawTourBlack(ctx, format.width, format.height);
-    try {
-      recorder.start(1000);
-    } catch {
-      active.error = "Perekam videonya belum bisa dimulai di perangkat ini. Coba browser lain ya.";
-      finishTour(active);
-      return;
-    }
-    active.startedAt = performance.now();
-    // The tour has its own clock rather than riding animation frames:
-    // a webview that throttles those must not freeze a 90-second
-    // recording at 00:00. The canvases paint on demand when their
-    // ordinary loops go quiet, and never double-paint on a normal one.
-    runTourFrame(active, active.startedAt);
-    if (activeTourRef.current === active && !active.stopping) {
-      active.timer = setInterval(() => runTourFrame(active, performance.now()), 16);
-    }
-    void navigator.wakeLock
-      ?.request("screen")
-      .then((lock) => {
-        active.wakeLock = lock;
-      })
-      .catch(() => undefined);
-  };
 
   const deleteEmployee = useMutation({
     mutationFn: (id: string) => api.deleteEmployee(id),
@@ -1014,16 +583,7 @@ export function App() {
   const focusedZone = focusedRaw ? displayZone(focusedRaw, profile.worship) : null;
   const zoomAtClose = !snap || snap.officeZoom >= 0.999;
   const zoomAtFull = !snap || snap.officeZoom <= snap.officeZoomMin + 0.001;
-  const recording = Boolean(tourUi);
   const setupNeeded = !provider.configured || employees.length === 0;
-  const tourFrame =
-    tourUi && canvasRef.current
-      ? centreCrop(
-          canvasRef.current.clientWidth,
-          canvasRef.current.clientHeight,
-          TOUR_FORMATS[tourUi.format].aspect,
-        )
-      : null;
 
   return (
     <OneScreen maxWidth="100%" className="bg-[#454f57]">
@@ -1037,7 +597,6 @@ export function App() {
           onPointerDown={() => setHintSeen(true)}
         />
 
-      {!recording && (
       <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start gap-0.5 px-1.5 pt-3 text-[var(--hud-text)] sm:gap-2.5 sm:px-4">
         <button
           type="button"
@@ -1063,12 +622,12 @@ export function App() {
           ["tim", "Tim", ICONS.tim],
           ["papan", "Papan", ICONS.papan],
           ["karakter", "Karakterku", ICONS.karakter],
-          ["provider", "Provider", ICONS.provider],
+          ["harness", "Harness", ICONS.provider],
         ] as const).map(([id, labelText, d]) => (
           <button
             key={id}
             type="button"
-            aria-label={id === "papan" ? "Papan catatan" : id === "tugas" ? "Tugas tim" : id === "rapat" ? "Rapat tim" : id === "provider" ? "Pengaturan provider" : labelText}
+            aria-label={id === "papan" ? "Papan catatan" : id === "tugas" ? "Tugas tim" : id === "rapat" ? "Rapat tim" : id === "harness" ? "Pengaturan harness" : labelText}
             onClick={() => { setHintSeen(true); setPanel(id); }}
             className="pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-full bg-[#20282f]/92 px-1.5 py-2 sm:px-3 text-[13px] font-bold text-[var(--hud-text)] shadow-lg transition hover:bg-[#20282f]/95 active:scale-95"
           >
@@ -1083,26 +642,14 @@ export function App() {
             {id === "papan" && notes.length > 0 && (
               <span className="hidden rounded-full bg-[#62d7e8] px-1.5 text-[11px] font-bold text-[#2b2119] sm:inline">{notes.length}</span>
             )}
-            {id === "provider" && !provider.configured && (
+            {id === "harness" && !provider.configured && (
               <span className="h-2 w-2 rounded-full bg-[#f2c14e]" aria-hidden="true" />
             )}
           </button>
         ))}
       </header>
-      )}
 
-        {!recording && !dialogue && !interiorRoom && !panel && !recordOpen && !tourResult && !debugOpen && (
-          <button
-            type="button"
-            onClick={() => openTour()}
-            className="absolute left-3 top-[76px] z-20 flex items-center gap-2 rounded-full bg-[#20282f]/94 px-3.5 py-2.5 text-[13px] font-bold text-[var(--hud-text)] shadow-lg ring-1 ring-white/10 transition hover:bg-[#20282f] active:scale-95"
-          >
-            <span className="h-2.5 w-2.5 rounded-full bg-[#ff4d4d] shadow-[0_0_0_4px_rgba(255,77,77,0.18)]" aria-hidden="true" />
-            Rekam tur
-          </button>
-        )}
-
-        {setupNeeded && !setupHidden && !recording && !dialogue && !panel && !interiorRoom && !session && !focusedZone && !debugOpen && !recordOpen && !tourResult && (
+        {setupNeeded && !setupHidden && !dialogue && !panel && !interiorRoom && !session && !focusedZone && !debugOpen && (
           <section
             aria-label="Panduan awal"
             className="sheet-up absolute left-3 top-[128px] z-20 w-[320px] max-w-[calc(100%-76px)] rounded-3xl bg-[#20282f]/97 p-4 text-[var(--hud-text)] shadow-2xl ring-1 ring-white/10 sm:max-w-[320px]"
@@ -1111,7 +658,7 @@ export function App() {
               <div className="min-w-0 flex-1">
                 <p className="text-[11px] font-bold uppercase tracking-wide text-[#62d7e8]">Mulai di sini</p>
                 <h2 className="mt-0.5 text-[17px] font-bold leading-tight">
-                  {employees.length === 0 ? "Kantormu masih kosong" : "Provider belum diatur"}
+                  {employees.length === 0 ? "Kantormu masih kosong" : "Harness belum diatur"}
                 </h2>
               </div>
               <button
@@ -1129,7 +676,7 @@ export function App() {
             <ul className="mt-3 grid gap-1.5 text-[13px] font-semibold">
               <li className="flex gap-2">
                 <span aria-hidden="true">{provider.configured ? "✓" : "1."}</span>
-                <span>{provider.configured ? `${provider.label} sudah diatur` : "Atur OpenAI, Anthropic, Gemini, atau OpenRouter"}</span>
+                <span>{provider.configured ? `${provider.label} jadi harness utama` : "Pilih harness utama: API, CLI lokal, atau harness eksternal"}</span>
               </li>
               <li className="flex gap-2">
                 <span aria-hidden="true">{employees.length ? "✓" : "2."}</span>
@@ -1139,11 +686,11 @@ export function App() {
             <div className="mt-3.5 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => setPanel("provider")}
+                onClick={() => setPanel("harness")}
                 className="flex items-center gap-1.5 rounded-full bg-[#62d7e8] px-3.5 py-2.5 text-[13px] font-bold text-[#14242c] active:scale-95"
               >
                 <Icon d={ICONS.provider} size={15} />
-                Atur provider
+                Atur harness
               </button>
               <button
                 type="button"
@@ -1157,7 +704,7 @@ export function App() {
           </section>
         )}
 
-        {debugOpen && !recording && (
+        {debugOpen && (
           <div className="sheet-up absolute left-3 top-[76px] z-40 w-[268px] max-w-[86vw] rounded-3xl bg-[#20282f]/96 p-4 text-[var(--hud-text)] shadow-2xl">
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-bold">Debug siang-malam</p>
@@ -1205,13 +752,13 @@ export function App() {
           </div>
         )}
 
-        {!hintSeen && !(setupNeeded && !setupHidden) && !dialogue && !debugOpen && !focusedZone && !recording && (
+        {!hintSeen && !(setupNeeded && !setupHidden) && !dialogue && !debugOpen && !focusedZone && (
           <p className="pointer-events-none absolute left-3 top-[128px] z-10 max-w-[230px] rounded-2xl bg-[#20282f]/94 px-3.5 py-2.5 text-[12.5px] leading-snug text-[#e6f2f4] shadow-lg">
             Seret layar buat geser kamera. Cubit atau tombol zoom buat zoom keluar sampai kantor penuh. Ketuk lantai buat jalan; ketuk ruangan yang sama 3 kali cepat buat zoom ke situ, lalu tombol Masuk buat lihat dalamnya 360°.
           </p>
         )}
 
-        {!dialogue && !session && !focusedZone && !panel && !interiorRoom && !recording && (
+        {!dialogue && !session && !focusedZone && !panel && !interiorRoom && (
           <div
             aria-label="Zoom kantor"
             className="absolute right-2 top-[76px] z-20 flex flex-col gap-0.5 rounded-full bg-[#20282f]/90 p-1 text-[var(--hud-text)] shadow-lg sm:right-3"
@@ -1249,7 +796,7 @@ export function App() {
           </div>
         )}
 
-        {snap?.cameraManual && !dialogue && !session && !focusedZone && !recording && (
+        {snap?.cameraManual && !dialogue && !session && !focusedZone && (
           <button
             type="button"
             aria-label="Ke karakterku"
@@ -1261,7 +808,7 @@ export function App() {
           </button>
         )}
 
-        {snap?.nearby && !dialogue && !panel && !session && !focusedZone && !recording && (
+        {snap?.nearby && !dialogue && !panel && !session && !focusedZone && (
           <button
             type="button"
             onClick={() => { setHintSeen(true); gameRef.current?.interact(); }}
@@ -1271,13 +818,13 @@ export function App() {
           </button>
         )}
 
-        {toast && !recording && (
+        {toast && (
           <p role="status" className="toast-in pointer-events-none absolute left-1/2 top-[76px] z-30 w-max max-w-[88%] -translate-x-1/2 rounded-2xl bg-[#f2f5f6] px-4 py-2.5 text-center text-sm font-semibold text-[#2b2119] shadow-xl">
             {toast}
           </p>
         )}
 
-        {focusedZone && !dialogue && !session && !recording && (
+        {focusedZone && !dialogue && !session && (
           <RoomInfoPanel
             zone={focusedZone}
             people={snap?.focusedRoomId === focusedZone.id ? snap.roomPeople : []}
@@ -1292,11 +839,10 @@ export function App() {
               showToast(`Karaktermu jalan ke ${focusedZone.name}.`);
             }}
             onEnter={() => { if (hasInterior(focusedZone.id)) enterRoom(focusedZone.id); }}
-            onRecord={() => openTour(focusedZone.id)}
           />
         )}
 
-        {dialogue && !recording && (
+        {dialogue && (
           <div className="sheet-up absolute inset-x-3 bottom-safe-offset-3 z-30 mx-auto max-w-xl rounded-3xl border-2 border-[#2b2119]/70 bg-[#f2f5f6] p-3 text-[#2b2119] shadow-2xl sm:p-4">
             <div className="flex items-center gap-3">
               <Avatar look={dialogue.npc.look} bg={avatarBg(dialogue.npc.id)} className="h-16 w-14 shrink-0 rounded-2xl" />
@@ -1400,7 +946,7 @@ export function App() {
             </form>
           </div>
         )}
-      {!dialogue && !session && !focusedZone && !zoomAtFull && !recording && (
+      {!dialogue && !session && !focusedZone && !zoomAtFull && (
         <div className="absolute right-2 top-1/2 z-20 flex -translate-y-1/2 flex-col gap-0.5 rounded-full bg-[#20282f]/88 p-1 shadow-lg sm:hidden">
           {EMOTES.map((e) => (
             <button
@@ -1417,7 +963,7 @@ export function App() {
       )}
 
       {/* Say something — the nearest employee answers */}
-      {!dialogue && !session && !focusedZone && !recording && (
+      {!dialogue && !session && !focusedZone && (
       <div className="absolute inset-x-2 bottom-safe-offset-2 z-20 mx-auto flex max-w-3xl flex-wrap items-center gap-1.5 rounded-[26px] bg-[#20282f]/94 px-2.5 py-2 shadow-2xl sm:gap-2">
         <div className="hidden gap-1 sm:flex">
           {EMOTES.map((e) => (
@@ -1454,7 +1000,7 @@ export function App() {
         </form>
       </div>
       )}
-          {session && !recording && (
+          {session && (
           <MeetingCard
             employees={npcs}
             session={session}
@@ -1487,75 +1033,15 @@ export function App() {
             worship={profile.worship}
             prayerCity={profile.prayerCity}
             now={shown}
-            clean={recording}
-            recordingAspect={tourUi ? TOUR_FORMATS[tourUi.format].aspect : null}
             deskNames={employees.map((employee) => employee.name)}
-            onEngine={handleInteriorEngine}
-            onFailed={handleInteriorFailed}
             onExit={() => setInteriorRoom(null)}
           />
         )}
 
-        {tourUi && (
-          <div className="absolute inset-0 z-[70]" aria-label="Rekaman tur sedang berjalan">
-            {tourFrame && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute rounded-[4px] ring-2 ring-white/85"
-                style={{
-                  left: tourFrame.x,
-                  top: tourFrame.y,
-                  width: tourFrame.width,
-                  height: tourFrame.height,
-                  boxShadow: "0 0 0 9999px rgba(5,9,13,0.58)",
-                }}
-              />
-            )}
-            <div className="absolute left-3 top-3 max-w-[calc(100%-24px)] rounded-2xl bg-[#11181f]/94 px-3.5 py-2.5 text-[#e6f2f4] shadow-2xl ring-1 ring-white/12">
-              <p className="flex items-center gap-2 text-[13px] font-bold">
-                <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[#ff4d4d]" aria-hidden="true" />
-                REC
-                <span className="font-game shrink-0">
-                  {formatTourClock(tourUi.elapsed)} / {formatTourClock(tourUi.duration)}
-                </span>
-                <span className="min-w-0 truncate text-[#a5f0f8]">{tourUi.label}</span>
-              </p>
-              <div
-                className="mt-2 h-1.5 w-[230px] max-w-full overflow-hidden rounded-full bg-white/15"
-                role="progressbar"
-                aria-label="Kemajuan rekaman"
-                aria-valuemin={0}
-                aria-valuemax={tourUi.duration}
-                aria-valuenow={Math.floor(tourUi.elapsed)}
-              >
-                <div
-                  className="h-full rounded-full bg-[#ff4d4d] transition-[width] duration-100"
-                  style={{ width: `${Math.min(100, (tourUi.elapsed / tourUi.duration) * 100)}%` }}
-                />
-              </div>
-              <p className="mt-1.5 text-[11px] font-semibold text-[#9fb4bc]">Panel ini tidak masuk video.</p>
-            </div>
-            <div className="absolute inset-x-3 bottom-safe-offset-3 flex justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => stopTour(false)}
-                className="rounded-full bg-[#62d7e8] px-5 py-3 text-sm font-bold text-[#14242c] shadow-2xl transition hover:bg-[#8ce4f2] active:scale-95"
-              >
-                Selesai &amp; simpan
-              </button>
-              <button
-                type="button"
-                onClick={() => stopTour(true)}
-                className="rounded-full bg-[#11181f]/94 px-5 py-3 text-sm font-bold text-[#ffb4b4] shadow-2xl ring-1 ring-white/15 active:scale-95"
-              >
-                Batal
-              </button>
-            </div>
-          </div>
-        )}
+        <ApprovalCards approvals={approvals} onChanged={invalidate} />
       </OneScreen.Fill>
 
-      {panel === "tim" && !recording && (
+      {panel === "tim" && (
         <Sheet title="Tim di kantor" onClose={() => setPanel(null)}>
           <div className="rounded-3xl bg-[#26313a] p-4 text-[#e6f2f4]">
             <div className="flex flex-wrap items-center gap-3">
@@ -1579,7 +1065,7 @@ export function App() {
             </div>
             {employees.length >= MAX_EMPLOYEES && (
               <p className="mt-2 text-[12.5px] font-semibold text-[#f2c14e]">
-                Versi 0.1 menampung maksimal 8 karyawan, sesuai kursi ruang rapat.
+                Kantor ini menampung maksimal 8 karyawan, sesuai kursi ruang rapat.
               </p>
             )}
           </div>
@@ -1667,6 +1153,10 @@ export function App() {
                     <span className="h-2 w-2 shrink-0 rounded-full bg-[#4caf7d]" />
                     {snap?.activities[npc.id] ?? npc.homeActivity}
                   </p>
+                  <p className="mt-1 text-[12px] font-bold text-[var(--dim)]">
+                    Otak: {npc.harnessLabel}{employee.harnessId ? "" : " (utama)"}
+                    {employee.memory.trim() ? " · punya memori" : ""}
+                  </p>
                   <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-[13px] leading-snug text-[var(--dim)]">{npc.jobdesk}</p>
                   {deletingEmployeeId === npc.id ? (
                     <div className="mt-2 rounded-2xl bg-[#c2543a]/12 p-2.5">
@@ -1745,7 +1235,7 @@ export function App() {
         </Sheet>
       )}
 
-      {panel === "tugas" && !recording && (
+      {panel === "tugas" && (
         <Sheet title="Tugas tim" onClose={() => setPanel(null)}>
           <TasksBoard
             employees={npcs}
@@ -1756,18 +1246,18 @@ export function App() {
             playerName={profile.displayName}
             onChanged={invalidate}
             onAddEmployee={openAddEmployee}
-            onOpenProvider={() => setPanel("provider")}
+            onOpenProvider={() => setPanel("harness")}
             onAssigned={(npc) => {
               invalidate();
               setPanel(null);
               gameRef.current?.npcSay(npc.id, "Siap, aku kerjain! 💪");
-              showToast(`${npc.name} mulai kerja. Hasil teksnya muncul di papan tugas begitu provider selesai.`);
+              showToast(`${npc.name} mulai kerja. Kalau dia butuh izin alat, kartunya muncul di sini.`);
             }}
           />
         </Sheet>
       )}
 
-      {panel === "rapat" && !recording && (
+      {panel === "rapat" && (
         <Sheet title="Rapat tim" onClose={() => setPanel(null)}>
           <MeetingsBoard
             key={openMeetingId ?? "rapat"}
@@ -1779,7 +1269,7 @@ export function App() {
             initialOpenId={openMeetingId}
             onChanged={invalidate}
             onAddEmployee={openAddEmployee}
-            onOpenProvider={() => setPanel("provider")}
+            onOpenProvider={() => setPanel("harness")}
             onStart={beginMeeting}
             onGoRoom={() => {
               setPanel(null);
@@ -1789,13 +1279,13 @@ export function App() {
         </Sheet>
       )}
 
-      {panel === "papan" && !recording && (
+      {panel === "papan" && (
         <Sheet title="Papan catatan" onClose={() => setPanel(null)}>
           <NotesBoard notes={notes} onChanged={invalidate} showToast={showToast} />
         </Sheet>
       )}
 
-      {panel === "karakter" && !recording && (
+      {panel === "karakter" && (
         <Sheet title="Karakterku" onClose={() => setPanel(null)}>
           <CharacterEditor
             initial={profile}
@@ -1809,7 +1299,7 @@ export function App() {
         </Sheet>
       )}
 
-      {panel === "karyawan" && !recording && (
+      {panel === "karyawan" && (
         <Sheet
           title={editingEmployee ? "Edit karyawan" : "Tambah karyawan"}
           onClose={() => setPanel("tim")}
@@ -1817,6 +1307,7 @@ export function App() {
           <EmployeeEditor
             key={editingEmployee?.id ?? "karyawan-baru"}
             initial={editingEmployee}
+            mainLabel={provider.label}
             onCancel={() => setPanel("tim")}
             onSaved={(employee, created) => {
               invalidate();
@@ -1833,203 +1324,12 @@ export function App() {
         </Sheet>
       )}
 
-      {panel === "provider" && !recording && (
-        <Sheet title="Pengaturan provider" onClose={() => setPanel(null)}>
-          <ProviderSettingsPanel onChanged={invalidate} showToast={showToast} />
+      {panel === "harness" && (
+        <Sheet title="Harness & memori" onClose={() => setPanel(null)}>
+          <HarnessSettingsPanel onChanged={invalidate} showToast={showToast} />
         </Sheet>
       )}
 
-      {recordOpen && !recording && (
-        <Sheet title="Rekam tur" onClose={() => setRecordOpen(false)}>
-          <p className="flex items-start gap-2.5 text-sm leading-snug text-[var(--dim)]">
-            <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-[#ff4d4d] shadow-[0_0_0_4px_rgba(255,77,77,0.16)]" aria-hidden="true" />
-            Kamera jalan sendiri dan semua tombol disembunyikan. Karaktermu dan karyawan tetap bergerak seperti biasa, lalu videonya bisa diunduh.
-          </p>
-
-          <div className="mt-4 grid grid-cols-2 gap-2" role="group" aria-label="Jenis tur">
-            {([
-              ["kantor", "Kantor penuh", "Semua area + satu interior 360°"],
-              ["ruangan", "Satu ruangan", "Dari luar, masuk 360°, keluar lagi"],
-            ] as const).map(([id, labelText, desc]) => {
-              const selected = tourMode === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setTourMode(id)}
-                  className={`rounded-3xl border p-3.5 text-left transition active:scale-[0.98] ${selected ? "border-[#ff4d4d] bg-[#26313a] text-[#e6f2f4] shadow-lg" : "border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"}`}
-                >
-                  <span className="block text-[15px] font-bold leading-tight">{labelText}</span>
-                  <span className={`mt-1 block text-[12px] leading-snug ${selected ? "text-[#a9bcc2]" : "text-[var(--dim)]"}`}>{desc}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {tourMode === "ruangan" && (
-            <label className="mt-4 block">
-              <span className="text-sm font-bold text-[var(--text)]">Ruangan</span>
-              <select
-                aria-label="Ruangan yang direkam"
-                value={tourRoomId}
-                onChange={(event) => {
-                  if (hasInterior(event.target.value)) setTourRoomId(event.target.value);
-                }}
-                className="mt-1.5 w-full rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-[15px] font-bold text-[var(--text)] outline-none focus:ring-2 focus:ring-[#1d8aa8]"
-              >
-                {ROOM_ZONES.map((rawZone) => {
-                  const zone = displayZone(rawZone, profile.worship);
-                  return (
-                    <option key={zone.id} value={zone.id}>
-                      {zone.name}
-                    </option>
-                  );
-                })}
-              </select>
-            </label>
-          )}
-
-          <p className="mt-4 text-sm font-bold text-[var(--text)]">Durasi</p>
-          <div className="mt-1.5 grid grid-cols-4 gap-2" role="group" aria-label="Durasi rekaman">
-            {([
-              [20, "Cepat"],
-              [35, "Episode"],
-              [60, "Lega"],
-              [90, "Maks"],
-            ] as const).map(([seconds, labelText]) => {
-              const selected = tourDuration === seconds;
-              return (
-                <button
-                  key={seconds}
-                  type="button"
-                  aria-label={`${seconds} detik`}
-                  aria-pressed={selected}
-                  onClick={() => setTourDuration(seconds)}
-                  className={`rounded-2xl border px-1 py-2.5 transition active:scale-95 ${selected ? "border-[#ff4d4d] bg-[#26313a] text-[#e6f2f4]" : "border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"}`}
-                >
-                  <span className="block whitespace-nowrap text-[13.5px] font-bold leading-tight sm:text-[15px]">{seconds} detik</span>
-                  <span className={`mt-0.5 block text-[11px] font-semibold ${selected ? "text-[#a9bcc2]" : "text-[var(--dim)]"}`}>{labelText}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <p className="mt-4 text-sm font-bold text-[var(--text)]">Format</p>
-          <div className="mt-1.5 grid grid-cols-2 gap-2" role="group" aria-label="Format video">
-            {(Object.entries(TOUR_FORMATS) as Array<[TourFormat, (typeof TOUR_FORMATS)[TourFormat]]>).map(([id, format]) => {
-              const selected = tourFormat === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setTourFormat(id)}
-                  className={`rounded-2xl border px-3.5 py-2.5 text-left transition active:scale-[0.98] ${selected ? "border-[#ff4d4d] bg-[#26313a] text-[#e6f2f4]" : "border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"}`}
-                >
-                  <span className="block text-[14.5px] font-bold leading-tight">{format.label}</span>
-                  <span className={`mt-0.5 block text-[11.5px] font-semibold ${selected ? "text-[#a9bcc2]" : "text-[var(--dim)]"}`}>{format.desc}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-4 rounded-3xl bg-[#26313a] px-4 py-3.5 text-[#e6f2f4]">
-            <p className="text-[13.5px] font-bold leading-snug">
-              {tourMode === "ruangan"
-                ? `Kantor penuh → ${tourRoomName(tourRoomId)} → interior 360° → keluar lagi`
-                : `Kantor penuh → atrium, robotik, ruang belakang, server, lounge, ruang rapat, sayap belakang → ${session ? "Ruang rapat" : "Atrium"} 360° → kantor penuh`}
-            </p>
-            <p className="mt-1.5 text-[12px] font-semibold text-[#a9bcc2]">
-              {TOUR_FORMATS[tourFormat].width}×{TOUR_FORMATS[tourFormat].height} · 30 fps · tanpa suara · {recordingSupport.label}
-            </p>
-            <p className="mt-1 text-[12px] font-bold text-[#a5f0f8]">
-              Perkiraan ukuran ±{formatTourBytes(tourEstimatedBytes(tourDuration))} — target di bawah 25 MB
-            </p>
-          </div>
-
-          {!recordingSupport.supported && (
-            <p role="alert" className="mt-3 rounded-2xl bg-[#c2543a]/14 px-3.5 py-2.5 text-[13px] font-semibold text-[var(--text)]">
-              Perangkat ini belum bisa merekam video dari kantor. Coba Chrome atau Safari versi terbaru ya.
-            </p>
-          )}
-          {tourError && (
-            <p role="alert" className="mt-3 rounded-2xl bg-[#c2543a]/14 px-3.5 py-2.5 text-[13px] font-semibold text-[var(--text)]">
-              {tourError}
-            </p>
-          )}
-
-          <button
-            type="button"
-            disabled={!recordingSupport.supported}
-            onClick={startTour}
-            className="mt-4 flex w-full items-center justify-center gap-2.5 rounded-full bg-[#e63b3b] px-5 py-3.5 text-[15px] font-bold text-white shadow-lg transition hover:bg-[#f04a4a] active:scale-95 disabled:cursor-default disabled:opacity-45"
-          >
-            <span className="h-3 w-3 rounded-full bg-white" aria-hidden="true" />
-            Mulai rekam
-          </button>
-          <p className="mt-2.5 text-[12.5px] leading-snug text-[var(--dim)]">
-            Jangan pindah aplikasi selama rekaman. Karaktermu akan jalan ke {tourMode === "ruangan" ? tourRoomName(tourRoomId) : "atrium"}; kalau rapat lagi jalan, dia tetap duduk di ruang rapat.
-          </p>
-        </Sheet>
-      )}
-
-      {tourResult && !recording && (
-        <Sheet title="Tur selesai" onClose={closeTourResult}>
-          <video
-            src={tourResult.url}
-            controls
-            playsInline
-            preload="metadata"
-            aria-label={`Pratinjau video tur ${tourResult.label}`}
-            className="max-h-[52dvh] w-full rounded-3xl bg-black object-contain shadow-lg"
-          />
-          <p className="mt-3 text-base font-bold text-[var(--text)]">{tourResult.label}</p>
-          <p className="mt-0.5 text-sm text-[var(--dim)]">
-            {formatTourClock(tourResult.duration)} · {TOUR_FORMATS[tourResult.format].width}×{TOUR_FORMATS[tourResult.format].height} · {tourResult.mimeType.includes("mp4") ? "MP4" : "WebM"} ·{" "}
-            <span className="font-bold text-[var(--text)]">{formatTourBytes(tourResult.size)}</span> · tanpa suara
-          </p>
-          {tourResult.size <= TOUR_SEND_LIMIT_BYTES ? (
-            <p className="mt-1 text-[13px] font-semibold text-[var(--dim)]">Ukuran file di bawah 25 MB.</p>
-          ) : (
-            <p role="alert" className="mt-2 rounded-2xl bg-[#c2543a]/14 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
-              File ini di atas 25 MB. Rekam lagi dengan durasi lebih pendek ya.
-            </p>
-          )}
-          {tourResult.notice && (
-            <p className="mt-2 rounded-2xl bg-[#f2c14e]/18 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
-              {tourResult.notice}
-            </p>
-          )}
-          <a
-            href={tourResult.url}
-            download={tourResult.filename}
-            className="mt-4 flex w-full items-center justify-center rounded-full bg-[#e63b3b] px-5 py-3.5 text-[15px] font-bold text-white shadow-lg transition hover:bg-[#f04a4a] active:scale-95"
-          >
-            Unduh video
-          </a>
-          <p className="mt-2 break-all text-center text-[11.5px] text-[var(--dim)]">{tourResult.filename}</p>
-          <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                closeTourResult();
-                setRecordOpen(true);
-              }}
-              className="flex-1 rounded-full bg-[var(--chip)] px-4 py-2.5 text-sm font-bold text-[var(--text)] active:scale-95"
-            >
-              Rekam lagi
-            </button>
-            <button
-              type="button"
-              onClick={closeTourResult}
-              className="flex-1 rounded-full bg-[var(--chip)] px-4 py-2.5 text-sm font-bold text-[var(--text)] active:scale-95"
-            >
-              Tutup
-            </button>
-          </div>
-        </Sheet>
-      )}
     </OneScreen>
   );
 }
@@ -2054,11 +1354,7 @@ function RoomInteriorView({
   worship,
   prayerCity,
   now,
-  clean,
-  recordingAspect,
   deskNames,
-  onEngine,
-  onFailed,
   onExit,
 }: {
   roomId: InteriorRoomId;
@@ -2072,23 +1368,14 @@ function RoomInteriorView({
   worship: WorshipKind;
   prayerCity: PrayerCityId;
   now: Date;
-  /** A tour is filming: no header, controls, or keyboard camera. */
-  clean: boolean;
-  recordingAspect: number | null;
   /** Hired employee names by neutral workstation index. */
   deskNames: string[];
-  onEngine: (engine: RoomInterior | null) => void;
-  onFailed: () => void;
   onExit: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<RoomInterior | null>(null);
   const stateRef = useRef(getState);
   stateRef.current = getState;
-  const engineCallbackRef = useRef(onEngine);
-  engineCallbackRef.current = onEngine;
-  const failedCallbackRef = useRef(onFailed);
-  failedCallbackRef.current = onFailed;
   const [people, setPeople] = useState<InteriorHudPerson[]>(() =>
     (getState()?.people ?? [])
       .filter((person) =>
@@ -2116,16 +1403,12 @@ function RoomInteriorView({
         worship,
         prayerCity,
         now,
-        recordingAspect: recordingAspect ?? undefined,
       });
       engineRef.current = engine;
-      engineCallbackRef.current(engine);
     } catch {
       setFailed(true);
-      failedCallbackRef.current();
     }
     return () => {
-      engineCallbackRef.current(null);
       engine?.destroy();
       engineRef.current = null;
     };
@@ -2134,7 +1417,6 @@ function RoomInteriorView({
   }, [roomId]);
 
   useEffect(() => {
-    if (clean) return;
     const onKey = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
       if (key === "escape") {
@@ -2150,7 +1432,7 @@ function RoomInteriorView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onExit, clean]);
+  }, [onExit]);
 
   const control = (
     labelText: string,
@@ -2172,8 +1454,8 @@ function RoomInteriorView({
   return (
     <div
       className="absolute inset-0 z-50 bg-[#11181f]"
-      role={clean ? undefined : "dialog"}
-      aria-modal={clean ? undefined : true}
+      role="dialog"
+      aria-modal={true}
       aria-label={`Di dalam ${zone.name}`}
     >
       <canvas
@@ -2183,7 +1465,6 @@ function RoomInteriorView({
         aria-label={`Interior 3D ${zone.name}. Geser untuk memutar kamera 360 derajat, cubit atau scroll untuk zoom. Tombol Keluar atau Esc kembali ke kantor.`}
       />
 
-      {!clean && (
       <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 px-3 pt-3 sm:px-4">
         <div className="min-w-0 rounded-2xl bg-[#20282f]/94 px-3.5 py-2 text-[var(--hud-text)] shadow-lg">
           <p className="flex items-center gap-2 text-[16px] font-bold leading-tight">
@@ -2205,9 +1486,8 @@ function RoomInteriorView({
           Keluar
         </button>
       </header>
-      )}
 
-      {failed && !clean && (
+      {failed && (
         <div className="absolute inset-0 grid place-items-center px-6">
           <div className="max-w-sm rounded-3xl bg-[#20282f] p-5 text-center text-[var(--hud-text)] shadow-2xl">
             <p className="text-base font-bold">Ruangan 3D-nya belum bisa dibuka di perangkat ini.</p>
@@ -2225,7 +1505,7 @@ function RoomInteriorView({
         </div>
       )}
 
-      {!failed && !clean && (
+      {!failed && (
         <div className="absolute inset-x-3 bottom-safe-offset-3 z-10 mx-auto max-w-2xl rounded-[26px] bg-[#20282f]/94 px-3 py-2.5 shadow-2xl">
           <p className="truncate px-1 text-[12.5px] leading-snug text-[var(--hud-dim)]" role="status">
             {people.length ? (
@@ -2274,7 +1554,6 @@ function RoomInfoPanel({
   onBack,
   onWalk,
   onEnter,
-  onRecord,
 }: {
   zone: RoomZone;
   people: Array<{ id: string; activity: string }>;
@@ -2288,8 +1567,6 @@ function RoomInfoPanel({
   onWalk: () => void;
   /** Into the 360 interior — every room has one, and this is the door. */
   onEnter: () => void;
-  /** Film this room's episode: outside, 360 interior, and back out. */
-  onRecord: () => void;
 }) {
   const status =
     zone.id === "atrium"
@@ -2326,16 +1603,6 @@ function RoomInfoPanel({
       >
         <Icon d={ICONS.masuk} size={17} />
         Masuk ke dalam · kamera 360°
-      </button>
-
-      <button
-        type="button"
-        onClick={onRecord}
-        aria-label={`Rekam tur ${zone.name}`}
-        className="mt-2 flex w-full items-center justify-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-[13.5px] font-bold text-[var(--hud-text)] ring-1 ring-white/12 transition hover:bg-white/16 active:scale-95"
-      >
-        <span className="h-2.5 w-2.5 rounded-full bg-[#ff4d4d] shadow-[0_0_0_4px_rgba(255,77,77,0.16)]" aria-hidden="true" />
-        Rekam tur ruangan ini
       </button>
 
       {prayer && (
@@ -2462,18 +1729,107 @@ function taskTime(iso: string) {
   }).format(new Date(iso));
 }
 
+/**
+ * The permission card. An employee who wants to use a tool stops here and
+ * waits: the exact action is on the card, and nothing runs until the
+ * owner answers. Critical actions land here in every permission mode.
+ */
+function ApprovalCards({
+  approvals,
+  onChanged,
+}: {
+  approvals: Approval[];
+  onChanged: () => void;
+}) {
+  const [error, setError] = useState("");
+  const answer = useMutation({
+    mutationFn: (vars: { id: string; approved: boolean }) =>
+      api.answerApproval(vars.id, vars.approved),
+    onSuccess: () => {
+      setError("");
+      onChanged();
+    },
+    onError: (e) => setError(errorMessage(e, "Jawaban izin gagal dikirim. Coba lagi ya.")),
+  });
+  const card = approvals[0];
+  if (!card) return null;
+  const critical = card.level === "kritis";
+  return (
+    <div className="absolute inset-x-3 bottom-safe-offset-3 z-[80] mx-auto max-w-xl">
+      <section
+        role="alertdialog"
+        aria-label={`Kartu izin: ${card.employeeName} mau ${card.title.toLowerCase()}`}
+        className={`sheet-up rounded-3xl border-2 bg-[#20282f]/98 p-4 text-[#e6f2f4] shadow-2xl ${
+          critical ? "border-[#e63b3b]" : "border-[#f2c14e]"
+        }`}
+      >
+        <p className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wide">
+          <span className={critical ? "text-[#ffb4b4]" : "text-[#f2c14e]"}>
+            {critical ? "Tugas berbahaya — selalu minta izin" : "Minta izin alat"}
+          </span>
+          {approvals.length > 1 && (
+            <span className="rounded-full bg-white/12 px-2 py-0.5 normal-case tracking-normal">
+              +{approvals.length - 1} kartu lagi menunggu
+            </span>
+          )}
+        </p>
+        <h2 className="mt-1 text-[17px] font-bold leading-tight">
+          {card.employeeName} mau: {card.title}
+        </h2>
+        {card.criticalReason && (
+          <p className="mt-0.5 text-[13px] font-semibold text-[#ffb4b4]">
+            Kenapa berbahaya: {card.criticalReason}.
+          </p>
+        )}
+        {card.reason && (
+          <p className="mt-1 text-[13px] leading-snug text-[#a9bcc2]">Alasannya: {card.reason}</p>
+        )}
+        <pre className="font-game mt-2.5 max-h-[32dvh] overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-black/35 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#a5f0f8]">
+          {card.detail}
+        </pre>
+        <p className="mt-2 text-[12px] font-semibold text-[#a9bcc2]">
+          {card.employeeName} berhenti dan menunggu jawabanmu. Belum ada yang dijalankan.
+        </p>
+        {error && (
+          <p role="alert" className="mt-2 text-[13px] font-semibold text-[#ffb4b4]">{error}</p>
+        )}
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            disabled={answer.isPending}
+            onClick={() => answer.mutate({ id: card.id, approved: false })}
+            className="flex-1 rounded-full bg-white/12 px-4 py-3 text-sm font-bold active:scale-95 disabled:opacity-55"
+          >
+            Tolak
+          </button>
+          <button
+            type="button"
+            disabled={answer.isPending}
+            onClick={() => answer.mutate({ id: card.id, approved: true })}
+            className={`flex-[1.4] rounded-full px-4 py-3 text-sm font-bold active:scale-95 disabled:opacity-55 ${
+              critical ? "bg-[#e63b3b] text-white" : "bg-[#62d7e8] text-[#14242c]"
+            }`}
+          >
+            {answer.isPending ? "Mengirim…" : critical ? "Ya, izinkan aksi berbahaya ini" : "Setuju, jalankan"}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function ProviderNotice({
   provider,
   onOpenProvider,
 }: {
-  provider: ProviderStatus;
+  provider: HarnessStatus;
   onOpenProvider: () => void;
 }) {
   if (provider.configured) {
     return (
       <p className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-[#4caf7d]/14 px-3.5 py-2.5 text-[13px] font-semibold text-[var(--text)]">
         <span className="h-2 w-2 rounded-full bg-[#4caf7d]" aria-hidden="true" />
-        Provider aktif: {provider.label} · {provider.model}
+        Harness utama: {provider.label}{provider.model ? ` · ${provider.model}` : ""}
         <button type="button" onClick={onOpenProvider} className="ml-auto rounded-full bg-[var(--surface)] px-3 py-1 text-[12px] font-bold active:scale-95">
           Ganti
         </button>
@@ -2482,16 +1838,16 @@ function ProviderNotice({
   }
   return (
     <div className="mt-3 rounded-2xl bg-[#f2c14e]/18 px-3.5 py-3 text-[13px] leading-snug text-[var(--text)]">
-      <p className="font-bold">Provider belum diatur.</p>
+      <p className="font-bold">Harness utama belum lengkap.</p>
       <p className="mt-0.5 text-[var(--dim)]">
-        Isi API key dan model OpenAI, Anthropic, Gemini, atau OpenRouter dulu supaya karyawan bisa menjawab.
+        Pilih harness utama — API provider, Claude Code, Codex, OpenCode, Hermes, OpenClaw, OpenBot, atau custom — supaya karyawan bisa kerja. Karyawan yang otaknya sudah diganti sendiri tetap bisa jalan.
       </p>
       <button
         type="button"
         onClick={onOpenProvider}
         className="mt-2 rounded-full bg-[#26313a] px-3.5 py-2 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95"
       >
-        Atur provider
+        Atur harness
       </button>
     </div>
   );
@@ -2501,7 +1857,7 @@ function TasksBoard({
   employees, provider, tasks, selectedId, onSelect, playerName, onChanged, onAddEmployee, onOpenProvider, onAssigned,
 }: {
   employees: NpcDef[];
-  provider: ProviderStatus;
+  provider: HarnessStatus;
   tasks: Task[];
   selectedId: string;
   onSelect: (id: string) => void;
@@ -2539,7 +1895,7 @@ function TasksBoard({
   return (
     <div>
       <p className="text-sm text-[var(--dim)]">
-        Kasih kerjaan sesuai jobdesk yang kamu tulis. Di v0.1 hasilnya berupa teks dari provider pilihanmu; karyawan tidak otomatis membaca file komputer, browsing, atau mengubah aplikasi lain.
+        Kasih kerjaan sesuai jobdesk yang kamu tulis. Karyawan kerja dengan otaknya sendiri dan bisa memakai alat mexoffice — baca dan tulis file di folder kerjanya, jalankan perintah — sesuai mode izinmu. Tugas berbahaya selalu minta izin dulu lewat kartu izin.
       </p>
       <ProviderNotice provider={provider} onOpenProvider={onOpenProvider} />
 
@@ -2594,10 +1950,6 @@ function TasksBoard({
             className="mt-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!provider.configured) {
-                setError("Atur provider dulu, lalu kirim tugasnya lagi ya.");
-                return;
-              }
               if (!brief.trim()) {
                 setError("Tulis dulu tugasnya.");
                 return;
@@ -2608,6 +1960,7 @@ function TasksBoard({
           >
             <p className="text-[15px] font-bold text-[var(--text)]">
               {npc.name} <span className="ml-1 rounded-full bg-[#26313a] px-2 py-0.5 align-middle text-[11px] font-bold text-[#a5f0f8]">{npc.role}</span>
+              {npc.harnessLabel && <span className="ml-1 rounded-full bg-[#62d7e8]/30 px-2 py-0.5 align-middle text-[11px] font-bold text-[var(--text)]">otak: {npc.harnessLabel}</span>}
             </p>
             <p className="mt-2 text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">Jobdesk tulisanmu</p>
             <p className="mt-0.5 whitespace-pre-wrap text-[13px] leading-snug text-[var(--dim)]">{npc.jobdesk}</p>
@@ -2628,7 +1981,7 @@ function TasksBoard({
                   aria-label={`Tugas buat ${npc.name}`}
                   value={brief}
                   onChange={(event) => setBrief(event.target.value)}
-                  placeholder="Tulis hasil teks yang kamu butuhkan, bahan yang harus dipakai, dan format jawabannya…"
+                  placeholder="Tulis tugasnya: hasil yang kamu butuhkan, file yang harus dibaca atau dibuat, dan format jawabannya…"
                   rows={4}
                   className="mt-1.5 w-full resize-none rounded-2xl bg-[var(--chip)] px-3.5 py-2.5 text-[15px] text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]"
                 />
@@ -2637,10 +1990,10 @@ function TasksBoard({
                   disabled={assign.isPending}
                   className="mt-3 w-full rounded-full bg-[#62d7e8] py-3 text-[15px] font-bold text-[#2b2119] active:scale-[0.98] disabled:opacity-60"
                 >
-                  {assign.isPending ? `Menghubungi ${provider.label}…` : `Kasih tugas ke ${npc.name}`}
+                  {assign.isPending ? "Mengirim tugas…" : `Kasih tugas ke ${npc.name}`}
                 </button>
                 <p className="mt-2 text-center text-[12px] text-[var(--dim)]">
-                  Server lokal tetap harus jalan selama provider menjawab. Hasilnya tersimpan di papan ini.
+                  Server lokal tetap harus jalan selama karyawan kerja. Hasil dan aksi alatnya tersimpan di papan ini.
                 </p>
               </>
             )}
@@ -2662,7 +2015,7 @@ function TasksBoard({
           <p className="text-3xl">📋</p>
           <p className="mt-2 font-bold text-[var(--text)]">Belum ada tugas.</p>
           <p className="mx-auto mt-1 max-w-xs text-sm text-[var(--dim)]">
-            Kasih satu tugas di atas, nanti karyawan yang dipilih balik ke mejanya selama provider bekerja.
+            Kasih satu tugas di atas, nanti karyawan yang dipilih balik ke mejanya dan kerja dengan otaknya sendiri.
           </p>
         </div>
       ) : (
@@ -2707,7 +2060,7 @@ function TasksBoard({
                 )}
                 {task.status === "gagal" && owner && (
                   <p className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[var(--dim)]">
-                    {result || "Tugas ini belum sempat selesai. Cek provider-nya, lalu kasih lagi ya."}
+                    {result || "Tugas ini belum sempat selesai. Cek harness-nya, lalu kasih lagi ya."}
                   </p>
                 )}
 
@@ -2813,7 +2166,7 @@ function MeetingCard({
         <>
           <p role="status" className="mt-2 text-[14px] leading-snug text-[#3d4a54]">
             {arrived >= employees.length
-              ? "Semua sudah kumpul. Provider lagi menyusun diskusinya…"
+              ? "Semua sudah kumpul. Tiap karyawan bicara dengan otaknya sendiri, satu-satu…"
               : `Tim lagi jalan ke ruang rapat… ${arrived} dari ${employees.length} sudah duduk.`}
           </p>
           <div className="mt-2.5 flex gap-1" aria-hidden="true">
@@ -2906,7 +2259,7 @@ function MeetingsBoard({
   employees, provider, meetings, tasks, playerName, initialOpenId, onChanged, onAddEmployee, onOpenProvider, onStart, onGoRoom,
 }: {
   employees: NpcDef[];
-  provider: ProviderStatus;
+  provider: HarnessStatus;
   meetings: Meeting[];
   tasks: Task[];
   playerName: string;
@@ -2972,10 +2325,6 @@ function MeetingsBoard({
         className="mt-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!provider.configured) {
-            setError("Atur provider dulu, lalu mulai rapatnya lagi ya.");
-            return;
-          }
           if (!topic.trim()) {
             setError("Tulis dulu topik rapatnya, atau ketuk salah satu contoh di bawah.");
             return;
@@ -3070,12 +2419,12 @@ function MeetingsBoard({
                               <p className="mt-0.5 text-[13.5px] leading-snug text-[var(--text)]">{f.task}</p>
                               <button
                                 type="button"
-                                disabled={!owner || done || busy || assign.isPending || !provider.configured}
+                                disabled={!owner || done || busy || assign.isPending}
                                 aria-label={`Kasih tugas tindak lanjut ke ${owner?.name ?? f.npcId}: ${f.task.slice(0, 40)}`}
                                 onClick={() => assign.mutate({ npcId: f.npcId, brief: f.task, key })}
                                 className="mt-1.5 rounded-full bg-[#26313a] px-3.5 py-1.5 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95 disabled:opacity-55"
                               >
-                                {!owner ? "Karyawan sudah dihapus" : done ? "Sudah dikerjakan ✓" : busy ? `${owner.name} lagi kerja` : !provider.configured ? "Atur provider dulu" : "Kasih tugas ini"}
+                                {!owner ? "Karyawan sudah dihapus" : done ? "Sudah dikerjakan ✓" : busy ? `${owner.name} lagi kerja` : "Kasih tugas ini"}
                               </button>
                             </div>
                           </li>
@@ -3374,10 +2723,12 @@ const INPUT_CLASS =
 
 function EmployeeEditor({
   initial,
+  mainLabel,
   onCancel,
   onSaved,
 }: {
   initial: Employee | null;
+  mainLabel: string;
   onCancel: () => void;
   onSaved: (employee: Employee, created: boolean) => void;
 }) {
@@ -3391,6 +2742,10 @@ function EmployeeEditor({
   const [name, setName] = useState(initial?.name ?? "");
   const [role, setRole] = useState(initial?.role ?? "");
   const [jobdesk, setJobdesk] = useState(initial?.jobdesk ?? "");
+  const [harnessId, setHarnessId] = useState<string>(initial?.harnessId ?? "");
+  const [permissionMode, setPermissionMode] = useState<string>(initial?.permissionMode ?? "");
+  const [memory, setMemory] = useState(initial?.memory ?? "");
+  const [workspace, setWorkspace] = useState(initial?.workspace ?? "");
   const [error, setError] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
 
@@ -3442,6 +2797,10 @@ function EmployeeEditor({
             source === "library"
               ? { type: "library", id: libraryId }
               : { type: "upload", imageDataUrl },
+          harnessId: (harnessId || null) as BrainId | null,
+          permissionMode: (permissionMode || null) as PermissionMode | null,
+          memory: memory.trim(),
+          workspace: workspace.trim(),
         });
       }}
     >
@@ -3566,6 +2925,80 @@ function EmployeeEditor({
         Jobdesk ini dipakai saat karyawan diajak ngobrol, diberi tugas, dan ikut rapat. Tulis juga gaya jawaban atau batasnya kalau perlu.
       </p>
 
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="employee-harness" className="text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+            Otak (harness)
+          </label>
+          <select
+            id="employee-harness"
+            aria-label="Otak karyawan"
+            value={harnessId}
+            onChange={(event) => setHarnessId(event.target.value)}
+            className={`${INPUT_CLASS} mt-1.5`}
+          >
+            <option value="">Ikuti harness utama ({mainLabel})</option>
+            {BRAIN_OPTIONS.map((brain) => (
+              <option key={brain.id} value={brain.id}>
+                {brain.label} — {brain.group}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-[12px] leading-snug text-[var(--dim)]">
+            Karyawan baru otomatis memakai harness utama. Ganti di sini kalau karyawan ini otaknya mau beda sendiri.
+          </p>
+        </div>
+        <div>
+          <label htmlFor="employee-permission" className="text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+            Izin alat
+          </label>
+          <select
+            id="employee-permission"
+            aria-label="Izin alat karyawan"
+            value={permissionMode}
+            onChange={(event) => setPermissionMode(event.target.value)}
+            className={`${INPUT_CLASS} mt-1.5`}
+          >
+            <option value="">Ikuti pengaturan kantor</option>
+            {PERMISSION_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-[12px] leading-snug text-[var(--dim)]">
+            Tugas berbahaya tetap selalu minta izin, apa pun pilihannya.
+          </p>
+        </div>
+      </div>
+
+      <label htmlFor="employee-workspace" className="mt-4 block text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+        Folder kerja <span className="normal-case">(boleh kosong)</span>
+      </label>
+      <input
+        id="employee-workspace"
+        aria-label="Folder kerja karyawan"
+        maxLength={500}
+        value={workspace}
+        onChange={(event) => setWorkspace(event.target.value)}
+        placeholder="Kosong = subfolder sendiri di folder kerja kantor"
+        className={`${INPUT_CLASS} mt-1.5 font-game`}
+      />
+
+      <label htmlFor="employee-memory" className="mt-4 block text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+        Memori karyawan
+      </label>
+      <textarea
+        id="employee-memory"
+        aria-label="Memori karyawan"
+        maxLength={12000}
+        value={memory}
+        onChange={(event) => setMemory(event.target.value)}
+        placeholder="Yang harus diingat karyawan ini. Hasil tugasnya ditambahkan sendiri ke sini; kamu bisa mengedit atau menghapusnya kapan saja."
+        rows={4}
+        className={`${INPUT_CLASS} mt-1.5 resize-none leading-relaxed`}
+      />
+
       {error && <p role="alert" className="mt-3 text-sm font-semibold text-[#c2543a]">{error}</p>}
       <div className="mt-5 flex gap-2">
         <button
@@ -3587,42 +3020,75 @@ function EmployeeEditor({
   );
 }
 
-type ProviderFormDraft = {
+type BrainFormDraft = {
   model: string;
   baseUrl: string;
+  format: string;
+  command: string;
+  agentId: string;
+  automationDir: string;
   apiKey: string;
   clearApiKey: boolean;
 };
-type ProviderForm = {
-  activeProvider: ProviderId;
-  providers: Record<ProviderId, ProviderFormDraft>;
-};
-const PROVIDER_ORDER: ProviderId[] = ["openai", "anthropic", "gemini", "openrouter"];
-const PROVIDER_NOTES: Record<ProviderId, string> = {
-  openai: "Chat Completions",
-  anthropic: "Messages API",
-  gemini: "GenerateContent",
-  openrouter: "Banyak model, satu API",
+type HarnessForm = {
+  mainHarness: BrainId;
+  permissionMode: PermissionMode;
+  workspaceRoot: string;
+  officeMemory: string;
+  brains: Record<BrainId, BrainFormDraft>;
 };
 
-function providerFormFromSettings(settings: ProviderSettings): ProviderForm {
+const BRAIN_HELP: Record<BrainId, string> = {
+  openai: "API key dan nama model dari akun OpenAI-mu.",
+  anthropic: "API key dan nama model dari akun Anthropic-mu.",
+  gemini: "API key dan nama model dari Google AI Studio.",
+  openrouter: "Satu kunci OpenRouter untuk banyak model.",
+  custom:
+    "Provider apa pun dengan base URL sendiri — Ollama, LM Studio, gateway kantor, DeepSeek, dan sejenisnya. Pilih format yang ia pakai.",
+  "claude-code":
+    "Menjalankan Claude Code yang sudah terpasang dan sudah login di komputer ini. Tidak ada API key di kantor; login tetap milik CLI-nya.",
+  codex:
+    "Menjalankan Codex yang sudah terpasang dan sudah login di komputer ini, dalam sandbox read-only. Aksi file lewat alat mexoffice yang ada kartu izinnya.",
+  opencode:
+    "Menjalankan OpenCode yang sudah terpasang dan sudah login di komputer ini, dengan agent plan. Aksi file lewat alat mexoffice.",
+  hermes:
+    "API server resmi Hermes Agent. Nyalakan API_SERVER_ENABLED=true dan isi API_SERVER_KEY di ~/.hermes/.env, jalankan hermes gateway, lalu tempel kuncinya di sini.",
+  openclaw:
+    "HTTP API resmi OpenClaw Gateway. Nyalakan gateway.http.endpoints.chatCompletions.enabled di konfigurasi OpenClaw; kuncinya token gateway, dan model memilih agent-nya (misalnya openclaw/default).",
+  openbot:
+    "Local scripts API resmi OpenBot. Nyalakan Local scripts untuk agent-nya di OpenBot (pengaturan agent → Permissions), lalu isi nama atau id agent itu. Token dibaca server lokal dari file OpenBot saat tugas jalan dan tidak disimpan di sini.",
+  generic:
+    "Adapter untuk harness lain yang punya endpoint HTTP OpenAI- atau Anthropic-compatible. Isi endpoint dan formatnya sendiri.",
+};
+
+function harnessFormFromSettings(settings: HarnessSettings): HarnessForm {
   return {
-    activeProvider: settings.activeProvider,
-    providers: Object.fromEntries(
-      PROVIDER_ORDER.map((id) => [
-        id,
-        {
-          model: settings.providers[id].model,
-          baseUrl: settings.providers[id].baseUrl,
-          apiKey: "",
-          clearApiKey: false,
-        },
-      ]),
-    ) as Record<ProviderId, ProviderFormDraft>,
+    mainHarness: settings.mainHarness,
+    permissionMode: settings.permissionMode,
+    workspaceRoot: settings.workspaceRoot,
+    officeMemory: settings.officeMemory,
+    brains: Object.fromEntries(
+      BRAIN_OPTIONS.map((brain) => {
+        const saved = settings.brains[brain.id];
+        return [
+          brain.id,
+          {
+            model: saved.model,
+            baseUrl: saved.baseUrl,
+            format: saved.format === "anthropic" ? "anthropic" : "openai",
+            command: saved.command,
+            agentId: saved.agentId,
+            automationDir: saved.automationDir,
+            apiKey: "",
+            clearApiKey: false,
+          },
+        ];
+      }),
+    ) as Record<BrainId, BrainFormDraft>,
   };
 }
 
-function ProviderSettingsPanel({
+function HarnessSettingsPanel({
   onChanged,
   showToast,
 }: {
@@ -3631,49 +3097,50 @@ function ProviderSettingsPanel({
 }) {
   const queryClient = useQueryClient();
   const settings = useQuery({
-    queryKey: ["providers"],
-    queryFn: () => api.getProviders(),
+    queryKey: ["harness"],
+    queryFn: () => api.getHarness(),
   });
-  const [form, setForm] = useState<ProviderForm | null>(null);
-  const [selected, setSelected] = useState<ProviderId>("openai");
-  const [error, setError] = useState("");
+  const [form, setForm] = useState<HarnessForm | null>(null);
+  const [selected, setSelected] = useState<BrainId>("openai");
   const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
 
   useEffect(() => {
     if (settings.data && !form) {
-      setForm(providerFormFromSettings(settings.data));
-      setSelected(settings.data.activeProvider);
+      setForm(harnessFormFromSettings(settings.data));
+      setSelected(settings.data.mainHarness);
     }
   }, [settings.data, form]);
 
   const save = useMutation({
-    mutationFn: (value: ProviderForm) => api.saveProviders(value),
+    mutationFn: async (value: HarnessForm) => {
+      const saved = await api.saveHarness({
+        mainHarness: value.mainHarness,
+        permissionMode: value.permissionMode,
+        workspaceRoot: value.workspaceRoot,
+        brains: value.brains,
+      });
+      await api.saveOfficeMemory(value.officeMemory);
+      return { ...saved, officeMemory: value.officeMemory };
+    },
     onSuccess: (data) => {
-      queryClient.setQueryData(["providers"], data);
-      setForm(providerFormFromSettings(data));
+      queryClient.setQueryData(["harness"], data);
+      setForm(harnessFormFromSettings(data));
       setError("");
-      setNotice("Pengaturan provider tersimpan lokal. API key tidak ditampilkan lagi di browser.");
+      setNotice("Pengaturan harness dan memori kantor tersimpan lokal. Kunci tidak ditampilkan lagi di browser.");
       onChanged();
-      showToast("Pengaturan provider tersimpan lokal.");
+      showToast("Pengaturan harness tersimpan lokal.");
     },
     onError: (e) => {
       setNotice("");
-      setError(errorMessage(e, "Pengaturan provider gagal disimpan."));
+      setError(errorMessage(e, "Pengaturan harness gagal disimpan."));
     },
   });
+
   const test = useMutation({
     mutationFn: () => {
-      if (!form) throw new Error("Pengaturan provider belum siap.");
-      const draft = form.providers[selected];
-      if (draft.clearApiKey && !draft.apiKey.trim()) {
-        throw new Error("API key ditandai untuk dihapus. Isi kunci baru atau batalkan penghapusan sebelum tes.");
-      }
-      return api.testProvider({
-        provider: selected,
-        model: draft.model.trim(),
-        baseUrl: draft.baseUrl.trim(),
-        apiKey: draft.apiKey.trim() || undefined,
-      });
+      if (!form) throw new Error("Pengaturan harness belum siap.");
+      return api.testBrain({ brain: selected, ...form.brains[selected] });
     },
     onSuccess: (data) => {
       setError("");
@@ -3685,18 +3152,20 @@ function ProviderSettingsPanel({
     },
   });
 
-  if (settings.isPending || (!form && !settings.error)) {
-    return <p className="text-sm font-semibold text-[var(--dim)]">Membuka pengaturan provider…</p>;
+  if (settings.isPending || (!form && !settings.isError)) {
+    return <p className="text-sm font-semibold text-[var(--dim)]">Membuka pengaturan harness…</p>;
   }
-  if (settings.error || !settings.data || !form) {
+  if (settings.isError || !settings.data || !form) {
     return (
-      <div className="rounded-3xl bg-[var(--chip)] p-5 text-center">
-        <p className="font-bold text-[var(--text)]">Pengaturan provider belum bisa dibuka.</p>
-        <p className="mt-1 text-sm text-[var(--dim)]">{errorMessage(settings.error, "Server lokal belum menjawab.")}</p>
+      <div className="rounded-3xl bg-[#c2543a]/12 p-4">
+        <p className="font-bold text-[var(--text)]">Pengaturan harness belum bisa dibuka.</p>
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          Pastikan server lokal mexoffice masih jalan, lalu coba lagi.
+        </p>
         <button
           type="button"
           onClick={() => settings.refetch()}
-          className="mt-3 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] active:scale-95"
+          className="mt-3 rounded-full bg-[#26313a] px-4 py-2.5 text-sm font-bold text-[#a5f0f8] active:scale-95"
         >
           Coba lagi
         </button>
@@ -3704,153 +3173,230 @@ function ProviderSettingsPanel({
     );
   }
 
-  const draft = form.providers[selected];
-  const saved = settings.data.providers[selected];
-  const update = (patch: Partial<ProviderFormDraft>) => {
-    setError("");
-    setNotice("");
+  const draft = form.brains[selected];
+  const saved = settings.data.brains[selected];
+  const update = (patch: Partial<BrainFormDraft>) => {
     setForm((current) =>
       current
         ? {
             ...current,
-            providers: {
-              ...current.providers,
-              [selected]: { ...current.providers[selected], ...patch },
+            brains: {
+              ...current.brains,
+              [selected]: { ...current.brains[selected], ...patch },
             },
           }
         : current,
     );
+    setNotice("");
+    setError("");
   };
+  const groups = ["API provider", "Agent CLI lokal", "Harness eksternal"] as const;
+  const keyLabel =
+    selected === "hermes"
+      ? "API_SERVER_KEY Hermes"
+      : selected === "openclaw"
+        ? "Token gateway OpenClaw"
+        : "API key";
 
   return (
     <div>
       <p className="text-sm leading-snug text-[var(--dim)]">
-        Pilih provider aktif, isi API key dan nama model dari akunmu. Kunci disimpan server lokal di <span className="font-game text-[12.5px]">data/config.json</span>, masuk .gitignore, dan tidak pernah dikirim balik ke halaman ini.
+        Kantor ini punya satu <strong className="text-[var(--text)]">harness utama</strong> — semua
+        karyawan baru otomatis memakainya. Otak karyawan tertentu bisa diganti sendiri dari panel Tim,
+        jadi satu kantor bisa isinya campuran API, Claude Code, Codex, OpenCode, Hermes, OpenClaw, dan
+        OpenBot. Kunci disimpan server lokal di{" "}
+        <span className="font-game text-[12.5px]">data/config.json</span>, masuk .gitignore, dan tidak
+        pernah dikirim balik ke halaman ini.
       </p>
 
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Pilihan provider">
-        {PROVIDER_ORDER.map((id) => {
-          const item = settings.data.providers[id];
-          const itemDraft = form.providers[id];
-          const configured = Boolean(
-            (itemDraft.apiKey.trim() || (item.hasApiKey && !itemDraft.clearApiKey)) && itemDraft.model.trim(),
-          );
-          const active = form.activeProvider === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              aria-label={`Atur ${item.label}${active ? ", provider aktif" : ""}`}
-              aria-pressed={selected === id}
-              onClick={() => {
-                setSelected(id);
-                setError("");
-                setNotice("");
-              }}
-              className={`rounded-3xl border-2 p-3 text-left transition active:scale-[0.98] ${
-                selected === id
-                  ? "border-[#62d7e8] bg-[#26313a] text-[#e6f2f4] shadow"
-                  : "border-transparent bg-[var(--chip)] text-[var(--text)]"
-              }`}
-            >
-              <span className="flex items-center gap-1.5 text-[14px] font-bold leading-tight">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${configured ? "bg-[#4caf7d]" : "bg-[#f2c14e]"}`} aria-hidden="true" />
-                {item.label}
-              </span>
-              <span className={`mt-1 block text-[11px] font-semibold leading-tight ${selected === id ? "text-[#a9bcc2]" : "text-[var(--dim)]"}`}>
-                {PROVIDER_NOTES[id]}
-              </span>
-              <span className={`mt-2 inline-block rounded-full px-2 py-0.5 text-[10.5px] font-bold ${active ? "bg-[#62d7e8] text-[#14242c]" : selected === id ? "bg-white/12 text-[#a9bcc2]" : "bg-[var(--surface)] text-[var(--dim)]"}`}>
-                {active ? "Aktif" : configured ? "Siap" : "Belum diatur"}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {groups.map((group) => (
+        <div key={group} className="mt-4">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">{group}</p>
+          <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label={group}>
+            {BRAIN_OPTIONS.filter((brain) => brain.group === group).map((brain) => {
+              const item = settings.data.brains[brain.id];
+              const isMain = form.mainHarness === brain.id;
+              return (
+                <button
+                  key={brain.id}
+                  type="button"
+                  aria-label={`Atur ${brain.label}${isMain ? ", harness utama" : ""}`}
+                  aria-pressed={selected === brain.id}
+                  onClick={() => {
+                    setSelected(brain.id);
+                    setNotice("");
+                    setError("");
+                  }}
+                  className={`relative rounded-2xl border-2 px-3 py-2.5 text-left transition active:scale-95 ${
+                    selected === brain.id
+                      ? "border-[#62d7e8] bg-[var(--surface)] shadow"
+                      : "border-transparent bg-[var(--chip)]"
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-[13.5px] font-bold leading-tight text-[var(--text)]">
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${item.configured ? "bg-[#4caf7d]" : "bg-[var(--dim)]/50"}`}
+                      aria-hidden="true"
+                    />
+                    {brain.label}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] font-semibold leading-tight text-[var(--dim)]">
+                    {isMain ? "Harness utama" : brain.note}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
 
       <section aria-label={`Pengaturan ${saved.label}`} className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <h3 className="text-[17px] font-bold text-[var(--text)]">{saved.label}</h3>
-            <p className="text-[12.5px] text-[var(--dim)]">{PROVIDER_NOTES[selected]}</p>
-          </div>
-          {form.activeProvider === selected ? (
-            <span className="rounded-full bg-[#4caf7d] px-3 py-1.5 text-[12px] font-bold text-white">Provider aktif</span>
+          <h3 className="min-w-0 flex-1 text-[16px] font-bold text-[var(--text)]">{saved.label}</h3>
+          {form.mainHarness === selected ? (
+            <span className="rounded-full bg-[#4caf7d] px-3 py-1.5 text-[12px] font-bold text-white">Harness utama</span>
           ) : (
             <button
               type="button"
-              onClick={() => setForm({ ...form, activeProvider: selected })}
+              onClick={() => setForm({ ...form, mainHarness: selected })}
               className="rounded-full bg-[#26313a] px-3.5 py-2 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95"
             >
-              Jadikan aktif
+              Jadikan harness utama
             </button>
           )}
         </div>
+        <p className="mt-1.5 text-[13px] leading-snug text-[var(--dim)]">{BRAIN_HELP[selected]}</p>
 
-        <label htmlFor="provider-api-key" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
-          API key
-        </label>
-        <input
-          id="provider-api-key"
-          aria-label={`API key ${saved.label}`}
-          type="password"
-          autoComplete="off"
-          maxLength={LIMITS.apiKey}
-          value={draft.apiKey}
-          onChange={(event) => update({ apiKey: event.target.value, clearApiKey: false })}
-          placeholder={saved.hasApiKey ? "Sudah tersimpan — isi hanya kalau mau mengganti" : `Tempel API key ${saved.label}`}
-          className={`${INPUT_CLASS} mt-1.5`}
-        />
-        <p className="mt-1.5 text-[12.5px] leading-snug text-[var(--dim)]">
-          {saved.apiKeySource === "env"
-            ? "API key saat ini dibaca dari environment atau file .env lokal."
-            : saved.hasApiKey
-              ? "API key sudah tersimpan lokal dan tidak ditampilkan lagi."
-              : "Belum ada API key tersimpan untuk provider ini."}
-        </p>
-        {saved.hasApiKey && saved.apiKeySource === "file" && (
-          <label className="mt-2 flex items-center gap-2 text-[13px] font-semibold text-[var(--text)]">
+        {saved.kind === "cli" ? (
+          <>
+            <label htmlFor="brain-command" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
+              Perintah CLI
+            </label>
             <input
-              type="checkbox"
-              checked={draft.clearApiKey}
-              onChange={(event) => update({ clearApiKey: event.target.checked, apiKey: event.target.checked ? "" : draft.apiKey })}
-              className="h-4 w-4 accent-[#c2543a]"
+              id="brain-command"
+              aria-label={`Perintah ${saved.label}`}
+              maxLength={500}
+              value={draft.command}
+              onChange={(event) => update({ command: event.target.value })}
+              className={`${INPUT_CLASS} mt-1.5 font-game`}
             />
-            Hapus API key tersimpan saat pengaturan disimpan
-          </label>
+            <p className="mt-1 text-[12px] text-[var(--dim)]">
+              Nama perintahnya saja kalau sudah ada di PATH, atau path lengkapnya. Tes koneksi hanya
+              menjalankan --version, tidak memakai kuota.
+            </p>
+            <label htmlFor="brain-model" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
+              Model <span className="font-semibold text-[var(--dim)]">(boleh kosong — pakai bawaan CLI)</span>
+            </label>
+            <input
+              id="brain-model"
+              aria-label={`Model ${saved.label}`}
+              maxLength={LIMITS.model}
+              value={draft.model}
+              onChange={(event) => update({ model: event.target.value })}
+              className={`${INPUT_CLASS} mt-1.5`}
+            />
+          </>
+        ) : saved.kind === "openbot" ? (
+          <>
+            <label htmlFor="brain-agent" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
+              Nama atau id agent OpenBot
+            </label>
+            <input
+              id="brain-agent"
+              aria-label="Nama atau id agent OpenBot"
+              maxLength={200}
+              value={draft.agentId}
+              onChange={(event) => update({ agentId: event.target.value })}
+              placeholder="Nama agent yang Local scripts-nya menyala"
+              className={`${INPUT_CLASS} mt-1.5`}
+            />
+            <label htmlFor="brain-automation" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
+              Folder automation <span className="font-semibold text-[var(--dim)]">(boleh kosong — dicari sendiri)</span>
+            </label>
+            <input
+              id="brain-automation"
+              aria-label="Folder automation OpenBot"
+              maxLength={500}
+              value={draft.automationDir}
+              onChange={(event) => update({ automationDir: event.target.value })}
+              className={`${INPUT_CLASS} mt-1.5 font-game`}
+            />
+          </>
+        ) : (
+          <>
+            <label htmlFor="brain-key" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
+              {keyLabel}
+            </label>
+            <input
+              id="brain-key"
+              aria-label={keyLabel}
+              type="password"
+              autoComplete="off"
+              maxLength={LIMITS.apiKey}
+              value={draft.apiKey}
+              onChange={(event) => update({ apiKey: event.target.value, clearApiKey: false })}
+              placeholder={saved.hasApiKey ? "Sudah tersimpan — isi hanya kalau mau mengganti" : "Tempel kuncinya di sini"}
+              className={`${INPUT_CLASS} mt-1.5`}
+            />
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--dim)]">
+              {saved.hasApiKey
+                ? saved.apiKeySource === "env"
+                  ? "Kunci terbaca dari environment variable."
+                  : "Kunci tersimpan lokal dan tidak ditampilkan lagi."
+                : saved.kind === "api"
+                  ? "Belum ada kunci tersimpan."
+                  : "Boleh kosong hanya kalau endpoint-nya memang tanpa kunci."}
+              {saved.hasApiKey && saved.apiKeySource === "file" && (
+                <button
+                  type="button"
+                  onClick={() => update({ apiKey: "", clearApiKey: true })}
+                  className="rounded-full bg-[#c2543a]/14 px-2.5 py-1 font-bold text-[#c2543a] active:scale-95"
+                >
+                  {draft.clearApiKey ? "Kunci akan dihapus saat disimpan" : "Hapus kunci"}
+                </button>
+              )}
+            </p>
+            {saved.kind === "custom" && (
+              <>
+                <p className="mt-4 text-[13px] font-bold text-[var(--text)]">Format endpoint</p>
+                <div className="mt-1.5">
+                  <ChoiceRow
+                    options={[
+                      { id: "openai", label: "OpenAI-compatible" },
+                      { id: "anthropic", label: "Anthropic-compatible" },
+                    ]}
+                    value={draft.format === "anthropic" ? "anthropic" : "openai"}
+                    onChange={(format) => update({ format })}
+                  />
+                </div>
+              </>
+            )}
+            <label htmlFor="brain-model" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
+              {selected === "openclaw" ? "Agent (kolom model OpenClaw)" : "Model"}
+            </label>
+            <input
+              id="brain-model"
+              aria-label={`Model ${saved.label}`}
+              maxLength={LIMITS.model}
+              value={draft.model}
+              onChange={(event) => update({ model: event.target.value })}
+              placeholder="Nama persis dari harness/provider-mu"
+              className={`${INPUT_CLASS} mt-1.5`}
+            />
+            <label htmlFor="brain-base-url" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
+              Base URL
+            </label>
+            <input
+              id="brain-base-url"
+              aria-label={`Base URL ${saved.label}`}
+              maxLength={LIMITS.baseUrl}
+              value={draft.baseUrl}
+              onChange={(event) => update({ baseUrl: event.target.value })}
+              placeholder="https://… atau http://127.0.0.1:…"
+              className={`${INPUT_CLASS} mt-1.5 font-game`}
+            />
+          </>
         )}
-
-        <label htmlFor="provider-model" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
-          Model
-        </label>
-        <input
-          id="provider-model"
-          aria-label={`Model ${saved.label}`}
-          maxLength={LIMITS.model}
-          value={draft.model}
-          onChange={(event) => update({ model: event.target.value })}
-          placeholder="Nama model persis dari provider-mu"
-          className={`${INPUT_CLASS} mt-1.5`}
-        />
-        <p className="mt-1.5 text-[12.5px] text-[var(--dim)]">
-          mexoffice tidak mengunci nama model, jadi model baru bisa dipakai tanpa menunggu update kantor.
-        </p>
-
-        <label htmlFor="provider-base-url" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
-          Base URL
-        </label>
-        <input
-          id="provider-base-url"
-          aria-label={`Base URL ${saved.label}`}
-          type="url"
-          maxLength={LIMITS.baseUrl}
-          value={draft.baseUrl}
-          onChange={(event) => update({ baseUrl: event.target.value })}
-          className={`${INPUT_CLASS} mt-1.5 font-game text-[13px]`}
-        />
-        <p className="mt-1.5 text-[12.5px] leading-snug text-[var(--dim)]">
-          Biarkan bawaan kalau kamu tidak memakai gateway atau server lokal sendiri. HTTP hanya diterima untuk localhost.
-        </p>
 
         {notice && (
           <p role="status" className="mt-3 rounded-2xl bg-[#4caf7d]/14 px-3.5 py-2.5 text-[13px] font-semibold text-[var(--text)]">
@@ -3862,29 +3408,90 @@ function ProviderSettingsPanel({
             {error}
           </p>
         )}
-
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={test.isPending || save.isPending}
-            onClick={() => test.mutate()}
-            className="rounded-full bg-[var(--chip)] px-5 py-3 text-sm font-bold text-[var(--text)] active:scale-95 disabled:opacity-55"
-          >
-            {test.isPending ? `Menghubungi ${saved.label}…` : "Tes koneksi"}
-          </button>
-          <button
-            type="button"
-            disabled={save.isPending || test.isPending}
-            onClick={() => save.mutate(form)}
-            className="flex-1 rounded-full bg-[#62d7e8] px-5 py-3 text-[15px] font-bold text-[#14242c] active:scale-[0.98] disabled:opacity-55"
-          >
-            {save.isPending ? "Menyimpan…" : "Simpan pengaturan"}
-          </button>
-        </div>
-        <p className="mt-2 text-[12px] leading-snug text-[var(--dim)]">
-          Tes koneksi mengirim satu prompt sangat pendek ke provider dan bisa memakai sedikit kuota akunmu. Jangan buka server lokal ini ke internet tanpa autentikasi tambahan.
-        </p>
+        <button
+          type="button"
+          disabled={test.isPending || save.isPending}
+          onClick={() => test.mutate()}
+          className="mt-4 rounded-full bg-[var(--chip)] px-5 py-2.5 text-sm font-bold text-[var(--text)] active:scale-95 disabled:opacity-55"
+        >
+          {test.isPending ? `Menghubungi ${saved.label}…` : `Tes koneksi ${saved.label}`}
+        </button>
       </section>
+
+      <section aria-label="Izin alat kantor" className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <h3 className="text-[16px] font-bold text-[var(--text)]">Izin alat kantor</h3>
+        <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
+          Berlaku untuk semua karyawan, dan bisa diganti per karyawan di panel Tim. Saat kartu izin
+          muncul, karyawan berhenti dan menunggu jawabanmu — aksinya ditampilkan persis.
+        </p>
+        <div className="mt-3 grid gap-2" role="group" aria-label="Mode izin alat">
+          {PERMISSION_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-label={`Mode izin ${option.label}`}
+              aria-pressed={form.permissionMode === option.id}
+              onClick={() => setForm({ ...form, permissionMode: option.id })}
+              className={`rounded-2xl border-2 px-3.5 py-2.5 text-left transition active:scale-[0.99] ${
+                form.permissionMode === option.id
+                  ? "border-[#62d7e8] bg-[var(--surface)] shadow"
+                  : "border-transparent bg-[var(--chip)]"
+              }`}
+            >
+              <span className="text-[14px] font-bold text-[var(--text)]">{option.label}</span>
+              <span className="block text-[12.5px] font-semibold leading-snug text-[var(--dim)]">{option.note}</span>
+            </button>
+          ))}
+        </div>
+        <p className="mt-3 rounded-2xl bg-[#c2543a]/12 px-3.5 py-2.5 text-[12.5px] font-semibold leading-snug text-[var(--text)]">
+          Tugas berbahaya selalu minta izin dan tidak bisa dimatikan: hapus file, perintah terminal
+          merusak, keluar folder kerja, kirim data ke luar, install, push ke GitHub, dan yang
+          mengeluarkan biaya. Harness eksternal juga punya alat bawaannya sendiri — atur izin di
+          harness itu juga.
+        </p>
+        <label htmlFor="workspace-root" className="mt-4 block text-[13px] font-bold text-[var(--text)]">
+          Folder kerja kantor <span className="font-semibold text-[var(--dim)]">(boleh kosong — data/workspace)</span>
+        </label>
+        <input
+          id="workspace-root"
+          aria-label="Folder kerja kantor"
+          maxLength={500}
+          value={form.workspaceRoot}
+          onChange={(event) => setForm({ ...form, workspaceRoot: event.target.value })}
+          placeholder="Tiap karyawan dapat subfoldernya sendiri di sini"
+          className={`${INPUT_CLASS} mt-1.5 font-game`}
+        />
+      </section>
+
+      <section aria-label="Memori kantor" className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <h3 className="text-[16px] font-bold text-[var(--text)]">Memori kantor</h3>
+        <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
+          Dibaca semua karyawan saat ngobrol, tugas, dan rapat. Keputusan rapat ditambahkan sendiri ke
+          sini; kamu bisa melihat dan mengedit semuanya. Memori tiap karyawan ada di panel Tim.
+        </p>
+        <textarea
+          aria-label="Memori kantor bersama"
+          maxLength={12000}
+          value={form.officeMemory}
+          onChange={(event) => setForm({ ...form, officeMemory: event.target.value })}
+          rows={5}
+          placeholder="Hal yang harus diingat seluruh kantor: proyek yang jalan, gaya kerja, keputusan penting…"
+          className={`${INPUT_CLASS} mt-2.5 resize-none leading-relaxed`}
+        />
+      </section>
+
+      <button
+        type="button"
+        disabled={save.isPending || test.isPending}
+        onClick={() => save.mutate(form)}
+        className="mt-4 w-full rounded-full bg-[#62d7e8] px-5 py-3.5 text-[15px] font-bold text-[#14242c] active:scale-[0.98] disabled:opacity-55"
+      >
+        {save.isPending ? "Menyimpan…" : "Simpan pengaturan harness"}
+      </button>
+      <p className="mt-2 text-[12px] leading-snug text-[var(--dim)]">
+        Tes koneksi API mengirim satu prompt sangat pendek dan bisa memakai sedikit kuota akunmu.
+        Jangan buka server lokal ini ke internet tanpa autentikasi tambahan.
+      </p>
     </div>
   );
 }

@@ -4,7 +4,7 @@
     "react": "19.2.5",
     "react-dom": "19.2.5"
   },
-  "description": "Kantor virtual isometrik lokal dengan karyawan dan jobdesk yang dibuat sendiri oleh pemiliknya.",
+  "description": "Kantor harness isometrik lokal: karyawan agent dengan otak, alat, memori, dan izin yang diatur pemiliknya.",
   "devDependencies": {
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
@@ -22,8 +22,9 @@
   "scripts": {
     "build": "bun scripts/build.mjs",
     "start": "node server.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "verify": "node scripts/verify.mjs"
   },
   "type": "module",
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

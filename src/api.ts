@@ -1,7 +1,34 @@
 import type { OfficeProfile } from "./office";
 
-export type ProviderId = "openai" | "anthropic" | "gemini" | "openrouter";
+/** Every brain an employee can run on, in settings-page order. */
+export const BRAIN_OPTIONS = [
+  { id: "openai", label: "OpenAI", group: "API provider", note: "Chat Completions" },
+  { id: "anthropic", label: "Anthropic", group: "API provider", note: "Messages API" },
+  { id: "gemini", label: "Gemini", group: "API provider", note: "GenerateContent" },
+  { id: "openrouter", label: "OpenRouter", group: "API provider", note: "Banyak model, satu kunci" },
+  { id: "custom", label: "Custom provider", group: "API provider", note: "Base URL sendiri" },
+  { id: "claude-code", label: "Claude Code", group: "Agent CLI lokal", note: "CLI terpasang & sudah login" },
+  { id: "codex", label: "Codex", group: "Agent CLI lokal", note: "CLI terpasang & sudah login" },
+  { id: "opencode", label: "OpenCode", group: "Agent CLI lokal", note: "CLI terpasang & sudah login" },
+  { id: "hermes", label: "Hermes Agent", group: "Harness eksternal", note: "API server resmi Hermes" },
+  { id: "openclaw", label: "OpenClaw", group: "Harness eksternal", note: "HTTP API resmi Gateway" },
+  { id: "openbot", label: "OpenBot", group: "Harness eksternal", note: "Local scripts API resmi" },
+  { id: "generic", label: "Adapter generik", group: "Harness eksternal", note: "Endpoint harness lain" },
+] as const;
+
+export type BrainId = (typeof BRAIN_OPTIONS)[number]["id"];
+export type PermissionMode = "tanya-semua" | "tanya-berbahaya" | "bebas";
 export type NoteColor = "kuning" | "pink" | "hijau" | "biru" | "oranye";
+
+export const PERMISSION_OPTIONS: Array<{ id: PermissionMode; label: string; note: string }> = [
+  { id: "tanya-semua", label: "Tanya semua", note: "Setiap aksi alat minta izin dulu. Bawaan awal." },
+  { id: "tanya-berbahaya", label: "Tanya yang berbahaya", note: "Baca file bebas; tulis file dan terminal ditanya." },
+  { id: "bebas", label: "Bebas", note: "Jalan sendiri di folder kerjanya." },
+];
+
+export function brainLabel(id: string): string {
+  return BRAIN_OPTIONS.find((brain) => brain.id === id)?.label ?? id;
+}
 
 export type EmployeeCharacter =
   | { type: "library"; id: string }
@@ -13,6 +40,12 @@ export interface Employee {
   role: string;
   jobdesk: string;
   character: EmployeeCharacter;
+  /** null = ikuti harness utama kantor. */
+  harnessId: BrainId | null;
+  /** null = ikuti mode izin kantor. */
+  permissionMode: PermissionMode | null;
+  memory: string;
+  workspace: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -22,6 +55,10 @@ export interface EmployeeInput {
   role: string;
   jobdesk: string;
   character: EmployeeCharacter;
+  harnessId: BrainId | null;
+  permissionMode: PermissionMode | null;
+  memory: string;
+  workspace: string;
 }
 
 export interface Note {
@@ -37,6 +74,7 @@ export interface OfficeTask {
   brief: string;
   status: "dikerjakan" | "selesai" | "gagal";
   result: string | null;
+  harnessId?: string;
   createdAt: string;
   completedAt: string | null;
 }
@@ -50,11 +88,27 @@ export interface Meeting {
   createdAt: string;
 }
 
-export interface ProviderStatus {
-  activeProvider: ProviderId;
+/** One permission card an employee is parked on. */
+export interface Approval {
+  id: string;
+  taskId: number;
+  npcId: string;
+  employeeName: string;
+  tool: string;
+  title: string;
+  detail: string;
+  reason: string;
+  level: "biasa" | "berisiko" | "kritis";
+  criticalReason: string;
+  createdAt: string;
+}
+
+export interface HarnessStatus {
+  mainHarness: BrainId;
   label: string;
   model: string;
   configured: boolean;
+  permissionMode: PermissionMode;
 }
 
 export interface OfficeData {
@@ -63,26 +117,41 @@ export interface OfficeData {
   notes: Note[];
   tasks: OfficeTask[];
   meetings: Meeting[];
-  provider: ProviderStatus;
+  officeMemory: string;
+  approvals: Approval[];
+  harness: HarnessStatus;
 }
 
-export interface ProviderConfigView {
-  id: ProviderId;
+export interface BrainConfigView {
+  id: BrainId;
   label: string;
+  kind: "api" | "custom" | "cli" | "external" | "openbot";
+  format: "openai" | "anthropic" | "gemini";
   model: string;
   baseUrl: string;
+  command: string;
+  agentId: string;
+  automationDir: string;
   hasApiKey: boolean;
   apiKeySource: "file" | "env" | null;
+  configured: boolean;
 }
 
-export interface ProviderSettings {
-  activeProvider: ProviderId;
-  providers: Record<ProviderId, ProviderConfigView>;
+export interface HarnessSettings {
+  mainHarness: BrainId;
+  permissionMode: PermissionMode;
+  workspaceRoot: string;
+  officeMemory: string;
+  brains: Record<BrainId, BrainConfigView>;
 }
 
-export interface ProviderDraft {
+export interface BrainDraft {
   model: string;
   baseUrl: string;
+  format: string;
+  command: string;
+  agentId: string;
+  automationDir: string;
   apiKey?: string;
   clearApiKey?: boolean;
 }
@@ -125,6 +194,15 @@ export const api = {
   saveProfile: (profile: OfficeProfile) =>
     request<{ profile: OfficeProfile }>("/api/profile", json("PUT", profile)),
 
+  saveOfficeMemory: (officeMemory: string) =>
+    request<{ officeMemory: string }>("/api/memory", json("PUT", { officeMemory })),
+
+  answerApproval: (id: string, approved: boolean) =>
+    request<{ ok: boolean; approved: boolean }>(
+      `/api/approvals/${encodeURIComponent(id)}`,
+      json("POST", { approved }),
+    ),
+
   addEmployee: (input: EmployeeInput) =>
     request<{ employee: Employee }>("/api/employees", json("POST", input)),
 
@@ -164,16 +242,18 @@ export const api = {
   deleteMeeting: (args: { id: number }) =>
     request<{ ok: boolean }>(`/api/meetings/${args.id}`, { method: "DELETE" }),
 
-  getProviders: () => request<ProviderSettings>("/api/settings/providers"),
+  getHarness: () => request<HarnessSettings>("/api/settings/harness"),
 
-  saveProviders: (args: {
-    activeProvider: ProviderId;
-    providers: Record<ProviderId, ProviderDraft>;
-  }) => request<ProviderSettings>("/api/settings/providers", json("PUT", args)),
+  saveHarness: (args: {
+    mainHarness: BrainId;
+    permissionMode: PermissionMode;
+    workspaceRoot: string;
+    brains: Record<BrainId, BrainDraft>;
+  }) => request<HarnessSettings>("/api/settings/harness", json("PUT", args)),
 
-  testProvider: (args: { provider: ProviderId } & ProviderDraft) =>
-    request<{ ok: boolean; provider: ProviderId; model: string; message: string }>(
-      "/api/settings/providers/test",
+  testBrain: (args: { brain: BrainId } & BrainDraft) =>
+    request<{ ok: boolean; brain: BrainId; message: string }>(
+      "/api/settings/harness/test",
       json("POST", args),
     ),
 };

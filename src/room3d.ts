@@ -1025,12 +1025,6 @@ export interface InteriorContext {
   prayerCity: string;
   /** The office clock at entry, so the prayer board shows the same day. */
   now?: Date;
-  /**
-   * The crop a recorded tour is taking from the centre of this canvas.
-   * The lens is chosen for that crop, so a vertical tour filmed on a
-   * landscape desktop still sees the room instead of a keyhole.
-   */
-  recordingAspect?: number;
 }
 
 interface RoomScene {
@@ -5081,10 +5075,6 @@ export class RoomInterior {
   private last = 0;
   private destroyed = false;
   private ro: ResizeObserver | null = null;
-  private recordingAspect: number | null;
-  /** Called with each finished WebGL frame while a tour is recording. */
-  private captureSink: ((canvas: HTMLCanvasElement) => void) | null = null;
-  private lastFrameAt = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -5096,9 +5086,6 @@ export class RoomInterior {
     this.canvas = canvas;
     this.getState = getState;
     this.onPeople = onPeople;
-    this.recordingAspect = context.recordingAspect && context.recordingAspect > 0
-      ? context.recordingAspect
-      : null;
     const gl2 = canvas.getContext("webgl2", { antialias: true, alpha: false });
     const gl = (gl2 ?? canvas.getContext("webgl", { antialias: true, alpha: false })) as WebGLRenderingContext | null;
     if (!gl) throw new Error("WebGL tidak tersedia di perangkat ini.");
@@ -5186,50 +5173,9 @@ export class RoomInterior {
     this.goal = { ...this.scene.home, yaw };
   }
 
-  /**
-   * One slow filmed pan around the room. Progress is eased at both ends,
-   * the camera pushes in a little through the middle, and the eye keeps
-   * the same wall and furniture clamps as a hand-dragged visit.
-   */
-  setTourProgress(progress: number, sweepDegrees: number) {
-    const p = Math.min(1, Math.max(0, progress));
-    const eased = p * p * p * (p * (p * 6 - 15) + 10);
-    const sweep = (Math.min(150, Math.max(40, sweepDegrees)) * Math.PI) / 180;
-    const home = this.scene.home;
-    const middle = Math.sin(p * Math.PI);
-    this.goal = {
-      yaw: home.yaw + sweep / 2 - sweep * eased,
-      elevation: Math.min(0.72, Math.max(0.12, home.elevation - 0.025 + middle * 0.085)),
-      radius: Math.max(2.1, home.radius * (0.98 - middle * 0.16)),
-    };
-    // The tour already eased this position; a second lag would only make
-    // the pan drift away from the shot's timing.
-    this.cam = { ...this.goal };
-    // Same quiet-webview guard as the office: if animation frames are
-    // being throttled, draw the filmed position ourselves so the
-    // recorder receives it. A normal screen never reaches this.
-    const at = performance.now();
-    if (at - this.lastFrameAt > 34) {
-      try {
-        this.frame(1 / 60, at);
-      } catch {
-        // the ordinary loop will try again on its next frame
-      }
-    }
-  }
-
-  /**
-   * Hand each finished frame to a recorder in the same task that drew
-   * it. That is the moment a WebGL canvas can be copied reliably,
-   * without asking the GPU to preserve every buffer on ordinary visits.
-   */
-  setCaptureSink(sink: ((canvas: HTMLCanvasElement) => void) | null) {
-    this.captureSink = sink;
-  }
-
   private pixelRatio(): number {
     const actual = window.devicePixelRatio || 1;
-    return Math.min(2, this.recordingAspect ? Math.max(actual, 1.35) : actual);
+    return Math.min(2, actual);
   }
 
   private makeProgram(): WebGLProgram {
@@ -5273,8 +5219,7 @@ export class RoomInterior {
   private resize() {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    // The screen's real pixels, capped at two, same as the office; a
-    // tour renders a little denser on a 1x desktop for its centre crop.
+    // The screen's real pixels, capped at two, same as the office.
     const dpr = this.pixelRatio();
     const w = Math.round(rect.width * dpr);
     const h = Math.round(rect.height * dpr);
@@ -5457,7 +5402,6 @@ export class RoomInterior {
   }
 
   private frame(dt: number, now: number) {
-    this.lastFrameAt = now;
     const gl = this.gl;
     const state = this.getState();
     if (!state) return;
@@ -5475,19 +5419,8 @@ export class RoomInterior {
     const right = norm(cross(fwd, [0, 1, 0]));
     const up = cross(right, fwd);
     const aspect = this.canvas.width / Math.max(1, this.canvas.height);
-    // A phone held upright still has to see the room, not a keyhole. A
-    // tour chooses the lens for its recorded crop rather than for the
-    // screen around it: when the crop is a horizontal band, the full
-    // canvas needs the wider vertical angle that leaves that band with
-    // an ordinary 16:9 view.
-    let fov = Math.min(84, Math.max(56, 90 - aspect * 19));
-    if (this.recordingAspect) {
-      const outputFov = Math.min(84, Math.max(56, 90 - this.recordingAspect * 19));
-      fov = this.recordingAspect <= aspect
-        ? outputFov
-        : (2 * Math.atan(Math.tan((outputFov * Math.PI) / 360) * (this.recordingAspect / aspect)) * 180) / Math.PI;
-      fov = Math.min(140, Math.max(50, fov));
-    }
+    // A phone held upright still has to see the room, not a keyhole.
+    const fov = Math.min(84, Math.max(56, 90 - aspect * 19));
 
     // Who is in here, in metres. The atrium's zone also takes the
     // corridors around it, so only the floor this scene really has
@@ -5697,6 +5630,5 @@ export class RoomInterior {
     pass(0, true, false, true);
     this.drawDynamic(dyn, 6);
     gl.depthMask(true);
-    this.captureSink?.(this.canvas);
   }
 }
