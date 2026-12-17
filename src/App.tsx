@@ -76,6 +76,7 @@ import {
   cleanViewState,
   escapeUiAction,
   isCleanViewKey,
+  navForPanel,
   normalizePinnedConversationIds,
   normalizeSidebarMode,
   officePausedForUi,
@@ -85,9 +86,17 @@ import {
   sidebarSurface,
   togglePinnedConversation,
   type ChatConversationFilter,
+  type MainNavId,
   type PanelId,
   type SidebarMode,
 } from "./uiState.mjs";
+import {
+  MCP_CATALOG,
+  MCP_CATEGORIES,
+  filterMcpCatalog,
+  mcpPresetAddress,
+  type McpPreset,
+} from "./mcpCatalog.mjs";
 import {
   MOTION_STORAGE_KEY,
   motionDuration,
@@ -122,9 +131,10 @@ const LIMITS = {
 } as const;
 
 /**
- * One panel at a time, all of them reached from the one main navigation.
- * Skill and MCP share a panel with two tabs; the character editor and the
- * visual quality live together under Pengaturan.
+ * One panel at a time, all of them reached from the six entries of the
+ * one main navigation (v0.3.13). Kerja's tabs are Tugas, Rapat, Papan,
+ * and Delegasi; Alat's are Harness, Skill, MCP Katalog, and MCP Saya.
+ * The character editor and the visual quality live under Pengaturan.
  */
 type Panel =
   | "chat"
@@ -138,17 +148,9 @@ type Panel =
   | "delegasi"
   | "pengaturan"
   | null;
-type NavId =
-  | "kantor"
-  | "chat"
-  | "tim"
-  | "tugas"
-  | "rapat"
-  | "papan"
-  | "harness"
-  | "kemampuan"
-  | "delegasi"
-  | "pengaturan";
+/** Enam menu saja, dimiliki uiState.mjs: Kantor, Chat, Tim, Kerja,
+ *  Alat, dan profil dengan Pengaturan di bawah. */
+type NavId = MainNavId;
 interface MeetingSession {
   topic: string;
   phase: "kumpul" | "diskusi" | "selesai" | "gagal";
@@ -237,36 +239,28 @@ const ICONS = {
 };
 
 /**
- * The one main navigation, the same entries everywhere: a white rounded sidebar on
- * a wide screen, a bottom bar plus a Menu sheet on a phone. Feature
- * buttons no longer float around the office; what belongs to a panel
- * stays inside that panel.
+ * The one main navigation, six entries everywhere (v0.3.13, the owner
+ * found the old list too long): Kantor, Chat, Tim, Kerja, and Alat in
+ * the list, the profile with Pengaturan at the bottom. Kerja holds
+ * Tugas, Rapat, Papan, and Delegasi as tabs; Alat holds Harness,
+ * Skill, MCP Katalog, and MCP Saya. A flat sidebar on a wide screen,
+ * a bottom bar plus a Lainnya sheet on a phone.
  */
 const NAV_ITEMS: Record<NavId, { label: string; aria: string; icon: string }> = {
   kantor: { label: "Kantor", aria: "Kantor", icon: ICONS.kantor },
   chat: { label: "Chat", aria: "Chat dan grup", icon: ICONS.chat },
   tim: { label: "Tim", aria: "Tim", icon: ICONS.tim },
-  tugas: { label: "Tugas", aria: "Tugas tim", icon: ICONS.tugas },
-  rapat: { label: "Rapat", aria: "Rapat tim", icon: ICONS.rapat },
-  papan: { label: "Papan", aria: "Papan catatan", icon: ICONS.papan },
-  harness: { label: "Harness", aria: "Pengaturan harness", icon: ICONS.cpu },
-  kemampuan: { label: "Skill & MCP", aria: "Skill dan server MCP", icon: ICONS.skill },
-  delegasi: { label: "Delegasi", aria: "Delegasi tugas", icon: ICONS.delegasi },
+  kerja: { label: "Kerja", aria: "Kerja: tugas, rapat, papan, delegasi", icon: ICONS.tugas },
+  alat: { label: "Alat", aria: "Alat: harness, skill, dan MCP", icon: ICONS.mcp },
   pengaturan: { label: "Pengaturan", aria: "Pengaturan", icon: ICONS.provider },
 };
 const NAV_SECTIONS: Array<{ label: string | null; items: NavId[] }> = [
-  {
-    label: null,
-    items: [
-      "kantor", "chat", "tim", "tugas", "rapat", "papan",
-      "harness", "kemampuan", "delegasi",
-    ],
-  },
+  { label: null, items: ["kantor", "chat", "tim", "kerja", "alat"] },
 ];
-/** Phone bottom bar from the Figma frame: Kantor, Chat, Tim, Tugas,
- *  then Lainnya for the less frequent real destinations. */
-const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "chat", "tim", "tugas"];
-const MOBILE_MENU_ITEMS: NavId[] = ["rapat", "papan", "harness", "kemampuan", "delegasi", "pengaturan"];
+/** Phone bottom bar: Kantor, Chat, Tim, Kerja, then Lainnya for Alat
+ *  and Pengaturan. */
+const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "chat", "tim", "kerja"];
+const MOBILE_MENU_ITEMS: NavId[] = ["alat", "pengaturan"];
 const VISUAL_LABEL: Record<VisualQuality, string> = {
   otomatis: "Otomatis",
   ringan: "Ringan",
@@ -401,7 +395,8 @@ function EmployeeHarnessLine({
   );
 }
 
-/** The tabs inside a shared panel — Skill | Server MCP, Karakter | Visual. */
+/** Tab di dalam Kerja dan Alat. Empat tab membungkus dua-dua di HP,
+ *  satu baris di layar lebar, teksnya tidak pernah terpotong. */
 function PanelTabs<T extends string>({
   options,
   value,
@@ -414,14 +409,14 @@ function PanelTabs<T extends string>({
   label: string;
 }) {
   return (
-    <div className="mb-4 flex gap-1 rounded-full bg-[var(--chip)] p-1.5" role="group" aria-label={label}>
+    <div className="mb-4 flex flex-wrap gap-1 rounded-[24px] bg-[var(--chip)] p-1.5 sm:rounded-full" role="group" aria-label={label}>
       {options.map((option) => (
         <button
           key={option.id}
           type="button"
           aria-pressed={value === option.id}
           onClick={() => onChange(option.id)}
-          className={`relative min-h-11 flex-1 rounded-full px-3 py-2.5 text-[13.5px] font-extrabold active:scale-[0.98] ${
+          className={`relative min-h-11 min-w-0 flex-1 basis-[42%] rounded-full px-3 py-2.5 text-[13.5px] font-extrabold active:scale-[0.98] sm:basis-0 ${
             value === option.id
               ? "text-white"
               : "text-[var(--dim)] hover:text-[var(--text)]"
@@ -724,7 +719,7 @@ export function App() {
     }
   };
   const [emotesOpen, setEmotesOpen] = useState(false);
-  const [abilitiesTab, setAbilitiesTab] = useState<"skill" | "mcp">("skill");
+  const [abilitiesTab, setAbilitiesTab] = useState<"skill" | "mcp-katalog" | "mcp-saya">("skill");
   const [settingsTab, setSettingsTab] = useState<"umum" | "profil" | "bahasa" | "aksesibilitas" | "bantuan">("umum");
   const [taskFor, setTaskFor] = useState<string>("");
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
@@ -1079,10 +1074,10 @@ export function App() {
     gameRef.current?.setInteriorActive(Boolean(interiorRoom));
   }, [interiorRoom, ready]);
 
-  // A full page (Tim, Delegasi, Harness, Pengaturan) has replaced the
+  // A full page (Tim, Delegasi, Alat, Pengaturan) has replaced the
   // office, so its canvas loop stops until the page closes. A floating
-  // menu never pauses it: the employees stay alive behind Rapat, Tugas,
-  // Papan, and Skill & MCP. Server work and permission cards continue.
+  // Kerja tab never pauses it: the employees stay alive behind Rapat,
+  // Tugas, and Papan. Server work and permission cards continue.
   useEffect(() => {
     gameRef.current?.setRenderPaused(officePausedForUi(panel, Boolean(menuPresence.value)));
   }, [panel, menuPresence.value, ready]);
@@ -1349,9 +1344,8 @@ export function App() {
 
   const zoomAtClose = !snap || snap.officeZoom >= 0.999;
   const zoomAtFull = !snap || snap.officeZoom <= snap.officeZoomMin + 0.001;
-  /* ----- The one main navigation ------------------------------------ */
-  const activeNav: NavId =
-    panel === null ? "kantor" : panel === "karyawan" ? "tim" : panel;
+  /* ----- The one main navigation, six entries ---------------------- */
+  const activeNav: NavId = navForPanel(panel);
   const activeDelegations = tasks.filter(
     (t) => t.parentTaskId && (t.status === "dikerjakan" || t.status === "antrean"),
   );
@@ -1364,19 +1358,18 @@ export function App() {
   const navBadge = (id: NavId): number =>
     id === "chat"
       ? unreadMessages
-      : id === "tugas"
+      : id === "kerja"
         ? runningTasks.length + unreadTaskNotifications + approvals.length
-        : id === "delegasi"
-          ? activeDelegations.length
-          : 0;
+        : 0;
   const navWarning = (id: NavId): boolean =>
-    id === "harness" &&
+    id === "alat" &&
     (provider.connection.state === "belum-diatur" || provider.connection.state === "gagal");
   /**
-   * Every panel opens from here, and only one is ever open. The entry
-   * of the panel that is already open closes it again, and Kantor
-   * closes whatever is open — a panel can always be dismissed from
-   * the same navigation that opened it.
+   * Every menu entry opens from here, and only one panel is ever open.
+   * The entry that owns the panel already open closes it again, Kerja
+   * opens on Tugas, Alat on Harness, and Kantor closes whatever is
+   * open. A panel can always be dismissed from the same navigation
+   * that opened it.
    */
   const goNav = (id: NavId) => {
     setHintSeen(true);
@@ -1384,11 +1377,61 @@ export function App() {
     setEmotesOpen(false);
     setDialogue(null);
     setInteriorRoom(null);
-    if (id === "tugas" && panel !== "tugas" && unreadTaskNotifications > 0) {
+    if (id === "kerja" && activeNav !== "kerja" && unreadTaskNotifications > 0) {
       void api.readNotifications(["tugas-selesai", "tugas-gagal"]).then(invalidate);
     }
     setPanel((current) => panelAfterNav(current, id));
   };
+  /** Buka satu permukaan persisnya: status harness, aktivitas terakhir,
+   *  dan tab di dalam Kerja atau Alat. Tidak pernah menutup sebagai
+   *  kejutan, tidak seperti entri menu. */
+  const openPanel = (next: Exclude<Panel, null>) => {
+    setHintSeen(true);
+    setMenuOpen(false);
+    setEmotesOpen(false);
+    setDialogue(null);
+    setInteriorRoom(null);
+    if (next === "tugas" && panel !== "tugas" && unreadTaskNotifications > 0) {
+      void api.readNotifications(["tugas-selesai", "tugas-gagal"]).then(invalidate);
+    }
+    setPanel(next);
+  };
+  /** Tab Kerja yang sama di empat permukaannya. Tugas, Rapat, dan Papan
+   *  tetap melayang di atas kantor; Delegasi halaman penuh. */
+  const kerjaTabs = (value: "tugas" | "rapat" | "papan" | "delegasi") => (
+    <PanelTabs
+      label="Tab Kerja"
+      value={value}
+      onChange={(next) => openPanel(next)}
+      options={[
+        { id: "tugas", label: "Tugas" },
+        { id: "rapat", label: "Rapat" },
+        { id: "papan", label: "Papan" },
+        { id: "delegasi", label: activeDelegations.length ? `Delegasi · ${activeDelegations.length}` : "Delegasi" },
+      ]}
+    />
+  );
+  /** Tab Alat yang sama: Harness, Skill, MCP Katalog, MCP Saya. */
+  const alatTabs = (value: "harness" | "skill" | "mcp-katalog" | "mcp-saya") => (
+    <PanelTabs
+      label="Tab Alat"
+      value={value}
+      onChange={(next) => {
+        if (next === "harness") {
+          openPanel("harness");
+          return;
+        }
+        setAbilitiesTab(next);
+        openPanel("kemampuan");
+      }}
+      options={[
+        { id: "harness", label: "Harness" },
+        { id: "skill", label: `Skill · ${skills.length}` },
+        { id: "mcp-katalog", label: `MCP Katalog · ${MCP_CATALOG.length}` },
+        { id: "mcp-saya", label: `MCP Saya · ${mcpServers.length}` },
+      ]}
+    />
+  );
   /** The one close every drawer uses: back to the office, never a detour. */
   const closePanel = () => setPanel(null);
   /**
@@ -1420,7 +1463,7 @@ export function App() {
       label: task.brief,
       detail: `${employees.find((employee) => employee.id === task.npcId)?.name ?? "Karyawan lama"} · ${task.status}`,
       at: task.completedAt ?? task.createdAt,
-      panel: "tugas" as NavId,
+      panel: "tugas" as Exclude<Panel, null>,
       icon: ICONS.tugas,
     })),
     ...meetings.map((meeting) => ({
@@ -1428,7 +1471,7 @@ export function App() {
       label: meeting.topic,
       detail: "Notulen rapat",
       at: meeting.createdAt,
-      panel: "rapat" as NavId,
+      panel: "rapat" as Exclude<Panel, null>,
       icon: ICONS.rapat,
     })),
     ...chat.messages.map((message) => {
@@ -1442,7 +1485,7 @@ export function App() {
         label: message.text || "Berkas terlampir",
         detail: group ? `Grup ${group.name}` : person ? `Chat ${person}` : "Chat kantor",
         at: message.createdAt,
-        panel: "chat" as NavId,
+        panel: "chat" as Exclude<Panel, null>,
         icon: ICONS.chat,
       };
     }),
@@ -1461,7 +1504,7 @@ export function App() {
         aria-current={active ? "page" : undefined}
         onClick={() => goNav(id)}
         className={`relative flex min-h-10 w-full items-center gap-3 rounded-full px-4 py-2.5 text-left active:scale-[0.98] [@media(min-height:840px)]:min-h-12 ${
-          id === "harness" ? "mt-3" : ""
+          id === "alat" ? "mt-3" : ""
         } ${
           active
             ? "text-white"
@@ -1494,7 +1537,7 @@ export function App() {
         title={item.label}
         onClick={() => goNav(id)}
         className={`relative mx-auto grid h-10 w-10 shrink-0 place-items-center rounded-full active:scale-90 [@media(min-height:840px)]:h-11 [@media(min-height:840px)]:w-11 ${
-          id === "harness" ? "mt-3" : ""
+          id === "alat" ? "mt-3" : ""
         } ${
           active
             ? "text-white"
@@ -1534,8 +1577,7 @@ export function App() {
   };
   const menuNeedsAttention =
     provider.connection.state === "belum-diatur" ||
-    provider.connection.state === "gagal" ||
-    activeDelegations.length > 0;
+    provider.connection.state === "gagal";
   const shownDialogue = dialoguePresence.value;
   const shownDialogueEmployee = shownDialogue
     ? employees.find((employee) => employee.id === shownDialogue.npc.id)
@@ -1602,7 +1644,7 @@ export function App() {
               </button>
             </div>
             <p className="ui-wrap-text mt-2 px-1 text-[11.5px] font-semibold text-[var(--dim)]">
-              {profile.officeName} · v0.3.12
+              {profile.officeName} · v0.3.13
             </p>
           </div>
         )}
@@ -1635,7 +1677,7 @@ export function App() {
                       type="button"
                       aria-label={`Buka aktivitas: ${item.label}`}
                       onClick={() => {
-                        if (panel !== item.panel) goNav(item.panel);
+                        if (panel !== item.panel) openPanel(item.panel);
                       }}
                       className="flex min-h-11 min-w-0 items-start gap-2.5 rounded-[12px] px-2 py-2 text-left hover:bg-[var(--surface-soft)] active:scale-[0.99]"
                     >
@@ -1659,7 +1701,7 @@ export function App() {
           <div className="mt-3 flex shrink-0 flex-col items-center gap-2 pb-1">
             <button
               type="button"
-              onClick={() => goNav("harness")}
+              onClick={() => openPanel("harness")}
               aria-label={`Harness utama ${provider.label}: ${provider.connection.label}. ${connectedBrainCount(provider)} dari ${BRAIN_OPTIONS.length} harness terhubung. Buka Harness`}
               title={`${provider.label} · ${provider.connection.label} · ${connectedBrainCount(provider)}/${BRAIN_OPTIONS.length} terhubung${pendingNpc ? ` · ${pendingNpc.name} lagi mengetik` : runningTasks.length > 0 ? ` · ${runningTasks.length} tugas lagi jalan` : ""}`}
               className="grid h-11 w-11 place-items-center rounded-full hover:bg-[var(--surface-soft)] active:scale-90"
@@ -1703,7 +1745,7 @@ export function App() {
           <button
             type="button"
             onClick={() => {
-              if (panel !== "harness") goNav("harness");
+              if (panel !== "harness") openPanel("harness");
             }}
             aria-label={`Harness utama ${provider.label}: ${provider.connection.label}. ${connectedBrainCount(provider)} dari ${BRAIN_OPTIONS.length} harness terhubung. Buka Harness`}
             className="w-full min-w-0 rounded-[12px] px-2 py-2 text-left hover:bg-[var(--surface-soft)] active:scale-[0.99]"
@@ -1805,7 +1847,7 @@ export function App() {
             <button
               type="button"
               onClick={() => {
-                if (panel !== "harness") goNav("harness");
+                if (panel !== "harness") openPanel("harness");
               }}
               aria-label={`Harness utama ${provider.label}: ${provider.connection.label}. ${connectedBrainCount(provider)} dari ${BRAIN_OPTIONS.length} harness terhubung. Buka Harness`}
               title={`${provider.label} · ${provider.connection.label} · ${connectedBrainCount(provider)}/${BRAIN_OPTIONS.length} terhubung`}
@@ -2253,13 +2295,14 @@ export function App() {
           />
         )}
 
-        {/* Menus: Chat, Tim, Delegasi, Harness, and Pengaturan replace
-            this office area; Skill & MCP, Tugas, Rapat, and Papan
-            float over it while the employees keep living behind them.
-            panelSurface in uiState.mjs owns the split. Chat is the one
-            full surface with its own shell shape: its list has already
-            replaced the left sidebar, so this area is the thread alone
-            on a wide screen and one full chat surface on a phone. */}
+        {/* Enam menu, permukaannya: Chat, Tim, Delegasi, Alat, dan
+            Pengaturan menggantikan area kantor; tab cepat Kerja
+            (Tugas, Rapat, Papan) melayang di atas kantor yang tetap
+            hidup di belakangnya. panelSurface in uiState.mjs owns the
+            split. Chat is the one full surface with its own shell
+            shape: its list has already replaced the left sidebar, so
+            this area is the thread alone on a wide screen and one full
+            chat surface on a phone. */}
 
       {panel === "chat" && (
         <div className="absolute inset-0 z-40" role="region" aria-label="Chat">
@@ -2556,6 +2599,7 @@ export function App() {
 
       {panel === "tugas" && (
         <Sheet panelId="tugas" title="Tugas tim" onClose={closePanel}>
+          {kerjaTabs("tugas")}
           <TasksBoard
             employees={npcs}
             employeeRecords={employees}
@@ -2580,6 +2624,7 @@ export function App() {
 
       {panel === "delegasi" && (
         <Sheet panelId="delegasi" title="Delegasi tugas" onClose={closePanel}>
+          {kerjaTabs("delegasi")}
           <TasksBoard
             mode="delegasi"
             employees={npcs}
@@ -2596,7 +2641,7 @@ export function App() {
               invalidate();
               setPanel(null);
               gameRef.current?.npcSay(npc.id, "Siap, aku koordinasikan! 💪");
-              showToast(`${npc.name} mulai kerja. Pohon delegasinya kelihatan di menu Delegasi.`);
+              showToast(`${npc.name} mulai kerja. Pohon delegasinya kelihatan di tab Delegasi di Kerja.`);
             }}
           />
         </Sheet>
@@ -2604,6 +2649,7 @@ export function App() {
 
       {panel === "rapat" && (
         <Sheet panelId="rapat" title="Rapat tim" onClose={closePanel}>
+          {kerjaTabs("rapat")}
           <MeetingsBoard
             key={openMeetingId ?? "rapat"}
             employees={npcs}
@@ -2626,6 +2672,7 @@ export function App() {
 
       {panel === "papan" && (
         <Sheet panelId="papan" title="Papan catatan" onClose={closePanel}>
+          {kerjaTabs("papan")}
           <NotesBoard notes={notes} onChanged={invalidate} showToast={showToast} />
         </Sheet>
       )}
@@ -2669,21 +2716,14 @@ export function App() {
 
       {panel === "harness" && (
         <Sheet panelId="harness" title="Harness kantor" onClose={closePanel}>
+          {alatTabs("harness")}
           <HarnessSettingsPanel onChanged={invalidate} showToast={showToast} />
         </Sheet>
       )}
 
       {panel === "kemampuan" && (
-        <Sheet panelId="kemampuan" title="Skill & MCP" onClose={closePanel}>
-          <PanelTabs
-            label="Skill atau server MCP"
-            value={abilitiesTab}
-            onChange={setAbilitiesTab}
-            options={[
-              { id: "skill", label: `Skill · ${skills.length}` },
-              { id: "mcp", label: `Server MCP · ${mcpServers.length}` },
-            ]}
-          />
+        <Sheet panelId="kemampuan" title="Alat" onClose={closePanel}>
+          {alatTabs(abilitiesTab)}
           <div className={abilitiesTab === "skill" ? "motion-rise" : "hidden"}>
             <AbilitiesPanel
               section="skill"
@@ -2695,7 +2735,16 @@ export function App() {
               onEditEmployeeSkills={openEmployeeSkills}
             />
           </div>
-          <div className={abilitiesTab === "mcp" ? "motion-rise" : "hidden"}>
+          <div className={abilitiesTab === "mcp-katalog" ? "motion-rise" : "hidden"}>
+            <McpCatalogPanel
+              employees={employees}
+              mcpServers={mcpServers}
+              onChanged={invalidate}
+              showToast={showToast}
+              onOpenMine={() => setAbilitiesTab("mcp-saya")}
+            />
+          </div>
+          <div className={abilitiesTab === "mcp-saya" ? "motion-rise" : "hidden"}>
             <AbilitiesPanel
               section="mcp"
               employees={employees}
@@ -2841,7 +2890,7 @@ export function App() {
               </div>
               <button
                 type="button"
-                onClick={() => goNav("harness")}
+                onClick={() => openPanel("harness")}
                 aria-label={`Harness utama ${provider.label}: ${provider.connection.label}. ${connectedBrainCount(provider)} dari ${BRAIN_OPTIONS.length} harness terhubung. Buka Harness`}
                 className="mb-2 w-full min-w-0 rounded-[14px] bg-[var(--surface-soft)] px-3.5 py-3 text-left active:scale-[0.99]"
               >
@@ -2865,8 +2914,6 @@ export function App() {
                       aria-current={active ? "page" : undefined}
                       onClick={() => goNav(id)}
                       className={`flex min-h-[62px] items-center gap-3 rounded-[14px] px-3.5 py-3 text-left active:scale-[0.98] ${
-                        id === "pengaturan" ? "col-span-2" : ""
-                      } ${
                         active
                           ? "bg-[var(--ink)] text-white"
                           : "bg-[var(--surface-soft)] text-[var(--ink)]"
@@ -2897,7 +2944,7 @@ export function App() {
         <ApprovalCards approvals={approvals} onChanged={invalidate} />
         </main>
 
-        {/* Phone bottom bar: Kantor, Chat, Tim, Tugas, Lainnya. Chat
+        {/* Phone bottom bar: Kantor, Chat, Tim, Kerja, Lainnya. Chat
             mode uses the whole area under the top bar for its list or
             thread, with Kantor and back controls inside chat itself. */}
         <nav
@@ -5016,18 +5063,18 @@ function RoomInfoPanel({
 }
 
 /**
- * Where a menu lives (v0.3.7, the owner's split, owned by
- * panelSurface in uiState.mjs). Tim, Delegasi, Harness, and
- * Pengaturan — and Tim's employee editor — replace the office area
- * as one opaque full page: no scrim, no office peeking around it, the
- * canvas paused underneath instead of unmounted, and a labelled
- * Kantor button (plus the navigation and Esc) leading back. Skill &
- * MCP, Tugas, Rapat, and Papan float as a card over the office, which
- * keeps living behind them undimmed on a wide screen — a meeting is
- * exactly when the owner wants to watch the employees. On a phone a
- * floating card leaves a strip of office above it and the bottom bar
- * below it; a page takes the whole office area between the top
- * capsule and that bar. Closing is never a puzzle either way.
+ * Where a panel lives (the owner's split, owned by panelSurface in
+ * uiState.mjs). Tim, Delegasi, Alat, and Pengaturan, and Tim's
+ * employee editor, replace the office area as one opaque full page:
+ * no scrim, no office peeking around it, the canvas paused underneath
+ * instead of unmounted, and a labelled Kantor button (plus the
+ * navigation and Esc) leading back. Tugas, Rapat, and Papan float as
+ * a card over the office, which keeps living behind them undimmed on
+ * a wide screen. A meeting is exactly when the owner wants to watch
+ * the employees. On a phone a floating card leaves a strip of office
+ * above it and the bottom bar below it; a page takes the whole office
+ * area between the top bar and that bar. Closing is never a puzzle
+ * either way.
  */
 function Sheet({
   panelId,
@@ -5368,7 +5415,7 @@ function TasksBoard({
               </h3>
               <p className="mt-1.5 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">
                 Tugas besar bisa dipecah koordinator ke rekan sesuai jobdesk. Panduan, contoh tugas,
-                antrean, dan pohon tugasnya ada di menu Delegasi.
+                antrean, dan pohon tugasnya ada di tab Delegasi di Kerja.
               </p>
             </div>
             {onOpenDelegation && (
@@ -6631,7 +6678,7 @@ function EmployeeEditor({
       <Field label="Skill terpasang">
         <p className="mb-2 text-[12.5px] leading-snug text-[var(--dim)]">
           Instruksi skill yang dipilih ikut dibaca karyawan ini, dan alat MCP di dalam skill ikut
-          terpasang. Skill sendiri dibuat di menu Skill & MCP.
+          terpasang. Skill sendiri dibuat di tab Skill di Alat.
         </p>
         <div className="grid gap-2">
           {skills.map((skill) => (
@@ -6673,7 +6720,7 @@ function EmployeeEditor({
       <Field label="Alat MCP karyawan ini">
         {mcpServers.every((server) => server.tools.length === 0) ? (
           <p className="text-[12.5px] leading-snug text-[var(--dim)]">
-            Belum ada alat MCP di kantor. Pasang server MCP dulu di menu Skill & MCP,
+            Belum ada alat MCP di kantor. Sambungkan satu dari MCP Katalog di Alat,
             lalu alatnya bisa dipilih di sini. Alat kantor bawaan — file dan terminal di
             folder kerjanya — tetap ada, sesuai mode izin.
           </p>
@@ -7341,7 +7388,313 @@ function parseKeyValues(text: string): Record<string, string> | null {
 }
 
 /**
- * Skill dan MCP, dua tab dalam satu panel dari navigasi utama.
+ * Katalog MCP bawaan (v0.3.13): preset resmi yang perintah atau
+ * endpoint-nya sudah diisi di src/mcpCatalog.mjs. Pemilik hanya
+ * mengisi token, kunci, atau folder yang diminta preset itu, memilih
+ * karyawan yang boleh memakai alatnya, lalu server lokal mengetes
+ * koneksinya beneran dengan membaca alatnya. Statusnya dari tes itu,
+ * bukan dari kolom yang terisi. Yang hanya menerima OAuth ditandai
+ * perlu OAuth dan tidak punya formulir pura-pura.
+ */
+function McpCatalogPanel({
+  employees,
+  mcpServers,
+  onChanged,
+  showToast,
+  onOpenMine,
+}: {
+  employees: Employee[];
+  mcpServers: McpServer[];
+  onChanged: () => void;
+  showToast: (message: string) => void;
+  onOpenMine: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [openId, setOpenId] = useState("");
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [employeeIds, setEmployeeIds] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState<{ presetId: string; text: string } | null>(null);
+  const shown = filterMcpCatalog(query, category);
+  const serverOf = (preset: McpPreset) =>
+    mcpServers.find((server) => server.presetId === preset.id);
+  const statusOf = (preset: McpPreset): { label: string; className: string } => {
+    const server = serverOf(preset);
+    if (preset.oauthOnly) return { label: "Perlu OAuth", className: "ui-pill-wood" };
+    if (!server) return { label: "Belum tersambung", className: "ui-pill-soft" };
+    if (server.lastError) return { label: "Gagal", className: "ui-pill-wood" };
+    return { label: `Terhubung · ${server.tools.length} alat`, className: "ui-pill-teal" };
+  };
+  const connect = useMutation({
+    mutationFn: (preset: McpPreset) => api.connectMcpPreset(preset.id, values, employeeIds),
+    onSuccess: ({ server, assignedEmployeeIds }, preset) => {
+      setValues({});
+      setEmployeeIds([]);
+      setError("");
+      onChanged();
+      if (server.lastError) {
+        setNotice(null);
+        setError(`${preset.name} tersimpan, tapi tes koneksinya gagal: ${server.lastError}`);
+        showToast(`${preset.name} belum terhubung.`);
+        return;
+      }
+      setOpenId("");
+      const names = employees
+        .filter((employee) => assignedEmployeeIds.includes(employee.id))
+        .map((employee) => employee.name);
+      setNotice({
+        presetId: preset.id,
+        text:
+          `${preset.name} terhubung dengan ${server.tools.length} alat.` +
+          (names.length
+            ? ` Alatnya dipasangkan ke ${names.join(", ")}.`
+            : server.tools.length
+              ? " Belum dipasangkan ke karyawan mana pun; pilih dari tombol Skill & alat di kartu Tim."
+              : " Servernya tidak menawarkan alat."),
+      });
+      showToast(`${preset.name} terhubung.`);
+    },
+    onError: (e) => {
+      setNotice(null);
+      setError(errorMessage(e, "Preset MCP gagal disambungkan."));
+    },
+  });
+  const submit = (preset: McpPreset) => {
+    const missing = preset.fields.find((field) => field.required && !(values[field.id] ?? "").trim());
+    if (missing) {
+      setNotice(null);
+      setError(`${missing.label} belum diisi.`);
+      return;
+    }
+    setError("");
+    connect.mutate(preset);
+  };
+
+  return (
+    <div>
+      <section aria-label="Katalog MCP bawaan" className="ui-card-black p-5">
+        <h3 className="text-[18px] font-extrabold">Tinggal sambungkan</h3>
+        <p className="mt-1 text-[12.5px] leading-snug text-[#bdbdbd]">
+          {MCP_CATALOG.length} server MCP resmi dengan perintah atau endpoint siap pakai. Kamu hanya
+          mengisi token, kunci, atau foldernya, lalu mexoffice mengetes koneksinya dan menyimpan
+          rahasianya di server lokal saja. Alat berbahaya tetap selalu minta izinmu, dan karyawan
+          hanya melihat alat yang kamu pasangkan ke dia.
+        </p>
+      </section>
+
+      <div className="mt-4">
+        <label className="block">
+          <span className="mb-2 block text-[13px] font-extrabold text-[var(--ink)]">Cari katalog</span>
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="GitHub, email, browser, riset…"
+            className={INPUT_CLASS}
+          />
+        </label>
+        <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Saring katalog per kategori">
+          {["", ...MCP_CATEGORIES].map((item) => (
+            <button
+              key={item || "semua"}
+              type="button"
+              aria-pressed={category === item}
+              onClick={() => setCategory(item)}
+              className={`min-h-11 rounded-full px-4 py-2 text-[12.5px] font-extrabold active:scale-95 ${
+                category === item
+                  ? "bg-[var(--ink)] text-white"
+                  : "bg-[var(--chip)] text-[var(--text)] hover:bg-[var(--surface-soft)]"
+              }`}
+            >
+              {item || "Semua"}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {shown.length === 0 ? (
+        <p className="mt-4 rounded-[20px] bg-[var(--chip)] px-4 py-3 text-[13px] font-semibold text-[var(--dim)]">
+          Tidak ada preset yang cocok dengan pencarian dan kategori itu. Server lain tetap bisa
+          ditambah manual di MCP Saya.
+        </p>
+      ) : (
+        <ul className="mt-2 divide-y divide-[var(--border)]">
+          {shown.map((preset) => {
+            const server = serverOf(preset);
+            const status = statusOf(preset);
+            const open = openId === preset.id;
+            return (
+              <li key={preset.id} className="py-4">
+                <div className="flex flex-wrap items-start gap-3">
+                  <div className="min-w-[220px] flex-1">
+                    <p className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[16px] font-extrabold text-[var(--text)]">{preset.name}</span>
+                      <span className="ui-pill ui-pill-outline">{preset.publisher}</span>
+                      <span className="ui-pill ui-pill-soft">{preset.category}</span>
+                      <span className={`ui-pill ${status.className}`}>{status.label}</span>
+                    </p>
+                    <p className="mt-1 text-[13px] font-semibold leading-snug text-[var(--dim)]">
+                      {preset.description}
+                    </p>
+                    <p className="font-game mt-1.5 break-all text-[11.5px] text-[var(--dim)]">
+                      {preset.transport === "stdio" ? "stdio lokal · " : "HTTP · "}
+                      {mcpPresetAddress(preset)}
+                      {preset.remoteUrl ? ` · remote resmi: ${preset.remoteUrl}` : ""}
+                    </p>
+                    <p className="mt-1 text-[12px] font-semibold leading-snug text-[var(--dim)]">
+                      {preset.oauthOnly
+                        ? preset.note
+                        : preset.fields.length
+                          ? `Yang kamu isi: ${preset.fields.map((field) => field.label).join(", ")}.`
+                          : "Tidak perlu token atau kunci."}
+                    </p>
+                    {server?.lastError && (
+                      <p className="mt-1.5 text-[12px] font-semibold leading-snug text-[var(--text)]">
+                        Tes terakhir gagal: {server.lastError}
+                      </p>
+                    )}
+                  </div>
+                  {!preset.oauthOnly && (
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      aria-label={`${server ? "Sambungkan ulang" : "Sambungkan"} ${preset.name}`}
+                      onClick={() => {
+                        setOpenId(open ? "" : preset.id);
+                        setValues({});
+                        setEmployeeIds([]);
+                        setError("");
+                        setNotice(null);
+                      }}
+                      className={`min-h-11 shrink-0 rounded-full px-4 py-2.5 text-[12.5px] font-extrabold active:scale-95 ${
+                        open ? "bg-[var(--chip)] text-[var(--text)]" : "bg-[var(--ink)] text-white"
+                      }`}
+                    >
+                      {open ? "Tutup" : server ? "Sambungkan ulang" : "Sambungkan"}
+                    </button>
+                  )}
+                </div>
+
+                {notice?.presetId === preset.id && (
+                  <div role="status" className="mt-3 flex flex-wrap items-center gap-3 rounded-[20px] bg-[var(--surface-soft)] px-4 py-3">
+                    <p className="min-w-[220px] flex-1 text-[13px] font-semibold leading-snug text-[var(--text)]">
+                      {notice.text}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={onOpenMine}
+                      className="min-h-11 shrink-0 rounded-full bg-[var(--ink)] px-4 py-2 text-[12.5px] font-extrabold text-white active:scale-95"
+                    >
+                      Lihat di MCP Saya
+                    </button>
+                  </div>
+                )}
+
+                {open && !preset.oauthOnly && (
+                  <form
+                    className="motion-rise mt-3 rounded-[20px] bg-[var(--surface-soft)] p-4"
+                    aria-label={`Sambungkan ${preset.name}`}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      submit(preset);
+                    }}
+                  >
+                    <p className="text-[12.5px] font-semibold leading-snug text-[var(--dim)]">{preset.note}</p>
+                    {preset.fields.map((field) => (
+                      <label key={field.id} className="mt-4 block">
+                        <span className="mb-2 block text-[13px] font-extrabold text-[var(--ink)]">{field.label}</span>
+                        <input
+                          type={field.kind === "secret" ? "password" : "text"}
+                          autoComplete="off"
+                          value={values[field.id] ?? ""}
+                          placeholder={field.placeholder}
+                          maxLength={2000}
+                          onChange={(event) =>
+                            setValues((current) => ({ ...current, [field.id]: event.target.value }))}
+                          className={INPUT_CLASS}
+                        />
+                        <span className="mt-1.5 block text-[12px] font-semibold leading-snug text-[var(--dim)]">
+                          {field.help}
+                        </span>
+                      </label>
+                    ))}
+                    <fieldset className="mt-4">
+                      <legend className="text-[13px] font-extrabold text-[var(--ink)]">
+                        Karyawan yang boleh memakai
+                      </legend>
+                      {employees.length === 0 ? (
+                        <p className="mt-2 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">
+                          Belum ada karyawan. Servernya tetap bisa disambungkan sekarang dan
+                          dipasangkan nanti dari kartu Tim.
+                        </p>
+                      ) : (
+                        <>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {employees.map((employee) => (
+                              <label
+                                key={employee.id}
+                                className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-full px-3.5 py-2 text-[12.5px] font-extrabold ${
+                                  employeeIds.includes(employee.id)
+                                    ? "bg-[var(--ink)] text-white"
+                                    : "bg-[var(--surface)] text-[var(--text)] ring-1 ring-[var(--border)]"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={employeeIds.includes(employee.id)}
+                                  onChange={(event) =>
+                                    setEmployeeIds((current) =>
+                                      event.target.checked
+                                        ? [...current, employee.id]
+                                        : current.filter((id) => id !== employee.id))}
+                                  className="h-4 w-4 shrink-0"
+                                />
+                                {employee.name}
+                              </label>
+                            ))}
+                          </div>
+                          <p className="mt-2 text-[12px] font-semibold leading-snug text-[var(--dim)]">
+                            Semua alat server ini dipasangkan ke karyawan yang dicentang setelah tes
+                            koneksinya lolos. Bisa dikurangi satu-satu dari tombol Skill &amp; alat
+                            di kartu Tim, dan alat berbahaya tetap selalu minta izinmu.
+                          </p>
+                        </>
+                      )}
+                    </fieldset>
+                    {error && (
+                      <p role="alert" className="mt-4 rounded-2xl bg-[var(--surface)] px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)] ring-1 ring-[var(--ink)]">
+                        {error}
+                      </p>
+                    )}
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        disabled={connect.isPending}
+                        className="min-h-11 rounded-full bg-[var(--ink)] px-5 py-2.5 text-[13px] font-extrabold text-white active:scale-95 disabled:opacity-55"
+                      >
+                        {connect.isPending ? "Mengetes koneksi…" : "Sambungkan dan tes"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOpenId("")}
+                        className="min-h-11 rounded-full bg-[var(--surface)] px-4 py-2.5 text-[13px] font-bold text-[var(--text)] active:scale-95"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Skill dan MCP saya, tab-tab Alat di samping Harness dan katalog.
  * Server MCP dipasang ke
  * kantor (stdio lokal atau HTTP), alatnya ditanyakan langsung ke
  * server itu, dan pemilik memilih karyawan mana yang boleh memakai
@@ -7494,7 +7847,7 @@ function AbilitiesPanel({
         <p className="mt-1 text-[12.5px] leading-snug text-[#bdbdbd]">
           {section === "skill"
             ? "Skill di bawah belum otomatis dipakai siapa pun. Ketuk nama karyawan untuk langsung membuka Skill & alat miliknya."
-            : "Server MCP di bawah belum otomatis dipakai siapa pun. Ketuk nama karyawan untuk memilih alat yang boleh dia lihat."}
+            : "Karyawan hanya melihat alat yang kamu pasangkan ke dia, dari katalog atau dari sini. Ketuk nama karyawan untuk memilih alat yang boleh dia lihat."}
         </p>
         {employees.length === 0 ? (
           <p className="mt-3 rounded-[20px] bg-white/10 px-4 py-3 text-[13px] font-semibold">
@@ -7520,26 +7873,27 @@ function AbilitiesPanel({
       {section === "mcp" && (
       <section aria-label="Server MCP" className="mt-4 ui-card p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="min-w-0 flex-1 text-[18px] font-extrabold text-[var(--text)]">Server MCP</h3>
+          <h3 className="min-w-0 flex-1 text-[18px] font-extrabold text-[var(--text)]">Server MCP saya</h3>
           <button
             type="button"
             onClick={() => setServerFormOpen((open) => !open)}
             className="min-h-10 rounded-full bg-[var(--ink)] px-4 py-2 text-[12.5px] font-extrabold text-white active:scale-95"
           >
-            {serverFormOpen ? "Tutup formulir" : "Pasang server MCP"}
+            {serverFormOpen ? "Tutup formulir" : "Tambah manual"}
           </button>
         </div>
         <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
-          Alat tambahan untuk karyawan: email, kalender, GitHub, database, browser, dan server MCP
-          lain yang kamu percaya. Stdio menjalankan perintah lokal saat alatnya dipakai; HTTP
-          memanggil endpoint MCP-nya. Karyawan hanya melihat alat yang kamu pasangkan ke dia, izin
-          kantor dan karyawan berlaku sama, dan alat berbahaya — termasuk yang tidak dinyatakan
-          aman oleh servernya — selalu minta izinmu.
+          Server yang sudah tersambung, dari MCP Katalog atau ditambah manual di sini. Stdio
+          menjalankan perintah lokal saat alatnya dipakai; HTTP memanggil endpoint MCP-nya.
+          Karyawan hanya melihat alat yang kamu pasangkan ke dia, izin kantor dan karyawan berlaku
+          sama, dan alat berbahaya, termasuk yang tidak dinyatakan aman oleh servernya, selalu
+          minta izinmu.
         </p>
 
         {mcpServers.length === 0 && !serverFormOpen && (
           <p className="mt-3 rounded-[20px] bg-[var(--chip)] px-4 py-3 text-[13px] font-semibold text-[var(--dim)]">
-            Belum ada server MCP. Karyawan tetap punya alat kantor bawaan.
+            Belum ada server MCP. Sambungkan satu dari MCP Katalog, atau tambah manual di sini.
+            Karyawan tetap punya alat kantor bawaan.
           </p>
         )}
 
@@ -7551,7 +7905,12 @@ function AbilitiesPanel({
                 <span className="rounded-full bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--dim)]">
                   {server.transport === "stdio" ? "stdio lokal" : "HTTP"}
                 </span>
-                <span className="text-[12px] font-semibold text-[var(--dim)]">{server.tools.length} alat</span>
+                <span className={`ui-pill ${server.lastError ? "ui-pill-wood" : "ui-pill-teal"}`}>
+                  {server.lastError ? "Gagal" : "Terhubung"}
+                </span>
+                <span className="text-[12px] font-semibold text-[var(--dim)]">
+                  {server.tools.length} alat · {server.presetId ? "dari katalog" : "manual"}
+                </span>
               </p>
               <p className="font-game mt-0.5 break-all text-[11.5px] text-[var(--dim)]">
                 {server.transport === "stdio"

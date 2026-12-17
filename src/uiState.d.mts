@@ -20,7 +20,17 @@ export type EscapeUiAction =
   | null;
 
 export const PANEL_IDS: PanelId[];
-export function panelAfterNav(current: PanelId | null, id: PanelId | "kantor"): PanelId | null;
+export type MainNavId = "kantor" | "chat" | "tim" | "kerja" | "alat" | "pengaturan";
+export const MAIN_NAV_IDS: MainNavId[];
+export const KERJA_PANEL_IDS: PanelId[];
+export const ALAT_PANEL_IDS: PanelId[];
+export type AlatTabId = "harness" | "skill" | "mcp-katalog" | "mcp-saya";
+export const ALAT_TAB_IDS: AlatTabId[];
+export function navForPanel(panel: PanelId | null | undefined): MainNavId;
+export function panelAfterNav(
+  current: PanelId | null,
+  id: PanelId | MainNavId,
+): PanelId | null;
 export function escapeUiAction(options?: {
   menuOpen?: boolean;
   emotesOpen?: boolean;

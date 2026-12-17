@@ -58,6 +58,8 @@ export interface McpTool {
 /** An MCP server as the browser may see it: never a secret value. */
 export interface McpServer {
   id: string;
+  /** Katalog bawaan yang melahirkan server ini; kosong untuk server manual. */
+  presetId: string;
   name: string;
   transport: "stdio" | "http";
   command: string;
@@ -536,6 +538,14 @@ export const api = {
 
   addMcpServer: (input: McpServerInput) =>
     request<{ server: McpServer }>("/api/mcp/servers", json("POST", input)),
+
+  /** Sambungkan satu preset katalog: server lokal yang mengisi perintah
+   *  atau endpoint-nya, mengetes alatnya, dan menyimpan tokennya. */
+  connectMcpPreset: (presetId: string, values: Record<string, string>, employeeIds: string[]) =>
+    request<{ server: McpServer; assignedEmployeeIds: string[] }>(
+      `/api/mcp/catalog/${encodeURIComponent(presetId)}/connect`,
+      json("POST", { values, employeeIds }),
+    ),
 
   refreshMcpServer: (id: string) =>
     request<{ server: McpServer }>(

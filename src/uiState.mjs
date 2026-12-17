@@ -22,6 +22,12 @@
 // sidebar for its conversation list without rewriting the owner's
 // saved menu-sidebar shape, search and pins arrange that list, and a
 // phone shows the list before it shows a thread.
+// v0.3.13 merges the menu the owner found too long: six entries only
+// (Kantor, Chat, Tim, Kerja, Alat, and the profile with Pengaturan at
+// the bottom). Kerja holds Tugas, Rapat, Papan, and Delegasi as tabs;
+// Alat holds Harness, Skill, the MCP catalog, and the owner's own MCP
+// servers. The grouping lives here so the sidebar, the icon rail, the
+// phone bar, and the verification all read the same six.
 
 /** Every panel the shell can open, one at a time. */
 export const PANEL_IDS = [
@@ -37,16 +43,41 @@ export const PANEL_IDS = [
   "karyawan",
 ];
 
+/** The six main-navigation entries, profile and Pengaturan included. */
+export const MAIN_NAV_IDS = ["kantor", "chat", "tim", "kerja", "alat", "pengaturan"];
+
+/** Kerja's tabs, in tab order. The first three float; Delegasi is a page. */
+export const KERJA_PANEL_IDS = ["tugas", "rapat", "papan", "delegasi"];
+
+/** Alat's panels: Harness, then Skill and MCP with their own tabs. */
+export const ALAT_PANEL_IDS = ["harness", "kemampuan"];
+
+/** Alat's tabs, in tab order. */
+export const ALAT_TAB_IDS = ["harness", "skill", "mcp-katalog", "mcp-saya"];
+
+/** Which of the six entries an open panel belongs to. */
+export function navForPanel(panel) {
+  if (!panel) return "kantor";
+  if (panel === "karyawan") return "tim";
+  if (KERJA_PANEL_IDS.includes(panel)) return "kerja";
+  if (ALAT_PANEL_IDS.includes(panel)) return "alat";
+  return MAIN_NAV_IDS.includes(panel) ? panel : "kantor";
+}
+
 /**
  * What a main-navigation entry does to the open panel. Kantor closes
- * whatever is open; the entry of the panel that is already open
- * closes it too, so Pengaturan can always be dismissed from the same
- * button that opened it; any other entry opens its own panel. The
- * employee editor ("karyawan") is not a navigation entry, so Tim
+ * whatever is open; the entry that owns the panel already open closes
+ * it too, so Kerja dismisses Rapat and Pengaturan can always be
+ * dismissed from the same button that opened it. Kerja opens on
+ * Tugas and Alat on Harness, their first tabs. A specific panel id
+ * still toggles itself, for the places that open one surface by name.
+ * The employee editor ("karyawan") is not a navigation entry, so Tim
  * still leads back to the team from there.
  */
 export function panelAfterNav(current, id) {
   if (id === "kantor") return null;
+  if (id === "kerja") return KERJA_PANEL_IDS.includes(current) ? null : "tugas";
+  if (id === "alat") return ALAT_PANEL_IDS.includes(current) ? null : "harness";
   return current === id ? null : id;
 }
 
@@ -115,20 +146,22 @@ export function isCleanViewKey(event) {
 }
 
 /**
- * The menus that replace the office area (v0.3.7, the owner's split):
- * Chat, Tim, Delegasi, Harness, and Pengaturan need a whole work
- * surface, so they get the office area as a page. The employee
- * editor is not a menu, but it is Tim's own long form and follows Tim.
+ * The panels that replace the office area: Chat, Tim, Delegasi,
+ * Harness, Skill and MCP, and Pengaturan need a whole work surface,
+ * so they get the office area as a page. Alat became a page in
+ * v0.3.13 because the MCP catalog is a searchable list, not a quick
+ * card. The employee editor is not a menu, but it is Tim's own long
+ * form and follows Tim.
  */
-export const PAGE_MENU_IDS = ["chat", "tim", "delegasi", "harness", "pengaturan"];
+export const PAGE_MENU_IDS = ["chat", "tim", "delegasi", "harness", "kemampuan", "pengaturan"];
 
 /**
- * The menus that float over the office: Skill & MCP, Tugas, Rapat,
- * and Papan. A meeting is exactly when the owner wants to watch the
- * employees, the board is only sticky notes, and a task is a quick
- * card — none of them may take the office away.
+ * The panels that float over the office: Tugas, Rapat, and Papan,
+ * Kerja's quick tabs. A meeting is exactly when the owner wants to
+ * watch the employees, the board is only sticky notes, and a task is
+ * a quick card. None of them may take the office away.
  */
-export const FLOATING_MENU_IDS = ["kemampuan", "tugas", "rapat", "papan"];
+export const FLOATING_MENU_IDS = ["tugas", "rapat", "papan"];
 
 /** Where one open panel lives: "halaman" (full page) or "melayang" (floating). */
 export function panelSurface(id) {
@@ -140,8 +173,8 @@ export function panelSurface(id) {
 /**
  * Whether the office canvas stops for what is open. A full page has
  * replaced the office, so drawing it underneath would be pure waste;
- * a floating panel must never pause it — the employees stay alive
- * behind Rapat, Tugas, Papan, and Skill & MCP. The phone Menu sheet
+ * a floating panel must never pause it, so the employees stay alive
+ * behind Rapat, Tugas, and Papan. The phone Menu sheet
  * still pauses it briefly, as it always did.
  */
 export function officePausedForUi(panel, menuOpen = false) {

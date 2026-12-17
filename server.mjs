@@ -6,8 +6,9 @@ import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { inflateRawSync, inflateSync } from "node:zlib";
+import { buildMcpPresetServer, mcpPresetById } from "./src/mcpCatalog.mjs";
 
-// mexoffice v0.3.12: kantor harness lokal.
+// mexoffice v0.3.13: kantor harness lokal.
 //
 // Satu server lokal tanpa dependency runtime. Ia menyimpan kantor, memori,
 // dan pengaturan harness di folder data/ milik pengguna, lalu menjalankan
@@ -57,6 +58,12 @@ import { inflateRawSync, inflateSync } from "node:zlib";
 // konfigurasi persis yang diuji, diikat sidik jari satu arah. Status
 // terhubung tidak ditebak dari kolom yang terisi, kunci tidak pernah
 // ikut ke browser, dan konfigurasi yang berubah mulai belum dites lagi.
+// v0.3.13 menggabungkan menu jadi enam dan menambah katalog MCP bawaan
+// di src/mcpCatalog.mjs: preset resmi dengan perintah atau endpoint
+// siap pakai, pemilik hanya mengisi token, kunci, atau foldernya.
+// Preset yang disambungkan melewati validasi, tes alat, penyimpanan
+// lokal, dan kartu izin yang persis sama dengan server MCP manual;
+// yang hanya menerima OAuth tidak pernah pura-pura tersambung.
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -71,7 +78,7 @@ const MAX_EMPLOYEES = 8;
 const MAX_TOOL_STEPS = 12;
 const MAX_MEMORY = 12_000;
 const APPROVAL_TIMEOUT_MS = 30 * 60_000;
-const MAX_MCP_SERVERS = 12;
+const MAX_MCP_SERVERS = 32;
 const MAX_SKILLS = 40;
 /** Tugas pemilik tingkat 0; sub-tugas boleh turun dua tingkat lagi. */
 const MAX_DELEGATION_DEPTH = 2;
@@ -1724,6 +1731,7 @@ function mcpServerView(server) {
   } catch { /* stdio, atau URL lama yang rusak */ }
   return {
     id: server.id,
+    presetId: typeof server.presetId === "string" ? server.presetId : "",
     name: server.name,
     transport: server.transport,
     command: server.transport === "stdio" ? server.command : "",
@@ -1759,7 +1767,7 @@ function mcpErrorText(error) {
 const MCP_INITIALIZE = {
   protocolVersion: MCP_PROTOCOL_VERSION,
   capabilities: {},
-  clientInfo: { name: "mexoffice", version: "0.3.12" },
+  clientInfo: { name: "mexoffice", version: "0.3.13" },
 };
 
 /**
@@ -3782,7 +3790,7 @@ async function handleApi(request, response, url) {
   const body = method === "POST" || method === "PUT" ? await readBody(request) : {};
 
   if (method === "GET" && pathname === "/api/health") {
-    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.12" });
+    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.13" });
   }
 
   if (method === "GET" && pathname === "/api/office") {
@@ -3936,6 +3944,64 @@ async function handleApi(request, response, url) {
       }
     });
     return sendJson(response, 200, { ok: true });
+  }
+
+  const mcpCatalogMatch = pathname.match(/^\/api\/mcp\/catalog\/([^/]+)\/connect$/);
+  if (mcpCatalogMatch && method === "POST") {
+    // Katalog bawaan v0.3.13. Perintah atau endpoint-nya dari preset,
+    // bukan dari browser; browser hanya mengirim token, kunci, atau
+    // folder yang diminta preset itu dan karyawan yang boleh memakai
+    // alatnya. Sesudah itu jalurnya persis server manual: validasi
+    // yang sama, tes alat yang sama, token tinggal di config lokal,
+    // dan alat berbahaya tetap berhenti di kartu izin.
+    const preset = mcpPresetById(decodeURIComponent(mcpCatalogMatch[1]));
+    if (!preset) throw new HttpError(404, "Preset MCP-nya tidak ketemu.");
+    let built;
+    try {
+      built = buildMcpPresetServer(preset, isObject(body.values) ? body.values : {});
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : "Isian preset MCP tidak valid.");
+    }
+    const input = validateMcpServer(built);
+    const employeeIds = (Array.isArray(body.employeeIds) ? body.employeeIds : [])
+      .filter((id) => typeof id === "string" && data.employees.some((employee) => employee.id === id));
+    const saved = await mutateConfig((current) => {
+      const now = new Date().toISOString();
+      const existing = current.mcpServers.find((server) => server.presetId === preset.id);
+      if (existing) {
+        // Menyambungkan ulang preset yang sama mengganti token atau
+        // foldernya di tempat, bukan membuat server kembar.
+        Object.assign(existing, input, { presetId: preset.id, updatedAt: now });
+        return existing;
+      }
+      if (current.mcpServers.length >= MAX_MCP_SERVERS) {
+        throw new HttpError(400, `Kantor ini menampung maksimal ${MAX_MCP_SERVERS} server MCP.`);
+      }
+      let id = preset.id;
+      for (let n = 2; current.mcpServers.some((server) => server.id === id); n++) id = `${preset.id}-${n}`;
+      const server = {
+        id, presetId: preset.id, ...input,
+        tools: [], lastError: "", createdAt: now, updatedAt: now,
+      };
+      current.mcpServers.push(server);
+      return server;
+    });
+    // Tes koneksinya adalah membaca alatnya beneran. Gagal tetap
+    // tersimpan dengan alasannya, statusnya Gagal, bukan terhubung.
+    await refreshMcpServer(saved.id).catch(() => undefined);
+    const tested = config.mcpServers.find((server) => server.id === saved.id);
+    const assigned = [];
+    if (tested && !tested.lastError && tested.tools.length && employeeIds.length) {
+      const keys = tested.tools.map((tool) => mcpToolKey(tested.id, tool.name));
+      await mutateData((current) => {
+        for (const employee of current.employees) {
+          if (!employeeIds.includes(employee.id)) continue;
+          employee.mcpTools = [...new Set([...(employee.mcpTools || []), ...keys])];
+          assigned.push(employee.id);
+        }
+      });
+    }
+    return sendJson(response, 201, { server: mcpServerView(tested), assignedEmployeeIds: assigned });
   }
 
   if (method === "POST" && pathname === "/api/mcp/servers") {
@@ -4434,7 +4500,7 @@ const server = createServer(async (request, response) => {
 void pumpTasks().then(() => pumpChatQueue());
 
 server.listen(PORT, HOST, () => {
-  console.log(`mexoffice v0.3.12: kantor harness jalan di http://${HOST}:${PORT}`);
+  console.log(`mexoffice v0.3.13: kantor harness jalan di http://${HOST}:${PORT}`);
   console.log(`Data lokal: ${DATA_DIR}`);
   console.log("Tekan Ctrl+C untuk berhenti.");
 });

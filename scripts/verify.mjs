@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3.12 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.13 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -87,7 +87,13 @@
 // dan catatan status bertahan setelah restart. Source dan bundle yang
 // sama juga membuktikan teks penting sidebar, chat, rel, dan HP
 // membungkus utuh, sedangkan pratinjau satu baris punya tinggi baris
-// aman sebelum titik-titiknya.
+// aman sebelum titik-titiknya. v0.3.13 mengimpor penggabungan menu
+// dan katalog MCP yang persis dipakai browser serta server: enam menu,
+// tab Kerja dan Alat, 22 preset dengan perintah atau endpoint resminya,
+// pencarian dan saringan kategori, preset stdio yang disambungkan
+// lewat npx mock dan preset HTTP Figma lokal lewat mock di port
+// desktop-nya, karyawan pilihan yang mendapat alatnya, token yang
+// tidak bocor ke browser, dan preset OAuth saja yang ditolak jujur.
 // Akun, CLI, dan server MCP
 // pihak ketiga tetap harus dites dari kantor.
 
@@ -106,8 +112,12 @@ import {
   visualProfile,
 } from "../src/visualQuality.mjs";
 import {
+  ALAT_PANEL_IDS,
+  ALAT_TAB_IDS,
   CHAT_PINNED_STORAGE_KEY,
   FLOATING_MENU_IDS,
+  KERJA_PANEL_IDS,
+  MAIN_NAV_IDS,
   PAGE_MENU_IDS,
   PANEL_IDS,
   SIDEBAR_MODES,
@@ -117,6 +127,7 @@ import {
   cleanViewState,
   escapeUiAction,
   isCleanViewKey,
+  navForPanel,
   normalizePinnedConversationIds,
   normalizeSidebarMode,
   officePausedForUi,
@@ -126,6 +137,14 @@ import {
   sidebarSurface,
   togglePinnedConversation,
 } from "../src/uiState.mjs";
+import {
+  MCP_CATALOG,
+  MCP_CATEGORIES,
+  buildMcpPresetServer,
+  filterMcpCatalog,
+  mcpPresetAddress,
+  mcpPresetById,
+} from "../src/mcpCatalog.mjs";
 import {
   MOTION_DURATIONS,
   MOTION_STORAGE_KEY,
@@ -392,6 +411,101 @@ process.stdin.on("data", (chunk) => {
 });
 `);
 
+const CATALOG_SECRET = "catalog-secret-verify-789";
+/**
+ * npx mock v0.3.13: preset katalog Context7 disambungkan lewat
+ * perintah aslinya (npx -y @upstash/context7-mcp) tanpa jaringan.
+ * Mock hanya menawarkan alatnya bila paket dan kunci katalog sampai
+ * persis, jadi tesnya membuktikan keduanya diteruskan ke proses lokal.
+ */
+const npxMock = path.join(binDir, "npx");
+await writeFile(npxMock, `#!/usr/bin/env node
+if (process.argv.includes("@brave/brave-search-mcp-server")) {
+  console.error("mock Brave sengaja gagal");
+  process.exit(2);
+}
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (!line) continue;
+    const message = JSON.parse(line);
+    if (message.id === undefined) continue;
+    const reply = (result) =>
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");
+    if (message.method === "initialize") {
+      reply({
+        protocolVersion: "2025-03-26",
+        capabilities: { tools: {} },
+        serverInfo: { name: "context7-mock", version: "1.0" },
+      });
+    } else if (message.method === "tools/list") {
+      const ok = process.argv.includes("-y") &&
+        process.argv.includes("@upstash/context7-mcp") &&
+        process.env.CONTEXT7_API_KEY === ${JSON.stringify(CATALOG_SECRET)};
+      reply({ tools: ok ? [{
+        name: "query-docs",
+        description: "Baca dokumentasi library dari katalog mock.",
+        inputSchema: { type: "object", properties: { query: { type: "string" } } },
+        annotations: { readOnlyHint: true },
+      }] : [] });
+    } else if (message.method === "tools/call") {
+      reply({ content: [{ type: "text", text: "DOKUMEN-KATALOG" }] });
+    } else {
+      reply({});
+    }
+  }
+});
+`);
+await chmod(npxMock, 0o755);
+
+/**
+ * Figma desktop mock v0.3.13 di port resminya, supaya preset HTTP
+ * katalog dites lewat endpoint persis yang akan dipakai pemilik.
+ * Bila portnya sedang dipakai Figma asli, verify berhenti dengan
+ * pesan jelas, bukan diam-diam melewati tesnya.
+ */
+let figmaMockCalls = 0;
+const figmaMock = createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  let message = {};
+  try { message = JSON.parse(body || "{}"); } catch { /* kosong */ }
+  if (req.url !== "/mcp" || message.id === undefined) {
+    res.writeHead(202);
+    res.end();
+    return;
+  }
+  figmaMockCalls += 1;
+  const result = message.method === "initialize"
+    ? {
+        protocolVersion: "2025-03-26",
+        capabilities: { tools: {} },
+        serverInfo: { name: "figma-mock", version: "1.0" },
+      }
+    : message.method === "tools/list"
+      ? { tools: [{
+          name: "get_design_context",
+          description: "Baca konteks desain dari mock desktop.",
+          inputSchema: { type: "object", properties: {} },
+          annotations: { readOnlyHint: true },
+        }] }
+      : { content: [{ type: "text", text: "DESAIN-KATALOG" }] };
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+});
+await new Promise((resolve, reject) => {
+  figmaMock.once("error", (error) => reject(new Error(
+    `Port 3845 untuk mock Figma desktop sedang dipakai (${error.code ?? error.message}). ` +
+    "Tutup Figma desktop atau server di port itu, lalu jalankan verify lagi.",
+  )));
+  figmaMock.listen(3845, "127.0.0.1", resolve);
+});
+
 const automationDir = path.join(tmp, "automation");
 await mkdir(automationDir, { recursive: true });
 await writeFile(path.join(automationDir, "url"), `${mockBase}/openbot`);
@@ -414,6 +528,7 @@ async function startOffice() {
     cwd: ROOT,
     env: {
       ...process.env,
+      PATH: `${binDir}${path.delimiter}${process.env.PATH || ""}`,
       PORT: String(port),
       HOST: "127.0.0.1",
       MEXOFFICE_DATA_DIR: dataDir,
@@ -532,9 +647,9 @@ const draftsWithoutKeys = (brains) => Object.fromEntries(
 );
 
 try {
-  console.log("mexoffice v0.3.12: verifikasi dari data kosong");
+  console.log("mexoffice v0.3.13: verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.12", health.version === "0.3.12");
+  check("server jalan, versi 0.3.13", health.version === "0.3.13");
 
   // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
   const automatic = visualProfile("otomatis");
@@ -624,13 +739,14 @@ try {
     sidebarAfterAction("rel", "sembunyikan") === "sembunyi" &&
     sidebarAfterAction("sembunyi", "tampilkan") === "penuh" &&
     sidebarAfterAction("rel", "tidak-dikenal") === "rel");
-  // Pembagian menu v0.3.7: fungsi yang sama persis dengan bundle.
-  check("Chat, Tim, Delegasi, Harness, Pengaturan menggantikan area kantor",
-    PAGE_MENU_IDS.join(",") === "chat,tim,delegasi,harness,pengaturan" &&
+  // Pembagian menu v0.3.7, digabung v0.3.13: fungsi yang sama persis
+  // dengan bundle.
+  check("Chat, Tim, Delegasi, Alat, Pengaturan menggantikan area kantor",
+    PAGE_MENU_IDS.join(",") === "chat,tim,delegasi,harness,kemampuan,pengaturan" &&
     PAGE_MENU_IDS.every((id) => panelSurface(id) === "halaman") &&
     panelSurface("karyawan") === "halaman");
-  check("Skill & MCP, Tugas, Rapat, Papan melayang di atas kantor",
-    FLOATING_MENU_IDS.join(",") === "kemampuan,tugas,rapat,papan" &&
+  check("Tugas, Rapat, Papan tetap melayang di atas kantor",
+    FLOATING_MENU_IDS.join(",") === "tugas,rapat,papan" &&
     FLOATING_MENU_IDS.every((id) => panelSurface(id) === "melayang") &&
     panelSurface(null) === null && panelSurface("kantor") === null &&
     PANEL_IDS.every((id) => ["halaman", "melayang"].includes(panelSurface(id))));
@@ -639,6 +755,107 @@ try {
     officePausedForUi("karyawan") &&
     FLOATING_MENU_IDS.every((id) => !officePausedForUi(id)) &&
     !officePausedForUi(null) && officePausedForUi(null, true));
+  // Menu gabungan v0.3.13: modul yang sama dengan sidebar, rel, dan HP.
+  check("menu utama tepat enam, Kerja dan Alat memegang tabnya",
+    MAIN_NAV_IDS.join(",") === "kantor,chat,tim,kerja,alat,pengaturan" &&
+    KERJA_PANEL_IDS.join(",") === "tugas,rapat,papan,delegasi" &&
+    ALAT_PANEL_IDS.join(",") === "harness,kemampuan" &&
+    ALAT_TAB_IDS.join(",") === "harness,skill,mcp-katalog,mcp-saya");
+  check("Kerja membuka Tugas dan menutup panel Kerja mana pun yang terbuka",
+    panelAfterNav(null, "kerja") === "tugas" &&
+    panelAfterNav("chat", "kerja") === "tugas" &&
+    KERJA_PANEL_IDS.every((id) => panelAfterNav(id, "kerja") === null));
+  check("Alat membuka Harness dan menutup panel Alat mana pun yang terbuka",
+    panelAfterNav(null, "alat") === "harness" &&
+    panelAfterNav("tugas", "alat") === "harness" &&
+    ALAT_PANEL_IDS.every((id) => panelAfterNav(id, "alat") === null));
+  check("tiap panel menandai satu dari enam menu, editor karyawan milik Tim",
+    navForPanel(null) === "kantor" &&
+    KERJA_PANEL_IDS.every((id) => navForPanel(id) === "kerja") &&
+    ALAT_PANEL_IDS.every((id) => navForPanel(id) === "alat") &&
+    navForPanel("karyawan") === "tim" &&
+    navForPanel("chat") === "chat" &&
+    navForPanel("pengaturan") === "pengaturan" &&
+    navForPanel("tidak-dikenal") === "kantor");
+  // Katalog MCP v0.3.13: modul persis yang dipakai browser dan server.
+  const catalogAddresses = {
+    filesystem: "npx -y @modelcontextprotocol/server-filesystem",
+    fetch: "uvx mcp-server-fetch",
+    git: "uvx mcp-server-git",
+    memory: "npx -y @modelcontextprotocol/server-memory",
+    "sequential-thinking": "npx -y @modelcontextprotocol/server-sequential-thinking",
+    time: "uvx mcp-server-time",
+    playwright: "npx @playwright/mcp@latest",
+    context7: "npx -y @upstash/context7-mcp",
+    github: "https://api.githubcopilot.com/mcp/",
+    notion: "npx -y @notionhq/notion-mcp-server",
+    linear: "https://mcp.linear.app/mcp",
+    slack: "https://mcp.slack.com/mcp",
+    sentry: "npx -y @sentry/mcp-server",
+    supabase: "https://mcp.supabase.com/mcp",
+    gmail: "https://gmailmcp.googleapis.com/mcp/v1",
+    "google-drive": "https://drivemcp.googleapis.com/mcp/v1",
+    "google-calendar": "https://calendarmcp.googleapis.com/mcp/v1",
+    figma: "http://127.0.0.1:3845/mcp",
+    stripe: "https://mcp.stripe.com",
+    "brave-search": "npx -y @brave/brave-search-mcp-server --transport stdio",
+    exa: "https://mcp.exa.ai/mcp",
+    tavily: "https://mcp.tavily.com/mcp/",
+  };
+  check("katalog tepat 22 preset resmi ber-ID unik dengan perintah atau endpoint persis",
+    MCP_CATALOG.length === 22 &&
+    new Set(MCP_CATALOG.map((preset) => preset.id)).size === 22 &&
+    MCP_CATALOG.map((preset) => preset.id).sort().join(",") ===
+      Object.keys(catalogAddresses).sort().join(",") &&
+    MCP_CATALOG.every((preset) =>
+      preset.publisher === "Resmi" &&
+      mcpPresetAddress(preset) === catalogAddresses[preset.id] &&
+      preset.name && preset.category && preset.description && preset.note &&
+      Array.isArray(preset.fields)));
+  check("katalog bisa dicari dan disaring per kategori",
+    MCP_CATEGORIES.join(",") === "Lokal,Web,Kode,Kerja tim,Data,Google,Desain,Bisnis" &&
+    filterMcpCatalog("GITHUB").map((preset) => preset.id).join(",") === "github" &&
+    filterMcpCatalog("", "Google").map((preset) => preset.id).join(",") ===
+      "gmail,google-drive,google-calendar" &&
+    filterMcpCatalog("riset", "Web").map((preset) => preset.id).join(",") === "exa,tavily" &&
+    filterMcpCatalog("tidak-ada-preset-ini").length === 0 &&
+    filterMcpCatalog().length === 22);
+  const presetFailure = (id, values) => {
+    try {
+      buildMcpPresetServer(mcpPresetById(id), values);
+      return "";
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  };
+  const filesystemPreset = buildMcpPresetServer(
+    mcpPresetById("filesystem"), { folder: "/tmp/proyek-verify" });
+  const gitPreset = buildMcpPresetServer(
+    mcpPresetById("git"), { repository: "/tmp/repo-verify" });
+  const supabasePreset = buildMcpPresetServer(
+    mcpPresetById("supabase"), { token: "token-unit", projectRef: "proyek-verify" });
+  const exaPreset = buildMcpPresetServer(mcpPresetById("exa"), { apiKey: "kunci-unit" });
+  check("isian preset masuk ke argumen, flag, query, token, dan header yang benar",
+    filesystemPreset.args.at(-1) === "/tmp/proyek-verify" &&
+    gitPreset.args.slice(-2).join(" ") === "--repository /tmp/repo-verify" &&
+    supabasePreset.token === "token-unit" &&
+    new URL(supabasePreset.url).searchParams.get("project_ref") === "proyek-verify" &&
+    exaPreset.headers["x-api-key"] === "kunci-unit" &&
+    presetFailure("filesystem", {}).includes("Folder yang boleh diakses belum diisi") &&
+    presetFailure("github", {}).includes("Personal access token GitHub belum diisi"));
+  check("OAuth jujur: Slack ditolak, Notion dan Sentry token lokal, Figma desktop",
+    mcpPresetById("slack").oauthOnly === true &&
+    presetFailure("slack", {}).includes("perlu login OAuth") &&
+    mcpPresetById("notion").remoteUrl === "https://mcp.notion.com/mcp" &&
+    buildMcpPresetServer(mcpPresetById("notion"), { token: "token-unit" })
+      .env.NOTION_TOKEN === "token-unit" &&
+    mcpPresetById("sentry").remoteUrl === "https://mcp.sentry.dev/mcp" &&
+    buildMcpPresetServer(mcpPresetById("sentry"), { token: "token-unit" })
+      .env.SENTRY_ACCESS_TOKEN === "token-unit" &&
+    mcpPresetById("figma").remoteUrl === "https://mcp.figma.com/mcp" &&
+    ["gmail", "google-drive", "google-calendar"].every((id) =>
+      mcpPresetById(id).fields[0].help.includes("berumur pendek") &&
+      mcpPresetById(id).note.includes("belum bisa diselesaikan")));
   // Mode chat sidebar v0.3.10: fungsi yang sama persis dengan bundle.
   check("Chat menggantikan sidebar menu dari bentuk tersimpan mana pun",
     SIDEBAR_MODES.every((mode) => sidebarSurface("chat", mode) === "chat"));
@@ -1586,6 +1803,67 @@ try {
     state.chat.capabilities[d.id].note.includes("hanya menerima teks"));
   check("kunci provider tetap tidak bocor sesudah chat", !JSON.stringify(state).includes(SECRET));
 
+  // Katalog MCP v0.3.13 ujung ke ujung: perintah dan endpoint dari
+  // preset, tes alat sungguhan ke mock lokal, karyawan pilihan,
+  // kegagalan jujur, dan rahasia yang tinggal di server lokal.
+  const context7 = await api("POST", "/api/mcp/catalog/context7/connect", {
+    values: { apiKey: CATALOG_SECRET }, employeeIds: [b.id],
+  });
+  check("preset stdio Context7 tersambung lewat npx dan alatnya ke karyawan pilihan",
+    context7.server.presetId === "context7" &&
+    context7.server.command === "npx" &&
+    context7.server.argsCount === 2 &&
+    context7.server.envKeys.join(",") === "CONTEXT7_API_KEY" &&
+    context7.server.tools.map((tool) => tool.name).join(",") === "query-docs" &&
+    !context7.server.lastError &&
+    context7.assignedEmployeeIds.join(",") === b.id &&
+    !JSON.stringify(context7).includes(CATALOG_SECRET),
+    JSON.stringify(context7));
+  const context7Again = await api("POST", "/api/mcp/catalog/context7/connect", {
+    values: { apiKey: CATALOG_SECRET }, employeeIds: [],
+  });
+  const figma = await api("POST", "/api/mcp/catalog/figma/connect", {
+    values: {}, employeeIds: [b.id],
+  });
+  check("preset HTTP Figma tersambung ke desktop lokal resminya",
+    context7Again.server.id === context7.server.id &&
+    figma.server.presetId === "figma" &&
+    figma.server.url === "http://127.0.0.1:3845/mcp" &&
+    figma.server.tools.map((tool) => tool.name).join(",") === "get_design_context" &&
+    !figma.server.lastError &&
+    figma.assignedEmployeeIds.join(",") === b.id &&
+    figmaMockCalls >= 2,
+    JSON.stringify(figma));
+  const brave = await api("POST", "/api/mcp/catalog/brave-search/connect", {
+    values: { apiKey: CATALOG_SECRET }, employeeIds: [b.id],
+  });
+  check("tes preset yang gagal tersimpan Gagal, tanpa alat dan tanpa pemasangan",
+    brave.server.presetId === "brave-search" &&
+    brave.server.lastError.includes("mock Brave sengaja gagal") &&
+    brave.server.tools.length === 0 &&
+    brave.assignedEmployeeIds.length === 0 &&
+    !JSON.stringify(brave).includes(CATALOG_SECRET),
+    JSON.stringify(brave));
+  const slackFailure = await apiFailure("POST", "/api/mcp/catalog/slack/connect", {
+    values: {}, employeeIds: [b.id],
+  });
+  const githubFailure = await apiFailure("POST", "/api/mcp/catalog/github/connect", {
+    values: {}, employeeIds: [b.id],
+  });
+  state = await api("GET", "/api/office");
+  check("Slack OAuth dan token wajib kosong tidak membuat server pura-pura",
+    slackFailure.includes("perlu login OAuth") &&
+    githubFailure.includes("Personal access token GitHub belum diisi") &&
+    state.mcpServers.length === 5 &&
+    !state.mcpServers.some((server) => ["slack", "github"].includes(server.presetId)) &&
+    state.mcpServers.filter((server) => server.presetId === "context7").length === 1);
+  check("alat katalog hanya ke karyawan tercentang dan kuncinya tidak bocor ke browser",
+    state.employees.find((employee) => employee.id === b.id).mcpTools.includes("mcp:context7:query-docs") &&
+    state.employees.find((employee) => employee.id === b.id).mcpTools.includes("mcp:figma:get_design_context") &&
+    !state.employees.find((employee) => employee.id === a.id).mcpTools.includes("mcp:context7:query-docs") &&
+    !JSON.stringify(state).includes(CATALOG_SECRET) &&
+    !JSON.stringify(state).includes(MCP_SECRET));
+
   // Rekam tur sudah tidak ada; navigasi v0.3.2 dan penjaga visual ada.
   const bundle = await readFile(path.join(ROOT, "public", "app.js"), "utf8");
   const appSource = await readFile(path.join(ROOT, "src", "App.tsx"), "utf8");
@@ -1596,26 +1874,33 @@ try {
   check("panel skill MCP dan pohon tugas ada di bundle",
     bundle.includes("Server MCP") && bundle.includes("Buat skill sendiri") &&
     bundle.includes("Jalankan semua tindak lanjut") && bundle.includes("sub-tugas tingkat"));
-  check("satu navigasi utama berisi semua menu di bundle",
-    ["Navigasi utama", "Kantor", "Tim", "Tugas", "Rapat", "Papan catatan",
-      "Harness", "Skill & MCP", "Delegasi", "Pengaturan", "Profil dan kantor",
-      "Lainnya", "Chat", "v0.3.12", "Pasang skill ke karyawan",
-      "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)));
-  check("menu didefinisikan sekali, sidebar dan bilah bawah memakainya",
+  check("satu navigasi enam menu dan tab Kerja serta Alat ada di bundle",
+    ["Navigasi utama", "Kantor", "Chat", "Tim", "Kerja", "Alat", "Pengaturan",
+      "Tugas", "Rapat", "Papan", "Delegasi", "Harness", "MCP Katalog", "MCP Saya",
+      "Profil dan kantor", "Lainnya", "v0.3.13", "Pasang skill ke karyawan",
+      "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)) &&
+    !bundle.includes("Skill & MCP"));
+  check("enam menu didefinisikan sekali, sidebar rel dan bilah bawah memakainya",
     appSource.split('aria-label="Navigasi utama"').length - 1 === 2 &&
-    ["kantor", "chat", "tim", "tugas", "rapat", "papan", "harness", "kemampuan",
-      "delegasi", "pengaturan"].every((id) => appSource.includes(`  ${id}: { label:`)) &&
+    MAIN_NAV_IDS.every((id) => appSource.includes(`  ${id}: { label:`)) &&
+    ["tugas", "rapat", "papan", "harness", "kemampuan", "delegasi"]
+      .every((id) => !appSource.includes(`  ${id}: { label:`)) &&
+    appSource.includes('{ label: null, items: ["kantor", "chat", "tim", "kerja", "alat"] }') &&
     appSource.includes("NAV_SECTIONS.map") &&
     appSource.includes("MOBILE_PRIMARY_ITEMS.map(bottomItem)") &&
-    appSource.includes("MOBILE_MENU_ITEMS.map"));
+    appSource.includes("MOBILE_MENU_ITEMS.map") &&
+    appSource.includes('label="Tab Kerja"') &&
+    appSource.includes('label="Tab Alat"') &&
+    appSource.includes('{ id: "mcp-katalog", label: `MCP Katalog · ${MCP_CATALOG.length}` }') &&
+    appSource.includes('{ id: "mcp-saya", label: `MCP Saya · ${mcpServers.length}` }'));
   check("sidebar datar berlabel di layar lebar, navigasi Figma di HP",
     appSource.includes("ui-sidebar-shell hidden shrink-0 md:block") &&
     appSource.includes('"ui-sidebar-rail"') &&
     appSource.includes('"ui-sidebar-chat"') &&
     appSource.includes("ui-sidebar flex h-full flex-col overflow-hidden") &&
     appSource.includes("ui-mobile-nav flex shrink-0") &&
-    appSource.includes('const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "chat", "tim", "tugas"]') &&
-    appSource.includes('const MOBILE_MENU_ITEMS: NavId[] = ["rapat", "papan", "harness", "kemampuan", "delegasi", "pengaturan"]') &&
+    appSource.includes('const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "chat", "tim", "kerja"]') &&
+    appSource.includes('const MOBILE_MENU_ITEMS: NavId[] = ["alat", "pengaturan"]') &&
     appSource.includes('aria-label="Lainnya"') &&
     appSource.includes("pb-safe-offset-2 md:hidden"));
   check("tidak ada tombol fitur melayang tersebar di panggung kantor",
@@ -1693,9 +1978,23 @@ try {
     appSource.indexOf('panel === "harness"'),
     appSource.indexOf('panel === "kemampuan"'),
   );
-  check("Skill dan MCP panelnya sendiri, tidak tersembunyi di bawah Harness",
-    harnessPanel.includes("Harness kantor") && !harnessPanel.includes("AbilitiesPanel") &&
-    appSource.includes('section="skill"') && appSource.includes('section="mcp"'));
+  check("Alat: Harness, Skill, MCP Katalog, dan MCP Saya tab yang jelas",
+    harnessPanel.includes("Harness kantor") && harnessPanel.includes('{alatTabs("harness")}') &&
+    !harnessPanel.includes("AbilitiesPanel") &&
+    appSource.includes('section="skill"') && appSource.includes('section="mcp"') &&
+    appSource.includes("<McpCatalogPanel") &&
+    appSource.includes('title="Alat"'));
+  check("katalog di bundle: cari, kategori, status, karyawan, manual, OAuth jujur",
+    ["Tinggal sambungkan", "Cari katalog", "Saring katalog per kategori",
+      "Belum tersambung", "Perlu OAuth", "Sambungkan dan tes",
+      "Karyawan yang boleh memakai", "Lihat di MCP Saya", "Tambah manual",
+      "https://api.githubcopilot.com/mcp/", "https://gmailmcp.googleapis.com/mcp/v1",
+      "https://mcp.slack.com/mcp", "@playwright/mcp@latest",
+      "belum bisa menyelesaikan login OAuth itu"].every((text) => bundle.includes(text)) &&
+    appSource.includes("filterMcpCatalog(query, category)") &&
+    appSource.includes('type={field.kind === "secret" ? "password" : "text"}') &&
+    appSource.includes("!preset.oauthOnly") &&
+    appSource.includes("api.connectMcpPreset(preset.id, values, employeeIds)"));
   check("kantor dan interior masing-masing hanya punya satu loop rAF",
     officeSource.split("requestAnimationFrame").length - 1 === 1 &&
     roomSource.split("requestAnimationFrame").length - 1 === 1);
@@ -1829,9 +2128,8 @@ try {
     contrast("#815736", "#eee2d3") >= 4.5);
   check("sidebar Figma: mexoffice, nama ruang, menu, aktivitas asli, profil pemilik",
     appSource.includes(">mexoffice</span>") &&
-    appSource.includes("{profile.officeName} · v0.3.12") &&
-    appSource.includes('"kantor", "chat", "tim", "tugas", "rapat", "papan",') &&
-    appSource.includes('"harness", "kemampuan", "delegasi",') &&
+    appSource.includes("{profile.officeName} · v0.3.13") &&
+    appSource.includes('{ label: null, items: ["kantor", "chat", "tim", "kerja", "alat"] }') &&
     appSource.includes("motion-pill absolute inset-0 rounded-full bg-[var(--ink)]") &&
     appSource.includes('aria-label="Aktivitas terakhir"') &&
     appSource.includes("...tasks.map") && appSource.includes("...meetings.map") &&
@@ -2183,7 +2481,7 @@ try {
     JSON.stringify(menuWidths) === JSON.stringify([252, 272]) &&
     JSON.stringify(chatWidths) === JSON.stringify([320, 340]) && railWidth === 76 &&
     appSource.includes('className="ui-wrap-text mt-2 px-1 text-[11.5px] font-semibold text-[var(--dim)]"') &&
-    appSource.includes("{profile.officeName} · v0.3.12") &&
+    appSource.includes("{profile.officeName} · v0.3.13") &&
     appSource.includes('className="ui-wrap-text relative flex-1 text-[14.5px] font-bold lg:text-[15px]"') &&
     appSource.includes('className="ui-one-line text-[12.5px] font-bold text-[var(--text)]" title={item.label}') &&
     appSource.includes('className="ui-wrap-text mt-0.5 block text-[11px] font-semibold text-[var(--dim)]"') &&
@@ -2285,10 +2583,15 @@ try {
   state = await api("GET", "/api/office");
   check("setelah restart karyawan dan memori terbaca lagi",
     state.employees.length === 4 && state.officeMemory.includes("melati-7"));
-  check("setelah restart MCP, skill, dan pohon tugas terbaca lagi",
-    state.mcpServers.length === 2 && state.skills.length === 5 &&
+  check("setelah restart MCP manual dan katalog, skill, dan pohon tugas terbaca lagi",
+    state.mcpServers.length === 5 && state.skills.length === 5 &&
+    state.mcpServers.find((server) => server.presetId === "context7")?.tools[0]?.name === "query-docs" &&
+    state.mcpServers.find((server) => server.presetId === "figma")?.tools[0]?.name === "get_design_context" &&
+    state.mcpServers.find((server) => server.presetId === "brave-search")?.lastError.includes("mock Brave") &&
+    state.employees.find((employee) => employee.id === b.id).mcpTools.includes("mcp:figma:get_design_context") &&
     state.tasks.some((t) => t.parentTaskId && t.depth === 2) &&
-    !JSON.stringify(state).includes(MCP_SECRET));
+    !JSON.stringify(state).includes(MCP_SECRET) &&
+    !JSON.stringify(state).includes(CATALOG_SECRET));
   check("harness utama tetap", state.harness.mainHarness === "openai");
   settings = await api("GET", "/api/settings/harness");
   check("status 12 harness, waktu, sumber, dan alasannya bertahan setelah restart",
@@ -2319,8 +2622,9 @@ try {
     settings.brains.generic.connection.state === "terhubung" &&
     settings.brains.generic.connection.source === "panggilan");
 
-  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, MCP HTTP, dan transkripsi lokal mock; status 12 harness dibuktikan dari konfigurasi persis, tes dan panggilan mock, kegagalan, chat, dan restart; chat dan berkas lokal sungguhan; batas visual, bahasa gerak, mode chat sidebar, struktur Figma, token warna lembut, teks sidebar utuh, dan indikator harness diuji dari modul, source, dan bundle. Jalur mexoffice-nya yang dibuktikan.`);
+  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, MCP HTTP, dan transkripsi lokal mock; status 12 harness dibuktikan dari konfigurasi persis, tes dan panggilan mock, kegagalan, chat, dan restart; chat dan berkas lokal sungguhan; batas visual, bahasa gerak, mode chat sidebar, struktur Figma, token warna lembut, teks sidebar utuh, indikator harness, enam menu gabungan, dan katalog 22 preset MCP diuji dari modul, source, bundle, mock stdio dan HTTP, serta restart. Jalur mexoffice-nya yang dibuktikan.`);
 } finally {
   await stopOffice();
   mock.close();
+  figmaMock.close();
 }
