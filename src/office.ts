@@ -5972,16 +5972,15 @@ export class OfficeGame {
   }
 
   /**
-   * The scale at which the whole diorama fits on screen. The vertical
-   * reserve keeps its top and front rim clear of the floating header and
-   * chat bar, so "kantor penuh" really is the full office, not a full
-   * office with the ends tucked under the HUD.
+   * The scale at which the whole diorama fits on the stage. The top bar,
+   * sidebar, and phone bottom bar live outside the canvas now, so the
+   * only reserve left is the chat composer along the bottom edge.
    */
   private fullOfficeScale(): number {
     const { w, h } = this.view;
     return Math.min(
       Math.max(40, w - 20) / (ISO_BOUNDS.maxX - ISO_BOUNDS.minX),
-      Math.max(40, h - 156) / (ISO_BOUNDS.maxY - ISO_BOUNDS.minY),
+      Math.max(40, h - 84) / (ISO_BOUNDS.maxY - ISO_BOUNDS.minY),
     );
   }
 

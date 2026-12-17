@@ -91,6 +91,13 @@ button:disabled {
 }
 .sheet-up { animation: sheet-up 180ms ease-out; }
 
+/* The one panel drawer slides in once; the canvas under it never moves. */
+@keyframes panel-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+.panel-in { animation: panel-in 180ms ease-out; }
+
 @keyframes toast-in {
   from { transform: translate(-50%, 8px); opacity: 0; }
   to { transform: translate(-50%, 0); opacity: 1; }
@@ -105,7 +112,7 @@ button:disabled {
 .lab-scan { animation: lab-scan 1.6s ease-in-out infinite alternate; }
 
 @media (prefers-reduced-motion: reduce) {
-  .sheet-up, .toast-in, .lab-scan { animation: none; }
+  .sheet-up, .toast-in, .lab-scan, .panel-in { animation: none; }
 }
 
 /* Phone tap targets: at least 32px tall. */

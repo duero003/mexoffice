@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3.1 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.2 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -17,8 +17,12 @@
 // batas delegasi, tindak lanjut rapat jadi tugas, dan memori delegasi.
 // v0.3.1 juga mengimpor modul kualitas visual yang persis dipakai
 // bundle browser: batas FPS di layar 240 Hz, batas DPR dan total piksel,
-// resolusi adaptif, jeda tab/panel, menu Skill/MCP/Delegasi/Visual, dan
-// interior 360 yang dibuang saat keluar. Akun, CLI, dan server MCP
+// resolusi adaptif, jeda tab/panel, dan interior 360 yang dibuang saat
+// keluar. v0.3.2 menambah pemeriksaan kerangka UI-nya: satu navigasi
+// utama (sidebar di layar lebar, bilah bawah + Menu di HP) berisi semua
+// menu, tidak ada tombol fitur melayang tersebar di panggung kantor,
+// satu panel laci yang konsisten, dan kartu izin di lapisan teratas.
+// Akun, CLI, dan server MCP
 // pihak ketiga tetap harus dites dari kantor.
 
 import { createServer } from "node:http";
@@ -354,9 +358,9 @@ function brainDrafts() {
 }
 
 try {
-  console.log("mexoffice v0.3.1 — verifikasi dari data kosong");
+  console.log("mexoffice v0.3.2 — verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.1", health.version === "0.3.1");
+  check("server jalan, versi 0.3.2", health.version === "0.3.2");
 
   // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
   const automatic = visualProfile("otomatis");
@@ -727,7 +731,7 @@ try {
   check("hasil tindak lanjut rapat masuk memori kantor",
     state.officeMemory.includes("Tindak lanjut rapat oleh Ayu"));
 
-  // Rekam tur sudah tidak ada; menu dan penjaga visual v0.3.1 ada.
+  // Rekam tur sudah tidak ada; navigasi v0.3.2 dan penjaga visual ada.
   const bundle = await readFile(path.join(ROOT, "public", "app.js"), "utf8");
   const appSource = await readFile(path.join(ROOT, "src", "App.tsx"), "utf8");
   const officeSource = await readFile(path.join(ROOT, "src", "office.ts"), "utf8");
@@ -737,10 +741,50 @@ try {
   check("panel skill MCP dan pohon tugas ada di bundle",
     bundle.includes("Server MCP") && bundle.includes("Buat skill sendiri") &&
     bundle.includes("Jalankan semua tindak lanjut") && bundle.includes("sub-tugas tingkat"));
-  check("menu Skill, MCP, Delegasi, dan Visual jelas di bundle",
-    ["Buka Skill karyawan", "Buka server MCP", "Buka Delegasi tugas",
-      "Buka pengaturan kualitas visual", "Pasang skill ke karyawan",
+  check("satu navigasi utama berisi semua menu di bundle",
+    ["Navigasi utama", "Kantor", "Tim", "Tugas", "Rapat", "Papan catatan",
+      "Harness", "Skill & MCP", "Delegasi", "Pengaturan", "Karakter & kantor",
+      "Menu lain", "v0.3.2", "Pasang skill ke karyawan",
       "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)));
+  check("menu didefinisikan sekali, sidebar dan bilah bawah memakainya",
+    appSource.split('aria-label="Navigasi utama"').length - 1 === 2 &&
+    ["kantor", "tim", "tugas", "rapat", "papan", "harness", "kemampuan",
+      "delegasi", "pengaturan"].every((id) => appSource.includes(`  ${id}: { label:`)) &&
+    appSource.includes("NAV_SECTIONS.map") &&
+    appSource.includes("MOBILE_PRIMARY_ITEMS.map(bottomItem)") &&
+    appSource.includes("MOBILE_MENU_ITEMS.map"));
+  check("sidebar ramping di layar lebar, bilah bawah ringkas di HP",
+    appSource.includes('hidden w-[88px] shrink-0 flex-col') &&
+    appSource.includes("md:flex lg:w-[218px]") &&
+    appSource.includes('const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "tim", "tugas", "rapat"]') &&
+    appSource.includes('const MOBILE_MENU_ITEMS: NavId[] = ["papan", "harness", "kemampuan", "delegasi", "pengaturan"]') &&
+    appSource.includes("pb-safe md:hidden"));
+  check("tidak ada tombol fitur melayang tersebar di panggung kantor",
+    !appSource.includes("Fitur harness dan visual") &&
+    !appSource.includes("Buka Skill karyawan") &&
+    !appSource.includes("Buka pengaturan kualitas visual") &&
+    !appSource.includes("top-[68px]") && !appSource.includes("top-[76px]") &&
+    !appSource.includes("top-1/2 z-20 flex -translate-y-1/2") &&
+    !appSource.includes('pointer-events-none absolute inset-x-0 top-0 z-20'));
+  check("bilah atas tipis: nama kantor, harness, visual, jam",
+    appSource.includes("{profile.officeName}") &&
+    appSource.includes("Harness belum diatur") &&
+    appSource.includes("Visual {VISUAL_LABEL[visualQuality]}") &&
+    appSource.includes("Jam kantor ${clock}"));
+  check("satu panel laci konsisten, layar penuh di HP",
+    appSource.includes('className="fixed inset-0 z-40 sm:absolute"') &&
+    appSource.includes("panel-in absolute inset-y-0 right-0 flex w-full") &&
+    appSource.includes('section="skill"') && appSource.includes('section="mcp"') &&
+    appSource.split("<Sheet ").length - 1 >= 8);
+  check("kartu izin di atas semua panel dan sheet",
+    appSource.includes("z-[80]") &&
+    appSource.indexOf("<ApprovalCards approvals=") >
+      appSource.indexOf('panel === "pengaturan"') &&
+    appSource.includes("Tugas berbahaya — selalu minta izin"));
+  check("kolom chat satu di bawah panggung, emote di dalamnya",
+    appSource.includes("Bilang sesuatu ke kantor") &&
+    appSource.includes('aria-label="Emote"') &&
+    appSource.split("EMOTES.map").length - 1 === 1);
   check("delegasi punya panduan, contoh tugas, dan pohon tugas",
     ["Delegasi antar karyawan", "Pakai contoh tugas delegasi", "Pohon tugas delegasi",
       "Buka Delegasi"].every((text) => bundle.includes(text)));
@@ -750,9 +794,9 @@ try {
     appSource.includes("localStorage.setItem(VISUAL_QUALITY_STORAGE_KEY, next)"));
   const harnessPanel = appSource.slice(
     appSource.indexOf('panel === "harness"'),
-    appSource.indexOf('panel === "skill"'),
+    appSource.indexOf('panel === "kemampuan"'),
   );
-  check("Skill dan MCP tidak lagi tersembunyi di bawah Harness",
+  check("Skill dan MCP panelnya sendiri, tidak tersembunyi di bawah Harness",
     harnessPanel.includes("Harness kantor") && !harnessPanel.includes("AbilitiesPanel") &&
     appSource.includes('section="skill"') && appSource.includes('section="mcp"'));
   check("kantor dan interior masing-masing hanya punya satu loop rAF",
@@ -762,7 +806,7 @@ try {
     officeSource.includes('document.addEventListener("visibilitychange"') &&
     officeSource.includes("setRenderPaused(paused: boolean)") &&
     roomSource.includes('document.addEventListener("visibilitychange"') &&
-    appSource.includes("setRenderPaused(Boolean(panel))"));
+    appSource.includes("setRenderPaused(Boolean(panel) || menuOpen)"));
   check("kantor diam memakai idle cadence dan lapisan statis yang di-bake",
     officeSource.includes("profile.idleFps") && officeSource.includes("bakePending") &&
     officeSource.includes("renderDirty") && officeSource.includes("scheduleResize()"));

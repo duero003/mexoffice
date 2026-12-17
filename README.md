@@ -1,4 +1,4 @@
-# mexoffice v0.3.1 — kantor harness
+# mexoffice v0.3.2 — kantor harness
 
 mexoffice adalah **kantor harness**: seperti Hermes Agent, OpenClaw, atau OpenBot, bedanya harness-nya berbentuk kantor isometrik yang hidup. Tiap karyawan adalah agent sungguhan dengan otak, alat, memori, dan folder kerjanya sendiri. Kantornya yang mengatur siapa mengerjakan apa, rapatnya, kartu izinnya, dan hasil kerjanya.
 
@@ -6,12 +6,24 @@ Saat pertama dibuka, kantornya **kosong**: belum ada karyawan, tugas, notulen, c
 
 English version: [README.en.md](README.en.md)
 
-## Perbaikan v0.3.1 — visual lebih ringan, menu yang kelihatan
+## v0.3.2 — satu navigasi, tombol tidak lagi di mana-mana
 
-- **Kualitas visual Otomatis/Ringan/Tajam** dari tombol **Visual** di bagian atas kantor. Bawaannya **Otomatis** yang aman untuk laptop lemah, dan pilihanmu tersimpan lokal di browser ini.
+Kerangka UI-nya dirancang ulang seperti aplikasi harness lain. Fiturnya sama persis dengan v0.3.1; yang berubah tempat tombolnya.
+
+- **Satu navigasi utama.** Di layar lebar ada sidebar kiri ramping — rel ikon di tablet, ikon + label di layar besar — berisi **Kantor**, **Tim**, **Tugas**, **Rapat**, **Papan**, **Harness**, **Skill & MCP**, **Delegasi**, dan **Pengaturan** di bawah. Menu yang sedang dibuka kelihatan aktif; tugas dan delegasi yang jalan punya angka kecil, harness yang belum diatur punya titik kuning.
+- **Di HP**, bilah bawah berisi Kantor, Tim, Tugas, Rapat, dan **Menu** — Papan, Harness, Skill & MCP, Delegasi, dan Pengaturan ada satu ketukan di sheet Menu itu, dengan target sentuh besar. Panelnya layar penuh.
+- **Kantor jadi panggung bersih di tengah.** Tidak ada lagi tombol fitur melayang di atas, di samping, dan di bawah kantor. Yang tinggal di panggung hanya yang memang milik panggung: zoom kamera, kartu ruangan/karyawan yang sedang dibuka, panduan awal, dan satu kolom chat di bawah (emote ada di dalam kolom chat itu).
+- **Bilah atas tipis**: nama kantor, status harness utama, mode visual, ruangan dan jumlah orang di layar lebar, plus jam dan siklus siang-malam.
+- **Panelnya satu bentuk**: laci di kanan panggung di layar lebar, layar penuh di HP, dibuka dari navigasi utama, satu dalam satu waktu, ditutup tombol silang, klik di luar panel, atau `Esc`. Skill dan server MCP jadi dua tab di panel **Skill & MCP**; karakter, kantor, tempat ibadah, dan kualitas visual jadi tab di **Pengaturan**. Aksi yang hanya relevan di dalam panel tetap tinggal di panelnya.
+- **Kartu izin berbahaya tetap di lapisan teratas**, di atas panel mana pun, dan tetap tidak bisa dimatikan.
+- Visual ringan v0.3.1 tidak berubah: batas FPS, resolusi adaptif, mode Otomatis/Ringan/Tajam, render jeda saat tab sembunyi atau panel terbuka. Panel melapisi canvas tanpa mengubah ukurannya, jadi kantor yang jeda tidak digambar ulang, dan navigasi barunya tidak menambah beban gambar.
+
+## Perbaikan v0.3.1 — visual lebih ringan
+
+- **Kualitas visual Otomatis/Ringan/Tajam** dari **Pengaturan → Visual**. Bawaannya **Otomatis** yang aman untuk laptop lemah, dan pilihanmu tersimpan lokal di browser ini.
 - Render kantor dan interior 360° tidak lagi mengejar refresh rate layar: Otomatis maksimal **30 FPS**, Ringan **20 FPS**, Tajam **60 FPS**. Resolusi canvas dibatasi lewat DPR dan budget total piksel; Otomatis menurunkannya sendiri secara bertahap kalau frame lambat berulang.
 - Kantor yang diam hanya digambar pada cadence idle, lapisan statis tetap di-bake lalu di-blit, resize yang beruntun digabung, dan loop berhenti saat tab tidak terlihat atau panel besar terbuka. Interior 360°/WebGL hanya dibuat saat masuk ruangan dan dibuang saat keluar.
-- Tombol **Skill**, **MCP**, **Delegasi**, dan **Visual** sekarang selalu kelihatan di bagian atas kantor. Skill dan MCP tidak lagi tersembunyi di bawah panel Harness.
+- Skill dan MCP tidak lagi tersembunyi di bawah panel Harness; sejak v0.3.2 keduanya ada di menu **Skill & MCP** di navigasi utama.
 - Kartu tiap karyawan di **Tim** punya tombol **Skill & alat** yang langsung membuka skill dan alat MCP karyawan itu. Panel **Delegasi** punya panduan, contoh tugas, antrean, dan pohon tugas.
 
 ## Isi v0.3 — kemampuan: skill, MCP, delegasi
@@ -44,7 +56,8 @@ Bertahap per versi, yang penting jalan sungguhan:
 
 - **v0.2 — fondasi harness**: semua jalur otak, harness utama + ganti per karyawan, izin alat, memori karyawan dan kantor.
 - **v0.3 — kemampuan**: skill dan alat MCP per karyawan, delegasi antar karyawan dengan antrean dan pohon tugas, tindak lanjut rapat jadi tugas nyata.
-- **v0.3.1 — visual ringan dan menu jelas** (versi ini): batas FPS dan resolusi adaptif, jeda render, pengaturan kualitas visual, serta tombol Skill, MCP, Delegasi, dan Visual yang kelihatan.
+- **v0.3.1 — visual ringan**: batas FPS dan resolusi adaptif, jeda render, dan pengaturan kualitas visual.
+- **v0.3.2 — navigasi rapi** (versi ini): satu navigasi utama seperti harness lain — sidebar di layar lebar, bilah bawah + Menu di HP — panel laci yang konsisten, dan kantor yang bersih di tengah.
 - **v0.4 — hidup sendiri**: tugas terjadwal otomatis, karyawan bisa dihubungi lewat WhatsApp/Telegram, catatan biaya dan log lengkap per karyawan.
 
 ## Cara menjalankan
@@ -61,7 +74,7 @@ Lalu buka `http://127.0.0.1:4173`. Biarkan terminalnya tetap jalan selama kantor
 
 ## 1. Pilih harness utama
 
-Klik **Harness** di bagian atas kantor. Pilih satu jalur, lengkapi pengaturannya, klik **Jadikan harness utama**, **Tes koneksi**, lalu **Simpan pengaturan harness**. Semua karyawan baru otomatis memakai harness utama ini.
+Klik **Harness** di navigasi utama (di HP: **Menu → Harness**). Pilih satu jalur, lengkapi pengaturannya, klik **Jadikan harness utama**, **Tes koneksi**, lalu **Simpan pengaturan harness**. Semua karyawan baru otomatis memakai harness utama ini.
 
 ### API provider dan custom
 
@@ -92,7 +105,7 @@ CLI dijalankan dengan flag paling ketat yang stabil — Claude Code `dontAsk`, C
 
 ## 2. Tambah karyawan, jobdesk, dan otaknya
 
-Klik **Tambah karyawan** dari panduan awal atau tombol **Tim**.
+Klik **Tambah karyawan** dari panduan awal atau menu **Tim**.
 
 1. Pilih Robot Muse/Karakter 1–7 dari pustaka, atau upload gambar sendiri.
 2. Isi nama, jabatan bila perlu, dan jobdesk-nya.
@@ -105,7 +118,7 @@ Versi ini menampung maksimal **8 karyawan**, sesuai kursi ruang rapat. Untuk upl
 
 ## 3. Izin alat
 
-Di tombol **Harness** ada mode izin kantor; tiap karyawan bisa diganti sendiri di panel Tim.
+Di panel **Harness** ada mode izin kantor; tiap karyawan bisa diganti sendiri di panel Tim.
 
 - **Tanya semua** (bawaan) — setiap aksi alat minta izin dulu.
 - **Tanya yang berbahaya** — baca file dan lihat folder bebas; tulis file dan perintah terminal ditanya.
@@ -117,26 +130,26 @@ Mode bebas berarti kamu percaya karyawan itu di folder kerjanya. Klasifikasi per
 
 ## 4. Skill dan server MCP
 
-Keduanya punya tombol sendiri di bagian atas kantor: **Skill** untuk skill karyawan dan **MCP** untuk server MCP. Untuk memasangnya ke seseorang, ketuk nama karyawan di bagian atas panel itu, atau buka **Tim → Skill & alat** pada kartu karyawannya.
+Keduanya ada di satu menu navigasi utama, **Skill & MCP** (di HP: **Menu → Skill & MCP**), dengan tab **Skill** dan tab **Server MCP**. Untuk memasangnya ke seseorang, ketuk nama karyawan di bagian atas tab itu, atau buka **Tim → Skill & alat** pada kartu karyawannya.
 
-**Server MCP.** Klik tombol **MCP**, lalu **Pasang server MCP**, dan pilih:
+**Server MCP.** Buka **Skill & MCP → Server MCP**, lalu **Pasang server MCP**, dan pilih:
 
 - **Stdio lokal** — perintah program MCP di komputermu (misalnya `npx`, `node`, `uvx`, atau path programnya), argumen satu per baris, dan environment variable `NAMA=nilai` per baris. Servernya dijalankan hanya saat alatnya dibaca atau dipakai.
 - **HTTP** — URL endpoint MCP (HTTPS, atau HTTP di localhost), token bearer, dan header lain bila perlu. Jawaban JSON dan text/event-stream sama-sama dibaca.
 
 Klik **Pasang dan lihat alatnya**: mexoffice menghubungi server itu, menanyakan daftar alatnya, dan menampilkannya dengan tingkat bahayanya. **Lihat alat lagi** membaca ulang daftarnya kapan saja. Hanya pasang server yang kamu percaya — server stdio adalah program lokal di komputermu. Taruh kunci di kolom token/env/header, bukan di argumen; nilainya disimpan di `data/config.json` dan tidak pernah ditampilkan lagi. Untuk mengganti kunci atau perintah server, hapus lalu pasang lagi.
 
-Alatnya belum bisa dipakai siapa pun sampai kamu memasangkannya: ketuk nama karyawan di panel **MCP** atau buka **Tim → Skill & alat**, centang alat MCP untuk dia, atau masukkan alat itu ke skill yang ia pakai. Karyawan hanya melihat alat yang dipasangkan ke dia; alat lain ditolak server mexoffice walaupun otaknya memintanya.
+Alatnya belum bisa dipakai siapa pun sampai kamu memasangkannya: ketuk nama karyawan di tab **Server MCP** atau buka **Tim → Skill & alat**, centang alat MCP untuk dia, atau masukkan alat itu ke skill yang ia pakai. Karyawan hanya melihat alat yang dipasangkan ke dia; alat lain ditolak server mexoffice walaupun otaknya memintanya.
 
 Tingkat alat MCP: yang dinyatakan server hanya membaca adalah aksi biasa, yang dinyatakan tidak merusak berisiko, dan sisanya — yang merusak, mengirim ke luar, mengeluarkan biaya, menjalankan kode, atau **tidak dinyatakan apa-apa** — berbahaya dan selalu minta izin. Itu pagar yang hati-hati, bukan jaminan tentang isi server MCP-nya: untuk server yang belum kamu kenal, pakai mode tanya semua.
 
-**Skill.** Klik tombol **Skill**. Skill adalah instruksi + alat yang diizinkan, seperti peralatan di meja karyawan. Empat skill contoh generik sudah tersedia dan tidak membawa nama atau jobdesk siapa pun. **Buat skill sendiri** untuk menulis nama, keterangan, instruksi, dan alat yang diizinkan — alat kantor dan alat MCP. Alat MCP di dalam skill ikut terpasang ke karyawan yang memakai skill itu. Pasang dan lepas skill per karyawan dari nama karyawan di panel Skill atau **Tim → Skill & alat**; skill dan alat tiap karyawan kelihatan di kartu timnya.
+**Skill.** Buka tab **Skill** di panel yang sama. Skill adalah instruksi + alat yang diizinkan, seperti peralatan di meja karyawan. Empat skill contoh generik sudah tersedia dan tidak membawa nama atau jobdesk siapa pun. **Buat skill sendiri** untuk menulis nama, keterangan, instruksi, dan alat yang diizinkan — alat kantor dan alat MCP. Alat MCP di dalam skill ikut terpasang ke karyawan yang memakai skill itu. Pasang dan lepas skill per karyawan dari nama karyawan di tab Skill atau **Tim → Skill & alat**; skill dan alat tiap karyawan kelihatan di kartu timnya.
 
 Alat kantor bawaan — file dan terminal di folder kerja — adalah peralatan standar semua karyawan, tetap sesuai mode izin. Skill menambah instruksi dan alat MCP; ia tidak mematikan kartu izin.
 
 ## 5. Delegasi dan tindak lanjut rapat
 
-Klik tombol **Delegasi** di bagian atas kantor. Delegasi jalan saat tugas dikerjakan, bukan tombol terpisah di tengah jalan: pastikan ada minimal dua karyawan dengan jobdesk berbeda, pilih satu koordinator, lalu kasih tugas besar yang memang punya bagian jobdesk rekan lain. Panelnya menyediakan tombol **Pakai contoh tugas delegasi**:
+Klik **Delegasi** di navigasi utama (di HP: **Menu → Delegasi**). Delegasi jalan saat tugas dikerjakan, bukan tombol terpisah di tengah jalan: pastikan ada minimal dua karyawan dengan jobdesk berbeda, pilih satu koordinator, lalu kasih tugas besar yang memang punya bagian jobdesk rekan lain. Panelnya menyediakan tombol **Pakai contoh tugas delegasi**:
 
 > Koordinasikan pekerjaan ini: [tulis tujuan proyeknya]. Pecah jadi bagian-bagian yang jelas. Kerjakan sendiri bagian yang sesuai jobdeskmu, lalu delegasikan minimal satu sub-tugas yang berdiri sendiri ke rekan yang jobdesk-nya paling cocok. Tunggu hasilnya, periksa, lalu rangkum jadi hasil akhir yang rapi. Sebutkan siapa mengerjakan bagian apa.
 
@@ -148,14 +161,14 @@ Tindak lanjut **rapat** sekarang tugas nyata: **Jalankan semua tindak lanjut**, 
 
 ## 6. Memori
 
-- **Memori kantor** ada di tombol Harness: dibaca semua karyawan, keputusan rapat ditambahkan sendiri ke sini.
+- **Memori kantor** ada di panel Harness: dibaca semua karyawan, keputusan rapat ditambahkan sendiri ke sini.
 - **Memori karyawan** ada di editor tiap karyawan di panel Tim: hasil tugasnya ditambahkan sendiri.
 
 Dua-duanya teks biasa yang bisa kamu lihat, edit, atau hapus kapan saja. Tidak ada memori tersembunyi.
 
 ## 7. Kualitas visual dan layar berkedip
 
-Klik **Visual** di bagian atas kantor:
+Buka **Pengaturan → Visual** (di HP: **Menu → Pengaturan**):
 
 - **Otomatis** (bawaan aman) — kantor dan interior 360° maksimal 30 FPS, kantor diam 5 FPS, DPR canvas maksimal 1,5 dan totalnya maksimal 3 juta piksel. Kalau frame lambat berulang, resolusi turun bertahap dan tidak naik-turun selama sesi. Interior memakai GPU low-power tanpa antialias.
 - **Ringan** — maksimal 20 FPS, kantor diam 4 FPS, DPR maksimal 1 dan total canvas maksimal 2,2 juta piksel, dengan lapisan gambar statis yang lebih kecil. Ini pilihan pertama untuk laptop lemah, panas, atau yang layarnya pernah berkedip.
@@ -163,9 +176,9 @@ Klik **Visual** di bagian atas kantor:
 
 Di semua mode hanya ada satu loop kantor dan satu loop interior. Tab yang tidak terlihat atau panel besar yang terbuka menghentikan loop kantor; kantor yang tidak berubah tidak digambar ulang penuh pada FPS aktif; furnitur dan latar statis di-bake lalu di-blit; resize beruntun digabung; dan WebGL interior hanya dibuat saat kamu masuk ruangan, lalu tekstur, buffer, program, dan konteksnya dibuang saat keluar. Pilihan kualitas tersimpan di `localStorage` browser ini, bukan di folder `data/`.
 
-Kalau **seluruh layar laptop berkedip**, bukan cuma tab kantornya, penyebabnya bisa driver GPU yang tidak stabil saat diberi canvas besar terus-menerus. v0.3.1 mengurangi pemicu yang paling masuk akal itu, tetapi tidak bisa menjamin driver atau hardware yang bermasalah pasti sembuh. Lakukan ini:
+Kalau **seluruh layar laptop berkedip**, bukan cuma tab kantornya, penyebabnya bisa driver GPU yang tidak stabil saat diberi canvas besar terus-menerus. Sejak v0.3.1 pemicu yang paling masuk akal itu dikurangi, tetapi tidak bisa menjamin driver atau hardware yang bermasalah pasti sembuh. Lakukan ini:
 
-1. Kalau tampilannya masih bisa dipakai, pilih **Visual → Ringan**. Kalau tidak, tutup tab mexoffice dan hentikan servernya dengan `Ctrl+C` bila perlu.
+1. Kalau tampilannya masih bisa dipakai, pilih **Pengaturan → Visual → Ringan**. Kalau tidak, tutup tab mexoffice dan hentikan servernya dengan `Ctrl+C` bila perlu.
 2. Restart browser atau laptopnya, lalu buka mexoffice lagi dan pilih **Ringan**.
 3. Perbarui driver GPU dan browser. Kalau masih terjadi, coba browser lain untuk membedakan masalah browser dari driver.
 4. Kalau layar tetap berkedip tanpa mexoffice dibuka, periksa driver dan hardware laptopnya; itu di luar yang bisa diperbaiki kantor ini.
@@ -176,12 +189,13 @@ Kalau **seluruh layar laptop berkedip**, bukan cuma tab kantornya, penyebabnya b
 - Ketuk ruangan yang sama tiga kali cepat untuk zoom, lalu **Masuk** untuk interior 360°.
 - Ketuk karyawan untuk ngobrol (tanpa alat).
 - **Tugas** untuk pekerjaan sungguhan dengan alat, antrean, dan kartu izin.
-- **Skill** untuk skill contoh dan sendiri; **MCP** untuk server dan alat MCP; **Delegasi** untuk panduan, contoh tugas besar, dan pohon tugas; **Visual** untuk Otomatis/Ringan/Tajam.
+- Semua fitur dari satu navigasi utama: sidebar di layar lebar, bilah bawah + **Menu** di HP.
+- **Skill & MCP** untuk skill contoh dan sendiri plus server dan alat MCP; **Delegasi** untuk panduan, contoh tugas besar, dan pohon tugas.
 - **Tim → Skill & alat** untuk memasang skill dan alat MCP ke satu karyawan.
 - **Rapat** untuk mengumpulkan semua karyawan; tiap orang bicara dengan otaknya sendiri, dan tindak lanjutnya bisa dijalankan jadi tugas.
 - **Harness** untuk otak, izin, dan memori kantor.
-- **Papan** untuk catatan, **Karakterku** untuk nama, kantor, tampilan, tempat ibadah, dan kota jadwal sholat.
-- Di keyboard: WASD/tombol panah, `E` untuk berinteraksi, `Esc` untuk kembali.
+- **Papan** untuk catatan, **Pengaturan** untuk nama, kantor, tampilan, tempat ibadah, kota jadwal sholat, dan kualitas visual Otomatis/Ringan/Tajam.
+- Di keyboard: WASD/tombol panah, `E` untuk berinteraksi, `Esc` untuk menutup panel atau kembali.
 
 Tempat ibadah bisa dipilih menjadi masjid, gereja, klenteng, pura, vihara, atau ruang tenang. Untuk masjid, jadwal sholat dihitung dari kota yang dipilih dan bisa berbeda beberapa menit dari jadwal resmi setempat.
 
@@ -195,7 +209,7 @@ Pengaturan kualitas visual tersimpan terpisah di `localStorage` browser. Folder 
 
 Secara bawaan server hanya mendengarkan `127.0.0.1`. mexoffice belum punya login atau multi-user, dan karyawan bisa menjalankan alat di komputermu sesuai izinmu — **jangan buka server ini langsung ke internet**.
 
-Upgrade dari v0.1: provider aktifmu menjadi harness utama dan kuncinya ikut terbawa; karyawan lama mengikuti harness utama sampai otaknya kamu ganti. Upgrade dari v0.2: karyawan lama mulai tanpa skill dan alat MCP, tugas lama menjadi akar pohonnya sendiri, dan tugas yang masih antre lanjut dari antreannya. Upgrade dari v0.3.0 tidak mengubah data; visual mulai di Otomatis sampai kamu memilih mode lain.
+Upgrade dari v0.1: provider aktifmu menjadi harness utama dan kuncinya ikut terbawa; karyawan lama mengikuti harness utama sampai otaknya kamu ganti. Upgrade dari v0.2: karyawan lama mulai tanpa skill dan alat MCP, tugas lama menjadi akar pohonnya sendiri, dan tugas yang masih antre lanjut dari antreannya. Upgrade dari v0.3.0 tidak mengubah data; visual mulai di Otomatis sampai kamu memilih mode lain. Upgrade ke v0.3.2 juga tidak mengubah data apa pun — hanya kerangka UI-nya yang dirapikan.
 
 ## Verifikasi
 
@@ -203,7 +217,7 @@ Upgrade dari v0.1: provider aktifmu menjadi harness utama dan kuncinya ikut terb
 node scripts/verify.mjs
 ```
 
-Menjalankan server dengan data sementara plus mock semua format HTTP, CLI palsu, OpenBot palsu, program MCP stdio lokal, dan endpoint MCP HTTP mock, lalu memeriksa regresi v0.2 dan v0.3: MCP stdio/HTTP dan kartu izinnya, karyawan tanpa alat yang ditolak, skill contoh dan sendiri, delegasi dua otak berbeda, antrean, pohon tugas, semua batas delegasi, tindak lanjut rapat, memori, dan tidak adanya rekam tur. Untuk v0.3.1, script yang sama mengimpor modul kualitas visual yang dipakai bundle dan membuktikan batas 30/20/60 FPS pada input 240 Hz, batas DPR dan total piksel, penurunan resolusi adaptif, jeda tab/panel, satu loop per scene, pembuangan interior, serta menu Skill/MCP/Delegasi/Visual di bundle. Linux/macOS.
+Menjalankan server dengan data sementara plus mock semua format HTTP, CLI palsu, OpenBot palsu, program MCP stdio lokal, dan endpoint MCP HTTP mock, lalu memeriksa regresi v0.2 dan v0.3: MCP stdio/HTTP dan kartu izinnya, karyawan tanpa alat yang ditolak, skill contoh dan sendiri, delegasi dua otak berbeda, antrean, pohon tugas, semua batas delegasi, tindak lanjut rapat, memori, dan tidak adanya rekam tur. Untuk v0.3.1, script yang sama mengimpor modul kualitas visual yang dipakai bundle dan membuktikan batas 30/20/60 FPS pada input 240 Hz, batas DPR dan total piksel, penurunan resolusi adaptif, jeda tab/panel, satu loop per scene, pembuangan interior. Untuk v0.3.2, pemeriksaan yang sama membuktikan satu navigasi utama berisi semua menu (sidebar dan bilah bawah dari definisi yang sama), tidak ada tombol fitur melayang tersebar di panggung kantor, satu panel laci yang konsisten, kartu izin di lapisan teratas, dan mode visual ringan tetap sama. Linux/macOS.
 
 ## Membangun ulang dari source
 

@@ -1,4 +1,4 @@
-# mexoffice v0.3.1 — a harness office
+# mexoffice v0.3.2 — a harness office
 
 mexoffice is a **harness office**: like Hermes Agent, OpenClaw, or OpenBot, except the harness is a living isometric office. Every employee is a real agent with their own brain, tools, memory, and workspace folder. The office coordinates who does what, the meetings, the permission cards, and the results.
 
@@ -6,14 +6,25 @@ On first launch the office is **empty**: no employees, tasks, minutes, notes, or
 
 Versi Bahasa Indonesia: [README.md](README.md)
 
-## v0.3.1 fixes — lighter visuals, visible menus
+## v0.3.2 — one navigation, buttons no longer everywhere
 
-The interface is in Indonesian, so button names below are the exact labels you will see.
+The interface shell has been redesigned like other harness applications. The features are exactly the same as v0.3.1; what changed is where their buttons live. The interface is in Indonesian, so menu names below are the exact labels you will see.
 
-- **Otomatis/Ringan/Tajam visual quality** (Automatic/Light/Sharp) from the **Visual** button at the top of the office. **Otomatis** is the safe default for a weak laptop, and your choice is stored locally in this browser.
+- **One main navigation.** On a wide screen a slim left sidebar — an icon rail on a tablet, icon plus label when there is room — holds **Kantor** (office), **Tim** (team), **Tugas** (tasks), **Rapat** (meeting), **Papan** (notes), **Harness**, **Skill & MCP**, **Delegasi** (delegation), and **Pengaturan** (settings) at the bottom. The open menu is clearly active; running tasks and delegations carry a small count, and an unconfigured harness carries a yellow dot.
+- **On a phone**, the bottom bar holds Kantor, Tim, Tugas, Rapat, and **Menu** — Papan, Harness, Skill & MCP, Delegasi, and Pengaturan are one tap away in that Menu sheet, with large touch targets. Panels are full screen.
+- **The office is a clean stage in the middle.** No feature buttons float above, beside, or below it any more. What stays on the stage belongs to the stage: camera zoom, the room or employee card you opened, the setup guide, and one chat composer along the bottom (the emotes live inside that composer).
+- **A thin top bar**: office name, main-harness status, visual mode, the room and headcount on a wide screen, and the clock with its day-night phase.
+- **Panels have one shape**: a drawer down the right of the stage on a wide screen, full screen on a phone, opened from the main navigation, one at a time, closed with the cross, a click outside, or `Esc`. Skills and MCP servers are two tabs in **Skill & MCP**; character, office, worship room, and visual quality are tabs in **Pengaturan**. Actions that only belong inside a panel stay inside it.
+- **A dangerous permission card still sits on the top layer**, above every panel, and still cannot be switched off.
+- The v0.3.1 light visuals are unchanged: FPS caps, adaptive resolution, Otomatis/Ringan/Tajam, and render pauses while the tab is hidden or a panel is open. A panel overlays the canvas without resizing it, so the paused office is never repainted, and the new navigation adds no drawing load.
+
+## v0.3.1 fixes — lighter visuals
+
+
+- **Otomatis/Ringan/Tajam visual quality** (Automatic/Light/Sharp) from **Pengaturan → Visual**. **Otomatis** is the safe default for a weak laptop, and your choice is stored locally in this browser.
 - The office and 360° interiors no longer chase the display refresh rate: Otomatis is capped at **30 FPS**, Ringan at **20 FPS**, and Tajam at **60 FPS**. Canvas resolution is limited by both DPR and a total-pixel budget; Otomatis lowers it in stable steps after repeated slow frames.
 - A still office paints only at an idle cadence, static layers stay baked and blitted, resize bursts are coalesced, and the loop stops while the tab is hidden or a large panel is open. A 360°/WebGL interior is created only when you enter a room and destroyed when you leave.
-- **Skill**, **MCP**, **Delegasi**, and **Visual** buttons are now always visible at the top of the office. Skills and MCP are no longer hidden below the Harness panel.
+- Skills and MCP are no longer hidden below the Harness panel; since v0.3.2 they live in the **Skill & MCP** menu in the main navigation.
 - Every employee card in **Tim** (team) has a **Skill & alat** button that opens that employee's skills and MCP tools directly. The **Delegasi** panel has a guide, an example task, queues, and the task tree.
 
 ## What v0.3 contains — capabilities: skills, MCP, delegation
@@ -45,7 +56,8 @@ Version by version, each one really working:
 
 - **v0.2 — harness foundation**: every brain path, main harness plus per-employee brains, tool permissions, employee and office memory.
 - **v0.3 — capabilities**: skills and MCP tools per employee, delegation with queues and task trees, meeting follow-ups as real tasks.
-- **v0.3.1 — lighter visuals and clear menus** (this release): FPS caps and adaptive resolution, render pauses, visual-quality settings, and visible Skill, MCP, Delegasi, and Visual buttons.
+- **v0.3.1 — lighter visuals**: FPS caps and adaptive resolution, render pauses, and visual-quality settings.
+- **v0.3.2 — tidy navigation** (this release): one main navigation like other harnesses — a sidebar on a wide screen, a bottom bar plus Menu on a phone — consistent drawer panels, and a clean office in the middle.
 - **v0.4 — alive on its own**: scheduled tasks, employees reachable over WhatsApp/Telegram, full cost and log records per employee.
 
 ## Running it
@@ -62,7 +74,7 @@ Then open `http://127.0.0.1:4173`. Keep the terminal running while you use the o
 
 ## 1. Choose the main harness
 
-Click **Harness** at the top of the office. Pick a path, fill in its settings, make it the main harness, test the connection, then save. Every new employee uses this main harness automatically.
+Click **Harness** in the main navigation (on a phone: **Menu → Harness**). Pick a path, fill in its settings, make it the main harness, test the connection, then save. Every new employee uses this main harness automatically.
 
 ### API providers and custom
 
@@ -93,7 +105,7 @@ CLIs run with their strictest stable flags — Claude Code `dontAsk`, Codex `rea
 
 ## 2. Add employees, job descriptions, and brains
 
-Click **Tambah karyawan** in the setup guide or the **Tim** (team) button.
+Click **Tambah karyawan** in the setup guide or the **Tim** (team) menu.
 
 1. Pick the Muse robot or a library character, or upload your own image.
 2. Enter the name, an optional title, and the job description.
@@ -106,7 +118,7 @@ This version holds at most **8 employees**, matching the meeting-room seats. Upl
 
 ## 3. Tool permissions
 
-The **Harness** button holds the office permission mode; each employee can override it in the team panel.
+The **Harness** panel holds the office permission mode; each employee can override it in the team panel.
 
 - **Tanya semua** (ask for everything, the default) — every tool action asks first.
 - **Tanya yang berbahaya** (ask for the dangerous things) — reading files and listing folders is free; writing files and terminal commands ask.
@@ -118,26 +130,26 @@ Free mode means you trust that employee in their workspace. Terminal command cla
 
 ## 4. Skills and MCP servers
 
-Each has its own button at the top of the office: **Skill** for employee skills and **MCP** for MCP servers. To install either for someone, click their name at the top of that panel, or open **Tim → Skill & alat** on their employee card.
+Both live in one main-navigation menu, **Skill & MCP** (on a phone: **Menu → Skill & MCP**), with a **Skill** tab and a **Server MCP** tab. To install either for someone, click their name at the top of that tab, or open **Tim → Skill & alat** on their employee card.
 
-**MCP servers.** Click **MCP**, then install a server as either:
+**MCP servers.** Open **Skill & MCP → Server MCP**, then install a server as either:
 
 - **Local stdio** — the MCP program's command on your computer (for example `npx`, `node`, `uvx`, or a program path), arguments one per line, and environment variables as `NAME=value` lines. The server runs only when its tools are read or used.
 - **HTTP** — the MCP endpoint URL (HTTPS, or HTTP on localhost), a bearer token, and any other headers. JSON and text/event-stream responses are both read.
 
 Installing contacts the server, asks for its tool list, and shows each tool with its danger level; the list can be read again at any time. Only install servers you trust — a stdio server is a local program on your computer. Put keys in the token/env/header fields, not in arguments; their values live in `data/config.json` and are never displayed again. To change a server's key or command, delete it and install it again.
 
-No tool is usable until you install it for someone: click an employee's name in the **MCP** panel or open **Tim → Skill & alat**, then tick their MCP tools, or put the tool in a skill they use. An employee only sees tools installed for them; mexoffice's server refuses anything else, even if their brain asks for it.
+No tool is usable until you install it for someone: click an employee's name in the **Server MCP** tab or open **Tim → Skill & alat**, then tick their MCP tools, or put the tool in a skill they use. An employee only sees tools installed for them; mexoffice's server refuses anything else, even if their brain asks for it.
 
 MCP tool levels: tools their server declares read-only are ordinary, tools declared non-destructive are risky, and everything else — destructive, sending data out, spending money, running code, or **declaring nothing at all** — is dangerous and always asks. That is a careful fence, not a guarantee about what an MCP server does: use ask-for-everything for servers you do not know yet.
 
-**Skills.** Click **Skill**. A skill is instructions plus allowed tools, like equipment on an employee's desk. Four generic example skills are included, with nobody's name or job description. Your own skills carry your name, description, instructions, and allowed tools — office tools and MCP tools. MCP tools in a skill are installed for employees who use it. Install and remove skills per employee from their name in the Skill panel or **Tim → Skill & alat**; each employee's skills and tools are visible on their team card.
+**Skills.** Open the **Skill** tab in the same panel. A skill is instructions plus allowed tools, like equipment on an employee's desk. Four generic example skills are included, with nobody's name or job description. Your own skills carry your name, description, instructions, and allowed tools — office tools and MCP tools. MCP tools in a skill are installed for employees who use it. Install and remove skills per employee from their name in the Skill tab or **Tim → Skill & alat**; each employee's skills and tools are visible on their team card.
 
 The built-in office tools — files and terminal in their workspace — are standard equipment for every employee, still under your permission mode. A skill adds instructions and MCP tools; it never switches the permission cards off.
 
 ## 5. Delegation and meeting follow-ups
 
-Click **Delegasi** at the top of the office. Delegation happens while a task runs, rather than through a separate button halfway through: make sure at least two employees have different job descriptions, choose one coordinator, and give them a large task that genuinely includes a colleague's work. The panel's **Pakai contoh tugas delegasi** button fills in this example (shown here in English; the interface text is Indonesian):
+Click **Delegasi** in the main navigation (on a phone: **Menu → Delegasi**). Delegation happens while a task runs, rather than through a separate button halfway through: make sure at least two employees have different job descriptions, choose one coordinator, and give them a large task that genuinely includes a colleague's work. The panel's **Pakai contoh tugas delegasi** button fills in this example (shown here in English; the interface text is Indonesian):
 
 > Coordinate this work: [write the project goal]. Break it into clear parts. Do the part that fits your own job yourself, then delegate at least one self-contained sub-task to the colleague whose job fits it best. Wait for the result, check it, then summarise everything into a clean final result. Say who did which part.
 
@@ -149,14 +161,14 @@ The limits are enforced by the server, not just asked of the model: depth at mos
 
 ## 6. Memory
 
-- **Office memory** lives under the Harness button: every employee reads it, and meeting decisions are added to it automatically.
+- **Office memory** lives in the Harness panel: every employee reads it, and meeting decisions are added to it automatically.
 - **Employee memory** lives in each employee's editor in the team panel: their task results are added automatically.
 
 Both are plain text you can view, edit, or delete at any time. There is no hidden memory.
 
 ## 7. Visual quality and a flickering screen
 
-Click **Visual** at the top of the office:
+Open **Pengaturan → Visual** (on a phone: **Menu → Pengaturan**):
 
 - **Otomatis** (Automatic, the safe default) — the office and 360° interiors are capped at 30 FPS, a still office paints at 5 FPS, canvas DPR is at most 1.5, and the canvas is at most 3 million pixels. After repeated slow frames, resolution steps down and does not bounce back up during the session. Interiors request a low-power GPU and use no antialiasing.
 - **Ringan** (Light) — at most 20 FPS, a still office at 4 FPS, DPR at most 1, canvas at most 2.2 million pixels, and smaller baked static layers. This is the first choice for a weak or hot laptop, or one whose screen has flickered.
@@ -164,9 +176,9 @@ Click **Visual** at the top of the office:
 
 In every mode there is one office loop and one interior loop. A hidden tab or an open large panel stops the office loop; an unchanged office is not repainted in full at the active FPS; furniture and backgrounds are baked and blitted; resize bursts are coalesced; and interior WebGL is created only when you enter a room, with its textures, buffers, program, and context destroyed when you leave. The quality choice lives in this browser's `localStorage`, not in `data/`.
 
-If the **whole laptop screen flickers**, not just the office tab, an unstable GPU driver reacting to a large continuously painted canvas is a likely cause. v0.3.1 reduces that most plausible trigger, but it cannot guarantee that a faulty driver or piece of hardware is fixed. Do this:
+If the **whole laptop screen flickers**, not just the office tab, an unstable GPU driver reacting to a large continuously painted canvas is a likely cause. Since v0.3.1 that most plausible trigger is reduced, but it cannot guarantee that a faulty driver or piece of hardware is fixed. Do this:
 
-1. If the display is still usable, choose **Visual → Ringan**. If not, close the mexoffice tab and stop its server with `Ctrl+C` if needed.
+1. If the display is still usable, choose **Pengaturan → Visual → Ringan**. If not, close the mexoffice tab and stop its server with `Ctrl+C` if needed.
 2. Restart the browser or laptop, open mexoffice again, and choose **Ringan**.
 3. Update the GPU driver and browser. If it still happens, try another browser to separate a browser problem from a driver problem.
 4. If the screen still flickers without mexoffice open, check the laptop's driver and hardware; that is outside what this office can repair.
@@ -177,12 +189,13 @@ If the **whole laptop screen flickers**, not just the office tab, an unstable GP
 - Click the same room three times quickly to zoom in, then enter its 360° interior.
 - Click an employee to chat (no tools).
 - **Tugas** (tasks) for real work with tools, queues, and permission cards.
-- **Skill** for example and custom skills; **MCP** for MCP servers and tools; **Delegasi** for the guide, large-task example, and task tree; **Visual** for Otomatis/Ringan/Tajam.
+- Every feature comes from one main navigation: a sidebar on a wide screen, a bottom bar plus **Menu** on a phone.
+- **Skill & MCP** for example and custom skills plus MCP servers and tools; **Delegasi** for the guide, large-task example, and task tree.
 - **Tim → Skill & alat** to install skills and MCP tools for one employee.
 - **Rapat** (meeting) to gather everyone; each person speaks through their own brain, and follow-ups can run as tasks.
 - **Harness** for brains, permissions, and office memory.
-- **Papan** for notes, **Karakterku** for your name, office, look, worship room, and prayer-schedule city.
-- Keyboard: WASD or arrow keys, `E` to interact, `Esc` to go back.
+- **Papan** for notes, **Pengaturan** for your name, office, look, worship room, prayer-schedule city, and Otomatis/Ringan/Tajam visual quality.
+- Keyboard: WASD or arrow keys, `E` to interact, `Esc` to close a panel or go back.
 
 The worship room can be a mosque, church, Chinese temple, Hindu temple, vihara, or a quiet room. For the mosque, prayer times are calculated from the chosen city and may differ by a few minutes from the official local schedule.
 
@@ -196,7 +209,7 @@ The visual-quality setting is stored separately in the browser's `localStorage`.
 
 By default the server only listens on `127.0.0.1`. mexoffice has no login or multi-user support, and employees can run tools on your computer within your permissions — **do not expose this server directly to the internet**.
 
-Upgrading from v0.1: your active provider becomes the main harness and its key carries over; existing employees follow the main harness until you give them a brain of their own. Upgrading from v0.2: existing employees start with no skills or MCP tools, old tasks become roots of their own trees, and queued tasks continue from their queue. Upgrading from v0.3.0 does not change your data; visuals start on Otomatis until you choose another mode.
+Upgrading from v0.1: your active provider becomes the main harness and its key carries over; existing employees follow the main harness until you give them a brain of their own. Upgrading from v0.2: existing employees start with no skills or MCP tools, old tasks become roots of their own trees, and queued tasks continue from their queue. Upgrading from v0.3.0 does not change your data; visuals start on Otomatis until you choose another mode. Upgrading to v0.3.2 changes no data either — only the interface shell is tidied.
 
 ## Verification
 
@@ -204,7 +217,7 @@ Upgrading from v0.1: your active provider becomes the main harness and its key c
 node scripts/verify.mjs
 ```
 
-Runs the server with temporary data plus mocks of every HTTP format, fake CLIs, a fake OpenBot, a local stdio MCP program, and a mock HTTP MCP endpoint, then checks the v0.2 regression and v0.3: stdio/HTTP MCP and its permission cards, an employee without a tool being refused, example and custom skills, mixed-brain delegation, queues, task trees, every delegation limit, meeting follow-ups, memory, and the absence of the tour recording. For v0.3.1, the same script imports the visual-quality module used by the bundle and proves the 30/20/60 FPS caps under 240 Hz input, DPR and total-pixel ceilings, adaptive resolution steps, hidden-tab/panel pauses, one loop per scene, interior destruction, and the Skill/MCP/Delegasi/Visual menus in the bundle. Linux/macOS.
+Runs the server with temporary data plus mocks of every HTTP format, fake CLIs, a fake OpenBot, a local stdio MCP program, and a mock HTTP MCP endpoint, then checks the v0.2 regression and v0.3: stdio/HTTP MCP and its permission cards, an employee without a tool being refused, example and custom skills, mixed-brain delegation, queues, task trees, every delegation limit, meeting follow-ups, memory, and the absence of the tour recording. For v0.3.1, the same script imports the visual-quality module used by the bundle and proves the 30/20/60 FPS caps under 240 Hz input, DPR and total-pixel ceilings, adaptive resolution steps, hidden-tab/panel pauses, one loop per scene, interior destruction. For v0.3.2, the same checks prove one main navigation holding every menu (sidebar and bottom bar from the same definition), no floating feature buttons scattered over the office stage, one consistent drawer panel, the permission card on the top layer, and the light visual modes unchanged. Linux/macOS.
 
 ## Rebuilding from source
 
