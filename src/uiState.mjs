@@ -12,6 +12,9 @@
 // one place: a navigation entry toggles its panel, Kantor always
 // closes, Esc peels off exactly one layer, and clean view hides the
 // whole interface while permission cards stay above everything.
+// v0.3.6 adds the sidebar's three shapes to the same place: the full
+// labelled sidebar, a slim icon rail, or hidden outright with one
+// small button to bring it back — the choice is kept locally.
 
 /** Every drawer panel the shell can open, one at a time. */
 export const PANEL_IDS = [
@@ -68,9 +71,11 @@ export function escapeUiAction({
 /**
  * Entering clean view ("lihat kantor bersih"): every panel, sheet,
  * popover, conversation, and the 360° interior close, and the shell
- * hides its navigation, top bar, bottom bar, chat, and stage
- * controls. Only the small show-interface button and permission
- * cards remain; the cards are rendered outside this state on purpose.
+ * hides its sidebar (or the phone bottom bar) and the stage controls.
+ * The slim top bar stays — v0.3.6, the owner's correction: only the
+ * side sidebar is ever hidden, never the top bar — and it carries the
+ * small show-interface button. Permission cards remain above
+ * everything; they are rendered outside this state on purpose.
  */
 export function cleanViewState() {
   return {
@@ -81,6 +86,7 @@ export function cleanViewState() {
     dialogueOpen: false,
     debugOpen: false,
     interiorOpen: false,
+    topBarVisible: true,
   };
 }
 
@@ -98,4 +104,31 @@ export function isCleanViewKey(event) {
     return false;
   }
   return String(event.key ?? "").toLowerCase() === "h";
+}
+
+/** Where the sidebar shape is kept, in this browser only. */
+export const SIDEBAR_STORAGE_KEY = "mexoffice.sidebar.v1";
+
+/** The sidebar's three shapes on a wide screen. A phone keeps its bottom bar. */
+export const SIDEBAR_MODES = ["penuh", "rel", "sembunyi"];
+
+/** A stored shape this office does not know is the full sidebar, never a guess. */
+export function normalizeSidebarMode(value) {
+  return SIDEBAR_MODES.includes(value) ? value : "penuh";
+}
+
+/**
+ * What the sidebar buttons do, like the AI apps this office sits next
+ * to: "lipat" folds the full sidebar into a slim icon rail and opens
+ * the rail back up, "sembunyikan" hides it outright so the office
+ * gets the whole width, and "tampilkan" — the one small button left
+ * in the top bar — brings the full sidebar back. Clean view is a
+ * different thing and never rewrites this choice.
+ */
+export function sidebarAfterAction(current, action) {
+  const mode = normalizeSidebarMode(current);
+  if (action === "sembunyikan") return "sembunyi";
+  if (action === "tampilkan") return "penuh";
+  if (action === "lipat") return mode === "penuh" ? "rel" : "penuh";
+  return mode;
 }

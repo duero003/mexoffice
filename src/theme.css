@@ -396,8 +396,9 @@ button:disabled {
 }
 .chrome-bottom-in { animation: chrome-bottom-in var(--motion-chrome) var(--ease-out) both; }
 
-/* Entering clean view, the chrome steps back the way it came in and
-   the stage overlays fade where they stand. The layout itself changes
+/* Entering clean view, the sidebar and bottom bar step back the way
+   they came in and the stage overlays fade where they stand. The
+   slim top bar never leaves, so it has no exit at all. The layout itself changes
    once, after the fade, so the canvas resizes exactly once — the same
    single resize clean view always made. Permission cards are excluded
    on purpose: they outrank clean view. */
@@ -406,12 +407,6 @@ button:disabled {
   to { transform: translateX(-18px); opacity: 0; }
 }
 .chrome-left-out { animation: chrome-left-out var(--motion-exit) var(--ease-in-out) both; }
-
-@keyframes chrome-top-out {
-  from { transform: translateY(0); opacity: 1; }
-  to { transform: translateY(-14px); opacity: 0; }
-}
-.chrome-top-out { animation: chrome-top-out var(--motion-exit) var(--ease-in-out) both; }
 
 @keyframes chrome-bottom-out {
   from { transform: translateY(0); opacity: 1; }

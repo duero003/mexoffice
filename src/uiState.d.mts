@@ -37,5 +37,15 @@ export function cleanViewState(): {
   dialogueOpen: false;
   debugOpen: false;
   interiorOpen: false;
+  topBarVisible: true;
 };
 export function isCleanViewKey(event: KeyboardEvent): boolean;
+
+export type SidebarMode = "penuh" | "rel" | "sembunyi";
+export const SIDEBAR_STORAGE_KEY: string;
+export const SIDEBAR_MODES: SidebarMode[];
+export function normalizeSidebarMode(value: string | null | undefined): SidebarMode;
+export function sidebarAfterAction(
+  current: SidebarMode,
+  action: "lipat" | "sembunyikan" | "tampilkan",
+): SidebarMode;

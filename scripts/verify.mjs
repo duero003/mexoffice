@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3.5 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.6 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -39,7 +39,15 @@
 // aktif hitam, kantor sebagai panggung membulat, panel kartu melayang,
 // kartu putih/hitam/berbingkai dengan statistik besar dan avatar
 // bertumpuk, bilah bawah HP membulat, dan UI putih-hitam-abu saja
-// sementara warna kantor isometriknya tidak berubah.
+// sementara warna kantor isometriknya tidak berubah. v0.3.6
+// membuktikan tiga koreksi dari screenshot pemilik kantor: kolom chat
+// bawah sudah tidak ada (emote tinggal satu tombol kecil, ngobrol
+// tetap dengan mengeklik karyawannya), sidebar bisa dilipat jadi rel
+// ikon, disembunyikan penuh, dan dimunculkan lagi dari satu tombol
+// kecil dengan pilihan tersimpan lokal, dan bilah atas jadi satu
+// baris tipis di tepi atas yang selalu terlihat — termasuk saat
+// sidebar disembunyikan dan di mode bersih, karena yang disembunyikan
+// hanya sidebar samping.
 // Akun, CLI, dan server MCP
 // pihak ketiga tetap harus dites dari kantor.
 
@@ -59,10 +67,14 @@ import {
 } from "../src/visualQuality.mjs";
 import {
   PANEL_IDS,
+  SIDEBAR_MODES,
+  SIDEBAR_STORAGE_KEY,
   cleanViewState,
   escapeUiAction,
   isCleanViewKey,
+  normalizeSidebarMode,
   panelAfterNav,
+  sidebarAfterAction,
 } from "../src/uiState.mjs";
 import {
   MOTION_DURATIONS,
@@ -393,9 +405,9 @@ function brainDrafts() {
 }
 
 try {
-  console.log("mexoffice v0.3.5 — verifikasi dari data kosong");
+  console.log("mexoffice v0.3.6 — verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.5", health.version === "0.3.5");
+  check("server jalan, versi 0.3.6", health.version === "0.3.6");
 
   // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
   const automatic = visualProfile("otomatis");
@@ -469,6 +481,22 @@ try {
     clean.uiHidden === true && clean.panel === null && clean.menuOpen === false &&
     clean.emotesOpen === false && clean.dialogueOpen === false &&
     clean.debugOpen === false && clean.interiorOpen === false);
+  check("mode bersih: sidebar hilang, bilah atas tetap ada",
+    clean.topBarVisible === true);
+  // Sidebar v0.3.6: fungsi yang sama persis dengan bundle.
+  check("sidebar bawaan penuh, pilihan tak dikenal tidak mengarang bentuk",
+    normalizeSidebarMode(undefined) === "penuh" &&
+    normalizeSidebarMode("tidak-dikenal") === "penuh" &&
+    SIDEBAR_MODES.join(",") === "penuh,rel,sembunyi" &&
+    SIDEBAR_STORAGE_KEY === "mexoffice.sidebar.v1");
+  check("sidebar dilipat jadi rel ikon dan dibuka penuh lagi",
+    sidebarAfterAction("penuh", "lipat") === "rel" &&
+    sidebarAfterAction("rel", "lipat") === "penuh");
+  check("sidebar disembunyikan penuh dari bentuk mana pun, dimunculkan lagi penuh",
+    sidebarAfterAction("penuh", "sembunyikan") === "sembunyi" &&
+    sidebarAfterAction("rel", "sembunyikan") === "sembunyi" &&
+    sidebarAfterAction("sembunyi", "tampilkan") === "penuh" &&
+    sidebarAfterAction("rel", "tidak-dikenal") === "rel");
   check("Esc memunculkan UI lagi, kecuali saat ruangan dizoom",
     escapeUiAction({ uiHidden: true }) === "tampilkan-ui" &&
     escapeUiAction({ uiHidden: true, roomFocused: true }) === null);
@@ -840,7 +868,7 @@ try {
   check("satu navigasi utama berisi semua menu di bundle",
     ["Navigasi utama", "Kantor", "Tim", "Tugas", "Rapat", "Papan catatan",
       "Harness", "Skill & MCP", "Delegasi", "Pengaturan", "Karakter & kantor",
-      "Menu lain", "v0.3.5", "Pasang skill ke karyawan",
+      "Menu lain", "v0.3.6", "Pasang skill ke karyawan",
       "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)));
   check("menu didefinisikan sekali, sidebar dan bilah bawah memakainya",
     appSource.split('aria-label="Navigasi utama"').length - 1 === 2 &&
@@ -850,8 +878,8 @@ try {
     appSource.includes("MOBILE_PRIMARY_ITEMS.map(bottomItem)") &&
     appSource.includes("MOBILE_MENU_ITEMS.map"));
   check("sidebar putih berlabel di layar lebar, bilah bawah membulat di HP",
-    appSource.includes('ui-sidebar hidden w-[196px] shrink-0 flex-col') &&
-    appSource.includes("md:flex lg:w-[248px]") &&
+    appSource.includes("ui-sidebar hidden shrink-0 flex-col overflow-hidden md:flex") &&
+    appSource.includes('sidebarMode === "rel" ? "w-[76px] p-2.5" : "w-[212px] p-3 lg:w-[248px] lg:p-4"') &&
     appSource.includes("rounded-[28px] bg-white") &&
     appSource.includes('const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "tim", "tugas", "rapat"]') &&
     appSource.includes('const MOBILE_MENU_ITEMS: NavId[] = ["papan", "harness", "kemampuan", "delegasi", "pengaturan"]') &&
@@ -863,7 +891,9 @@ try {
     !appSource.includes("top-[68px]") && !appSource.includes("top-[76px]") &&
     !appSource.includes("top-1/2 z-20 flex -translate-y-1/2") &&
     !appSource.includes('pointer-events-none absolute inset-x-0 top-0 z-20'));
-  check("judul dashboard: nama kantor besar, harness, visual, jam",
+  check("bilah atas satu baris tipis: nama kantor, harness, visual, jam",
+    appSource.includes('className="flex min-h-11 shrink-0 items-center gap-2 px-0.5 lg:px-1"') &&
+    !appSource.includes("min-h-[76px]") &&
     appSource.includes("{profile.officeName}") &&
     appSource.includes("Harness belum diatur") &&
     appSource.includes("Visual {VISUAL_LABEL[visualQuality]}") &&
@@ -886,28 +916,34 @@ try {
     !appSource.includes('onClose={() => setPanel("tim")}') &&
     appSource.includes('aria-label="Tutup panel" onClick={onClose}') &&
     appSource.includes("ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full") &&
-    ["Tutup panel", "Lihat kantor bersih tanpa UI", "Tampilkan UI lagi", "Bersih"]
+    ["Tutup panel", "Lihat kantor bersih", "Tampilkan UI lagi", "Bersih"]
       .every((text) => bundle.includes(text)));
   check("panel HP menyisakan area luar dan punya tombol jempol di bawah",
     appSource.includes("ui-panel absolute inset-2") &&
     appSource.includes("sm:w-[min(560px,calc(100%-24px))]") &&
     appSource.includes("min-h-[54px] w-full") &&
     appSource.includes("pb-safe-offset-3 sm:hidden"));
-  check("mode bersih menyembunyikan navigasi, bilah atas, bilah bawah, dan chat",
-    appSource.split('uiHidden ? "hidden"').length - 1 === 3 &&
+  check("mode bersih menyembunyikan sidebar dan bilah bawah saja, bukan bilah atas",
+    appSource.split('uiHidden ? "hidden"').length - 1 === 2 &&
     appSource.includes("const stageFree = !uiHidden && !dialogue && !session && !focusedZone && !panel && !interiorRoom;") &&
     appSource.includes("stageFree && !menuOpen") &&
     appSource.includes("enterCleanView") &&
-    appSource.includes('aria-label="Lihat kantor bersih tanpa UI"'));
-  check("mode bersih menyisakan satu tombol kecil, kartu izin tetap di atasnya",
-    appSource.includes("{uiHidden && (") &&
-    appSource.includes("bottom-safe-offset-3 right-3 z-30") &&
+    appSource.includes('aria-label="Lihat kantor bersih"') &&
+    !appSource.includes("chrome-top-out"));
+  check("mode bersih: bilah atas tetap, tombol tampilkan UI di dalamnya, kartu izin di atas",
+    appSource.indexOf('aria-label="Tampilkan UI lagi"') >
+      appSource.indexOf('className="flex min-h-11 shrink-0') &&
+    appSource.indexOf('aria-label="Tampilkan UI lagi"') <
+      appSource.indexOf("{/* The office stage") &&
     appSource.indexOf("<ApprovalCards approvals=") > appSource.indexOf("Tampilkan UI lagi") &&
     !appSource.includes("{!uiHidden && <ApprovalCards") &&
     appSource.includes("z-[80]"));
-  check("kolom chat satu di bawah panggung, emote di dalamnya",
-    appSource.includes("Bilang sesuatu ke kantor") &&
+  check("kolom chat bawah sudah tidak ada, emote satu tombol kecil, obrolan tetap",
+    !appSource.includes("Bilang sesuatu") && !bundle.includes("Bilang sesuatu") &&
+    !appSource.includes("sendChat") && !appSource.includes("composerPresence") &&
     appSource.includes('aria-label="Emote"') &&
+    appSource.includes("absolute bottom-3 right-3 z-20") &&
+    appSource.includes("Tanya ${shownDialogue.npc.name}") &&
     appSource.split("EMOTES.map").length - 1 === 1);
   check("delegasi punya panduan, contoh tugas, dan pohon tugas",
     ["Delegasi antar karyawan", "Pakai contoh tugas delegasi", "Pohon tugas delegasi",
@@ -974,12 +1010,13 @@ try {
     themeSource.includes("@keyframes panel-in") && themeSource.includes("@keyframes panel-out"));
   check("permukaan panggung pergi seperti datangnya, bukan berkedip hilang",
     ["dialoguePresence", "sessionPresence", "roomPresence", "toastPresence",
-      "menuPresence", "composerPresence", "interiorPresence", "emotesPresence"]
+      "menuPresence", "emotePresence", "interiorPresence", "emotesPresence"]
       .every((name) => appSource.includes(`const ${name} = usePresence`)) &&
     appSource.includes("sheet-down") && appSource.includes("toast-out") &&
     appSource.includes("interior-out") && appSource.includes("motionDuration(\"exit\", reduced)"));
   check("mode bersih memudar dulu, ukuran canvas berubah sekali sesudahnya",
-    appSource.includes("chrome-left-out") && appSource.includes("chrome-top-out") &&
+    appSource.includes("chrome-left-out") && !appSource.includes("chrome-top-out") &&
+    !themeSource.includes("chrome-top-out") &&
     appSource.includes("chrome-bottom-out") && appSource.includes("stage-ui-leaving") &&
     appSource.includes("chrome-left-in") &&
     themeSource.includes(".stage-ui-leaving > *:not(canvas):not(.approval-layer)") &&
@@ -1043,11 +1080,11 @@ try {
     appSource.includes('aria-label="Status harness dan chat"') &&
     appSource.includes("lagi mengetik") &&
     appSource.includes("Chat siap di kantor") &&
-    appSource.includes("kantor harness · v0.3.5"));
-  check("kantor tetap panggung membulat dan mode bersih melepas bingkainya",
-    appSource.includes('uiHidden ? "" : "ui-stage rounded-[28px] md:rounded-[34px]"') &&
+    appSource.includes("kantor harness · ") && appSource.includes("v0.3.6"));
+  check("kantor tetap panggung membulat, mode bersih hanya melepas sidebar-nya",
+    appSource.includes('ui-stage relative min-h-0 flex-1 overflow-hidden rounded-[28px]') &&
     appSource.includes("design-shell flex h-dvh") &&
-    appSource.includes("{uiHidden && (") &&
+    appSource.includes('{sidebarMode !== "sembunyi" && (') &&
     officeSource.length > 100000);
   check("kartu statistik, avatar bertumpuk, dan ringkasan harness nyata",
     appSource.includes("function AvatarStack") &&
@@ -1069,6 +1106,47 @@ try {
     appSource.includes('critical ? "bg-white text-[var(--ink)]" : "bg-white/12 text-white"') &&
     appSource.includes("Ya, izinkan aksi berbahaya ini") &&
     appSource.includes("z-[80]"));
+
+  // Tiga koreksi screenshot v0.3.6: tanpa kolom chat bawah, sidebar
+  // bisa ditutup seperti aplikasi AI lain, bilah atas tipis dan selalu
+  // ada. Fungsi bentuk sidebar-nya sendiri sudah diuji di atas dari
+  // modul yang persis dipakai bundle.
+  check("sidebar bisa dilipat, disembunyikan, dimunculkan lagi, tersimpan lokal",
+    ["Lipat sidebar jadi rel ikon", "Buka sidebar penuh", "Sembunyikan sidebar",
+      "Tampilkan sidebar", "mexoffice.sidebar.v1"]
+      .every((text) => bundle.includes(text)) &&
+    appSource.includes("localStorage.setItem(SIDEBAR_STORAGE_KEY, next)") &&
+    appSource.includes("normalizeSidebarMode(localStorage.getItem(SIDEBAR_STORAGE_KEY))") &&
+    appSource.includes('changeSidebar("lipat")') &&
+    appSource.includes('changeSidebar("sembunyikan")') &&
+    appSource.includes('changeSidebar("tampilkan")') &&
+    appSource.includes('{sidebarMode !== "sembunyi" && ('));
+  check("rel ikon menu yang sama, nama di hover, status dan Bersih tetap",
+    appSource.includes('section.items.map(sidebarMode === "rel" ? railItem : sidebarItem)') &&
+    appSource.includes("const railItem = (id: NavId)") &&
+    appSource.includes("title={item.label}") &&
+    appSource.includes('navBadgePill(id, "absolute -right-1 -top-1")') &&
+    appSource.split('aria-label="Navigasi utama"').length - 1 === 2);
+  check("bilah atas ringkas di tepi atas, kantor dapat ruang lebih besar",
+    appSource.includes("p-2 pt-1.5 md:gap-3 md:p-3 md:pt-2 lg:gap-4 lg:p-4 lg:pt-2.5") &&
+    appSource.includes('className="flex min-h-11 shrink-0 items-center gap-2 px-0.5 lg:px-1"') &&
+    appSource.includes("text-[17px] font-extrabold") &&
+    !appSource.includes("sm:text-[28px]") &&
+    appSource.includes("flex h-9 shrink-0 items-center gap-2 rounded-full bg-white px-3.5") &&
+    appSource.includes("orang di kantor"));
+  check("bilah atas tidak pernah disembunyikan, tombol sidebar ada di dalamnya",
+    appSource.split('uiHidden ? "hidden"').length - 1 === 2 &&
+    appSource.indexOf('aria-label="Tampilkan sidebar"') >
+      appSource.indexOf('className="flex min-h-11 shrink-0') &&
+    appSource.indexOf('aria-label="Tampilkan sidebar"') <
+      appSource.indexOf("{/* The office stage") &&
+    !themeSource.includes("chrome-top-out"));
+  check("HP: bilah bawah tetap, lipatan sidebar hanya urusan layar lebar",
+    appSource.includes("ui-sidebar hidden shrink-0 flex-col overflow-hidden md:flex") &&
+    appSource.includes("hidden h-9 w-9 shrink-0 place-items-center rounded-full bg-white") &&
+    appSource.includes("md:grid") &&
+    appSource.includes("pb-safe-offset-2 md:hidden") &&
+    appSource.includes("MOBILE_PRIMARY_ITEMS.map(bottomItem)"));
 
   // Restart: data dan memori terbaca lagi.
   await stopOffice();

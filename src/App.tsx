@@ -60,10 +60,14 @@ import {
   type VisualQuality,
 } from "./visualQuality.mjs";
 import {
+  SIDEBAR_STORAGE_KEY,
   cleanViewState,
   escapeUiAction,
   isCleanViewKey,
+  normalizeSidebarMode,
   panelAfterNav,
+  sidebarAfterAction,
+  type SidebarMode,
 } from "./uiState.mjs";
 import {
   MOTION_STORAGE_KEY,
@@ -196,6 +200,8 @@ const ICONS = {
   menu: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
   emote: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8.5 10h.01 M15.5 10h.01 M8 14.5c1 1.2 2.4 1.8 4 1.8s3-.6 4-1.8",
   mata: "M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7S2.5 12 2.5 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  panelKiri: "M4 4h16v16H4z M9.5 4v16",
+  lipatKiri: "M11 7l-5 5 5 5 M18 7l-5 5 5 5",
   mataTutup: "M4 4l16 16 M9.9 5.2A9.6 9.6 0 0 1 12 5c6 0 9.5 7 9.5 7a17.6 17.6 0 0 1-2.7 3.2 M6.1 6.8A16.9 16.9 0 0 0 2.5 12S6 19 12 19c1.2 0 2.3-.3 3.3-.7 M9.9 9.9a3 3 0 0 0 4.2 4.2",
 };
 
@@ -541,9 +547,9 @@ export function App() {
     }, motionDuration("exit"));
   }, []);
   const [menuOpen, setMenuOpen] = useState(false);
-  /** Clean view: the office full-screen, no interface around it. The
-   *  chrome fades and steps back first; the layout (and the canvas
-   *  size) changes once, after the fade — and the same in reverse. */
+  /** Clean view: the sidebar and stage controls step back, the slim
+   *  top bar stays. The leaving chrome fades first; the layout (and
+   *  the canvas size) changes once, after the fade — and in reverse. */
   const [uiHidden, setUiHiddenState] = useState(false);
   const [uiLeaving, setUiLeaving] = useState(false);
   const [uiEntering, setUiEntering] = useState(true);
@@ -576,6 +582,28 @@ export function App() {
     const id = setTimeout(() => setUiEntering(false), motionDuration("chrome") + 60);
     return () => clearTimeout(id);
   }, []);
+  /**
+   * The sidebar's shape (v0.3.6): full, a slim icon rail, or hidden
+   * outright, kept in this browser. Only the side sidebar folds or
+   * hides — the slim top bar is always there, clean view included,
+   * and a phone keeps its bottom bar whatever this says.
+   */
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(() => {
+    try {
+      return normalizeSidebarMode(localStorage.getItem(SIDEBAR_STORAGE_KEY));
+    } catch {
+      return "penuh";
+    }
+  });
+  const changeSidebar = (action: "lipat" | "sembunyikan" | "tampilkan") => {
+    const next = sidebarAfterAction(sidebarMode, action);
+    setSidebarMode(next);
+    try {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, next);
+    } catch {
+      // The shape still applies now if this browser refuses storage.
+    }
+  };
   const [emotesOpen, setEmotesOpen] = useState(false);
   const [abilitiesTab, setAbilitiesTab] = useState<"skill" | "mcp">("skill");
   const [settingsTab, setSettingsTab] = useState<"kantor" | "visual">("kantor");
@@ -602,7 +630,6 @@ export function App() {
   const [ask, setAsk] = useState("");
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const [toast, setToast] = useState("");
-  const [chat, setChat] = useState("");
   const [snap, setSnap] = useState<ReturnType<OfficeGame["snapshot"]> | null>(null);
   const [hintSeen, setHintSeen] = useState(false);
   const [session, setSession] = useState<MeetingSession | null>(null);
@@ -681,7 +708,7 @@ export function App() {
     reducedMotion,
   );
   const zoomPresence = usePresence(stageFree ? true : null, reducedMotion);
-  const composerPresence = usePresence(stageFree && !menuOpen ? true : null, reducedMotion);
+  const emotePresence = usePresence(stageFree && !menuOpen ? true : null, reducedMotion);
   const emotesPresence = usePresence(emotesOpen ? true : null, reducedMotion);
   const nearbyPresence = usePresence(
     !uiHidden && !dialogue && !panel && !session && !focusedZone ? (snap?.nearby ?? null) : null,
@@ -856,7 +883,7 @@ export function App() {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  /** Lihat kantor bersih: every panel closes and the shell hides. */
+  /** Lihat kantor bersih: panels close, the sidebar leaves, the top bar stays. */
   const enterCleanView = useCallback(() => {
     const clean = cleanViewState();
     setHintSeen(true);
@@ -930,7 +957,7 @@ export function App() {
   });
 
   const reply = useMutation({
-    mutationFn: (vars: { npc: NpcDef; text: string; history: ChatTurn[]; outLoud: boolean }) =>
+    mutationFn: (vars: { npc: NpcDef; text: string; history: ChatTurn[] }) =>
       api.chatWithEmployee({
         npcId: vars.npc.id,
         message: vars.text,
@@ -948,15 +975,13 @@ export function App() {
     },
     onError: (error, vars) => {
       gameRef.current?.clearNpcBubble(vars.npc.id);
-      const message = errorMessage(error, `${vars.npc.name} lagi susah dihubungi. Coba kirim lagi sebentar ya.`);
-      if (vars.outLoud) showToast(message);
-      else setChatError(message);
+      setChatError(errorMessage(error, `${vars.npc.name} lagi susah dihubungi. Coba kirim lagi sebentar ya.`));
     },
     onSettled: () => setPendingId(null),
   });
 
   /** Ask one employee something and get a real answer back. */
-  const askEmployee = (npc: NpcDef, raw: string, outLoud = false) => {
+  const askEmployee = (npc: NpcDef, raw: string) => {
     const text = raw.trim();
     if (!text || pendingId) return;
     const history = (conversations[npc.id] ?? []).slice(-10);
@@ -966,8 +991,8 @@ export function App() {
       ...all,
       [npc.id]: [...(all[npc.id] ?? []), { role: "user" as const, text }],
     }));
-    if (!outLoud) gameRef.current?.npcThinking(npc.id);
-    reply.mutate({ npc, text, history, outLoud });
+    gameRef.current?.npcThinking(npc.id);
+    reply.mutate({ npc, text, history });
   };
 
   const holdMeeting = useMutation({
@@ -1070,28 +1095,6 @@ export function App() {
     );
   }
 
-  const sendChat = () => {
-    const text = chat.trim();
-    if (!text) return;
-    if (pendingId) {
-      showToast("Tunggu jawabannya dulu ya…");
-      return;
-    }
-    setChat("");
-    setHintSeen(true);
-    const heard = gameRef.current?.say(text);
-    const npc = heard ? npcs.find((n) => n.id === heard.id) : undefined;
-    if (!npc) {
-      showToast(
-        npcs.length
-          ? "Belum ada yang dengar — samperin salah satu karyawan dulu, lalu bilang lagi ya."
-          : "Kantornya masih kosong. Tambah karyawan dulu dari menu Tim ya.",
-      );
-      return;
-    }
-    askEmployee(npc, text, true);
-  };
-
   const zoomAtClose = !snap || snap.officeZoom >= 0.999;
   const zoomAtFull = !snap || snap.officeZoom <= snap.officeZoomMin + 0.001;
   /* ----- The one main navigation ------------------------------------ */
@@ -1159,6 +1162,36 @@ export function App() {
       </button>
     );
   };
+  /** The same menu, folded: one icon per entry, its name on hover. */
+  const railItem = (id: NavId) => {
+    const item = NAV_ITEMS[id];
+    const active = activeNav === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        aria-label={item.aria}
+        aria-current={active ? "page" : undefined}
+        title={item.label}
+        onClick={() => goNav(id)}
+        className={`relative mx-auto grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-90 ${
+          id === "harness" ? "mt-3" : ""
+        } ${
+          active
+            ? "text-white"
+            : "text-[#2b2b2b] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)]"
+        }`}
+      >
+        {active && (
+          <span className="motion-pill absolute inset-0 rounded-full bg-[var(--ink)]" aria-hidden="true" />
+        )}
+        <span className="relative">
+          <Icon d={item.icon} size={19} />
+        </span>
+        {navBadgePill(id, "absolute -right-1 -top-1")}
+      </button>
+    );
+  };
   const bottomItem = (id: NavId) => {
     const item = NAV_ITEMS[id];
     const active = activeNav === id && !menuOpen;
@@ -1189,33 +1222,112 @@ export function App() {
 
   return (
     <MotionShellContext.Provider value={{ reduced: reducedMotion, panelLeaving }}>
-    <div className={`design-shell flex h-dvh w-full overflow-hidden ${uiHidden ? "" : "gap-2 p-2 md:gap-3 md:p-3 lg:gap-4 lg:p-4"}`}>
-      {/* The white dashboard sidebar: mexoffice itself, one generous
-          menu with a full black active pill, then the real harness
-          and chat status and clean view at the bottom. */}
-      <aside className={uiHidden ? "hidden" : `ui-sidebar hidden w-[196px] shrink-0 flex-col overflow-hidden p-3 md:flex lg:w-[248px] lg:p-4 ${uiLeaving ? "chrome-left-out" : uiEntering ? "chrome-left-in" : ""}`}>
-        <div className="flex shrink-0 items-center gap-3 px-2 pb-4 pt-2 lg:px-3">
-          <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[16px] bg-[var(--ink)] text-white">
-            <Icon d={ICONS.kantor} size={21} />
-            <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-[var(--gray-mid)]" aria-hidden="true" />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-[20px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)]">mexoffice</span>
-            <span className="mt-1 block text-[11px] font-semibold leading-none text-[var(--dim)]">kantor harness · v0.3.5</span>
-          </span>
-        </div>
+    <div className="design-shell flex h-dvh w-full gap-2 overflow-hidden p-2 pt-1.5 md:gap-3 md:p-3 md:pt-2 lg:gap-4 lg:p-4 lg:pt-2.5">
+      {/* The white dashboard sidebar, in the shape its owner left it:
+          full with labels, or folded to a slim icon rail. Hidden
+          outright, it is not rendered at all and the top bar carries
+          the one small button that brings it back. Clean view hides
+          this sidebar too — never the top bar. */}
+      {sidebarMode !== "sembunyi" && (
+      <aside
+        key={sidebarMode}
+        className={uiHidden ? "hidden" : `ui-sidebar hidden shrink-0 flex-col overflow-hidden md:flex ${
+          sidebarMode === "rel" ? "w-[76px] p-2.5" : "w-[212px] p-3 lg:w-[248px] lg:p-4"
+        } ${uiLeaving ? "chrome-left-out" : "chrome-left-in"}`}
+      >
+        {sidebarMode === "rel" ? (
+          <div className="flex shrink-0 flex-col items-center gap-2 pb-3 pt-1">
+            <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[16px] bg-[var(--ink)] text-white">
+              <Icon d={ICONS.kantor} size={21} />
+              <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-[var(--gray-mid)]" aria-hidden="true" />
+            </span>
+            <button
+              type="button"
+              onClick={() => changeSidebar("lipat")}
+              aria-label="Buka sidebar penuh"
+              title="Buka sidebar penuh"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#555555] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)] active:scale-90"
+            >
+              <Icon d={ICONS.panelKiri} size={17} />
+            </button>
+          </div>
+        ) : (
+          <div className="flex shrink-0 items-center gap-2 px-1 pb-4 pt-2 lg:gap-3 lg:px-2">
+            <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[16px] bg-[var(--ink)] text-white">
+              <Icon d={ICONS.kantor} size={21} />
+              <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-[var(--gray-mid)]" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[18px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] lg:text-[20px]">mexoffice</span>
+              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]"><span className="hidden lg:inline">kantor harness · </span>v0.3.6</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => changeSidebar("lipat")}
+              aria-label="Lipat sidebar jadi rel ikon"
+              title="Lipat sidebar jadi rel ikon"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#555555] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)] active:scale-90"
+            >
+              <Icon d={ICONS.panelKiri} size={17} />
+            </button>
+          </div>
+        )}
         <nav aria-label="Navigasi utama" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-0.5 py-1">
           {NAV_SECTIONS.map((section, index) => (
             <div key={section.label ?? "kantor"} className={index ? "mt-4" : ""}>
-              {section.label && (
+              {section.label && sidebarMode !== "rel" && (
                 <p className="px-4 pb-2 text-[11px] font-extrabold text-[var(--dim)]">
                   {section.label}
                 </p>
               )}
-              <div className="flex flex-col gap-1">{section.items.map(sidebarItem)}</div>
+              <div className="flex flex-col gap-1">
+                {section.items.map(sidebarMode === "rel" ? railItem : sidebarItem)}
+              </div>
             </div>
           ))}
         </nav>
+        {sidebarMode === "rel" ? (
+          <div className="mt-3 flex shrink-0 flex-col items-center gap-2 pb-1">
+            <p
+              role="status"
+              title={
+                pendingNpc
+                  ? `${pendingNpc.name} lagi mengetik`
+                  : runningTasks.length > 0
+                    ? `${runningTasks.length} tugas lagi jalan`
+                    : provider.configured
+                      ? provider.label
+                      : "Harness belum diatur"
+              }
+              className="grid h-6 w-6 place-items-center"
+            >
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${
+                  provider.configured ? "bg-[var(--ink)]" : "bg-white ring-2 ring-[var(--gray-mid)]"
+                } ${pendingNpc || runningTasks.length > 0 ? "status-pulse" : ""}`}
+                aria-hidden="true"
+              />
+            </p>
+            <button
+              type="button"
+              onClick={enterCleanView}
+              aria-label="Lihat kantor bersih"
+              title="Lihat kantor bersih (H)"
+              className="ui-button-black grid h-11 w-11 place-items-center rounded-full active:scale-90"
+            >
+              <Icon d={ICONS.mataTutup} size={17} />
+            </button>
+            <button
+              type="button"
+              onClick={() => changeSidebar("sembunyikan")}
+              aria-label="Sembunyikan sidebar"
+              title="Sembunyikan sidebar"
+              className="grid h-9 w-9 place-items-center rounded-full text-[#555555] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)] active:scale-90"
+            >
+              <Icon d={ICONS.lipatKiri} size={16} />
+            </button>
+          </div>
+        ) : (
         <section aria-label="Status harness dan chat" className="mt-3 shrink-0 rounded-[26px] bg-[var(--surface-soft)] p-4">
           <div className="flex items-center justify-between gap-2">
             <p className="ui-card-label">Status kantor</p>
@@ -1251,26 +1363,63 @@ export function App() {
               "Belum ada karyawan"
             )}
           </p>
-          <button
-            type="button"
-            onClick={enterCleanView}
-            aria-label="Lihat kantor bersih tanpa UI"
-            title="Lihat kantor bersih tanpa UI (H)"
-            className="ui-button-black mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-[0.98]"
-          >
-            <Icon d={ICONS.mataTutup} size={16} />
-            Bersih
-          </button>
+          <div className="mt-4 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={enterCleanView}
+              aria-label="Lihat kantor bersih"
+              title="Lihat kantor bersih (H)"
+              className="ui-button-black flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-[0.98]"
+            >
+              <Icon d={ICONS.mataTutup} size={16} />
+              Bersih
+            </button>
+            <button
+              type="button"
+              onClick={() => changeSidebar("sembunyikan")}
+              aria-label="Sembunyikan sidebar"
+              title="Sembunyikan sidebar"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white text-[#555555] hover:text-[var(--ink)] active:scale-90"
+            >
+              <Icon d={ICONS.lipatKiri} size={16} />
+            </button>
+          </div>
         </section>
+        )}
       </aside>
+      )}
 
-      <div className={`flex min-w-0 flex-1 flex-col ${uiHidden ? "" : "gap-2 md:gap-3"}`}>
-        {/* Dashboard title and real status pills; the office below
-            stays the stage, not a card competing with the chrome. */}
-        <header className={uiHidden ? "hidden" : `flex min-h-[68px] shrink-0 items-center gap-3 px-1 py-1 sm:min-h-[76px] lg:px-2 ${uiLeaving ? "chrome-top-out" : uiEntering ? "chrome-top-in" : ""}`}>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[22px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] sm:text-[28px]">{profile.officeName}</p>
-            <p className="mt-1.5 flex items-center gap-1.5 text-[11.5px] font-semibold leading-tight text-[var(--dim)] sm:text-[12.5px]">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 md:gap-2">
+        {/* The slim top bar, one line at the very top of the stage:
+            office name, real harness and visual status, room, clock.
+            It is never hidden — not when the sidebar is folded or
+            hidden, and not in clean view, where it carries the one
+            small button that brings the interface back. */}
+        <header className="flex min-h-11 shrink-0 items-center gap-2 px-0.5 lg:px-1">
+          {uiHidden ? (
+            <button
+              type="button"
+              onClick={() => setUiHidden(false)}
+              aria-label="Tampilkan UI lagi"
+              title="Tampilkan UI lagi (H atau Esc)"
+              className="motion-pop ui-shadow-soft grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-90"
+            >
+              <Icon d={ICONS.mata} size={17} />
+            </button>
+          ) : sidebarMode === "sembunyi" ? (
+            <button
+              type="button"
+              onClick={() => changeSidebar("tampilkan")}
+              aria-label="Tampilkan sidebar"
+              title="Tampilkan sidebar"
+              className="motion-pop ui-shadow-soft hidden h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-90 md:grid"
+            >
+              <Icon d={ICONS.panelKiri} size={17} />
+            </button>
+          ) : null}
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <p className="truncate text-[17px] font-extrabold leading-none tracking-[-0.04em] text-[var(--ink)] sm:text-[18px]">{profile.officeName}</p>
+            <p className="hidden min-w-0 items-center gap-1.5 text-[11.5px] font-semibold leading-none text-[var(--dim)] min-[520px]:flex">
               <span
                 key={provider.configured ? "siap" : "belum"}
                 className={`motion-pop h-2 w-2 shrink-0 rounded-full ${provider.configured ? "bg-[var(--ink)]" : "bg-white ring-2 ring-[var(--gray-mid)]"}`}
@@ -1279,40 +1428,44 @@ export function App() {
               <span className="truncate">
                 {provider.configured ? `Harness ${provider.label}` : "Harness belum diatur"}
               </span>
-              <span className="shrink-0">· Visual {VISUAL_LABEL[visualQuality]}</span>
+              <span className="hidden shrink-0 lg:inline">· Visual {VISUAL_LABEL[visualQuality]}</span>
             </p>
           </div>
-          <p className="ui-shadow-soft hidden min-w-0 items-center gap-2 rounded-full bg-white px-4 py-2.5 text-[12.5px] font-bold text-[var(--dim)] xl:flex">
-            <span className="shrink-0 text-[var(--ink)]"><Icon d={ICONS.pin} size={15} /></span>
+          <p className="ui-shadow-soft hidden min-w-0 items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[11.5px] font-bold leading-none text-[var(--dim)] xl:flex">
+            <span className="shrink-0 text-[var(--ink)]"><Icon d={ICONS.pin} size={13} /></span>
             <span className="max-w-[180px] truncate text-[var(--ink)]">{snap?.room ?? "Atrium"}</span>
             <span className="shrink-0">· {npcs.length + 1} orang di kantor</span>
           </p>
-          <button
-            type="button"
-            onClick={enterCleanView}
-            aria-label="Lihat kantor bersih tanpa UI"
-            title="Lihat kantor bersih tanpa UI (H)"
-            className="ui-shadow-soft grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-95 md:hidden"
-          >
-            <Icon d={ICONS.mataTutup} size={18} />
-          </button>
+          {!uiHidden && (
+            <button
+              type="button"
+              onClick={enterCleanView}
+              aria-label="Lihat kantor bersih"
+              title="Lihat kantor bersih (H)"
+              className={`ui-shadow-soft grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-95 ${
+                sidebarMode === "sembunyi" ? "" : "md:hidden"
+              }`}
+            >
+              <Icon d={ICONS.mataTutup} size={16} />
+            </button>
+          )}
           <button
             type="button"
             onClick={tapClock}
             aria-label={`Jam kantor ${clock}, ${dayPhaseLabel(shownHour).toLowerCase()}`}
-            className="ui-shadow-soft shrink-0 rounded-full bg-white px-4 py-2.5 text-right active:scale-[0.98]"
+            className="ui-shadow-soft flex h-9 shrink-0 items-center gap-2 rounded-full bg-white px-3.5 active:scale-[0.98]"
           >
-            <p className="font-game text-[15px] font-extrabold leading-tight text-[var(--ink)]">{clock}</p>
-            <p className="mt-0.5 text-[10.5px] font-semibold leading-tight text-[var(--dim)]">
+            <span className="font-game text-[13.5px] font-extrabold leading-none text-[var(--ink)]">{clock}</span>
+            <span className="text-[10.5px] font-semibold leading-none text-[var(--dim)]">
               <span className="hidden sm:inline">{day} · </span>
               {dayPhaseLabel(shownHour)}
               {forcedHour !== null && <span className="font-extrabold text-[var(--ink)]"> · debug</span>}
-            </p>
+            </span>
           </button>
         </header>
 
         {/* The office stage: the canvas, and only what belongs to it */}
-        <main className={`relative min-h-0 flex-1 overflow-hidden bg-[#333333] ${uiHidden ? "" : "ui-stage rounded-[28px] md:rounded-[34px]"} ${uiLeaving ? "stage-ui-leaving" : ""}`}>
+        <main className={`ui-stage relative min-h-0 flex-1 overflow-hidden rounded-[28px] bg-[#333333] md:rounded-[34px] ${uiLeaving ? "stage-ui-leaving" : ""}`}>
         <canvas
           ref={canvasRef}
           className="absolute inset-0 block h-full w-full touch-none"
@@ -1473,7 +1626,7 @@ export function App() {
             type="button"
             aria-label="Ke karakterku"
             onClick={() => gameRef.current?.returnCameraToPlayer()}
-            className={`${cameraPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-button-black ui-shadow-card absolute bottom-20 left-3 z-20 flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-extrabold active:scale-95 sm:left-4`}
+            className={`${cameraPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-button-black ui-shadow-card absolute bottom-3 left-3 z-20 sm:bottom-4 flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-extrabold active:scale-95 sm:left-4`}
           >
             <Icon d={ICONS.kamera} size={16} />
             Ke karakterku
@@ -1484,7 +1637,7 @@ export function App() {
           <button
             type="button"
             onClick={() => { setHintSeen(true); gameRef.current?.interact(); }}
-            className={`${nearbyPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-button-black ui-shadow-card absolute bottom-24 left-1/2 z-20 min-h-12 -translate-x-1/2 whitespace-nowrap rounded-full px-5 py-3 text-[15px] font-extrabold active:scale-95`}
+            className={`${nearbyPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-button-black ui-shadow-card absolute bottom-[68px] left-1/2 z-20 min-h-12 -translate-x-1/2 whitespace-nowrap rounded-full px-5 py-3 text-[15px] font-extrabold active:scale-95`}
           >
             {nearbyPresence.value.label}
           </button>
@@ -1623,63 +1776,41 @@ export function App() {
             </form>
           </div>
         )}
-        {/* Say something — the nearest employee answers. The emotes
-            live in this one composer, not down the side of the office. */}
-        {composerPresence.value && (
-          <div className={`${composerPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-2 bottom-2 z-20 mx-auto flex max-w-2xl items-center gap-1 rounded-full bg-white p-1.5 text-[var(--ink)] sm:inset-x-4 sm:bottom-4`}>
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                aria-label="Emote"
-                aria-expanded={emotesOpen}
-                onClick={() => setEmotesOpen((open) => !open)}
-                className={`grid h-11 w-11 place-items-center rounded-full active:scale-90 ${
-                  emotesOpen ? "bg-[var(--ink)] text-white" : "text-[#555555] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)]"
-                }`}
-              >
-                <Icon d={ICONS.emote} size={21} />
-              </button>
-              {emotesPresence.value && (
-                <div className={`${emotesPresence.leaving ? "motion-pop-out pointer-events-none" : "motion-pop"} ui-shadow-card absolute bottom-[calc(100%+10px)] left-0 flex gap-0.5 rounded-full bg-white p-1.5`}>
-                  {EMOTES.map((e) => (
-                    <button
-                      key={e.symbol}
-                      type="button"
-                      aria-label={e.label}
-                      onClick={() => {
-                        setEmotesOpen(false);
-                        gameRef.current?.emote(e.symbol);
-                      }}
-                      className="grid h-11 w-11 place-items-center rounded-full text-[19px] hover:bg-[var(--surface-soft)] active:scale-90"
-                    >
-                      {e.symbol}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <form
-              className="flex min-w-0 flex-1 items-center gap-1.5"
-              onSubmit={(event) => {
-                event.preventDefault();
-                setEmotesOpen(false);
-                sendChat();
-              }}
+        {/* No chat column across the bottom of the office (v0.3.6):
+            chat gets its own menu next, and talking to somebody is
+            still one click on them. The emotes keep one small button
+            in the corner of the stage. */}
+        {emotePresence.value && (
+          <div className={`${emotePresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} absolute bottom-3 right-3 z-20 sm:bottom-4 sm:right-4`}>
+            <button
+              type="button"
+              aria-label="Emote"
+              aria-expanded={emotesOpen}
+              onClick={() => setEmotesOpen((open) => !open)}
+              className={`ui-shadow-card grid h-11 w-11 place-items-center rounded-full active:scale-90 ${
+                emotesOpen ? "bg-[var(--ink)] text-white" : "bg-white text-[#555555] hover:text-[var(--ink)]"
+              }`}
             >
-              <input
-                maxLength={LIMITS.chat} required
-                aria-label="Bilang sesuatu ke kantor"
-                value={chat}
-                onChange={(event) => setChat(event.target.value)}
-                placeholder={pendingId ? "Lagi dijawab…" : "Bilang sesuatu, yang terdekat jawab…"}
-                className="min-h-11 min-w-0 flex-1 bg-transparent px-2 py-2.5 text-[15px] font-semibold text-[var(--ink)] outline-none placeholder:font-semibold placeholder:text-[var(--dim)]"
-              />
-              {pendingId && <TypingDots className="shrink-0 text-[var(--ink)]" />}
-              <button type="submit" aria-label="Kirim ucapan" className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-extrabold active:scale-95">
-                <Icon d={ICONS.kirim} size={15} />
-                <span className="hidden sm:inline">Bilang</span>
-              </button>
-            </form>
+              <Icon d={ICONS.emote} size={21} />
+            </button>
+            {emotesPresence.value && (
+              <div className={`${emotesPresence.leaving ? "motion-pop-out pointer-events-none" : "motion-pop"} ui-shadow-card absolute bottom-[calc(100%+10px)] right-0 flex gap-0.5 rounded-full bg-white p-1.5`}>
+                {EMOTES.map((e) => (
+                  <button
+                    key={e.symbol}
+                    type="button"
+                    aria-label={e.label}
+                    onClick={() => {
+                      setEmotesOpen(false);
+                      gameRef.current?.emote(e.symbol);
+                    }}
+                    className="grid h-11 w-11 place-items-center rounded-full text-[19px] hover:bg-[var(--surface-soft)] active:scale-90"
+                  >
+                    {e.symbol}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
           {shownSession && (
@@ -2237,24 +2368,10 @@ export function App() {
                 className="ui-button-black mt-3 flex min-h-[54px] w-full items-center justify-center gap-2 rounded-full px-3.5 py-3 text-[14px] font-extrabold active:scale-[0.98]"
               >
                 <Icon d={ICONS.mataTutup} size={18} />
-                Lihat kantor bersih tanpa UI
+                Lihat kantor bersih
               </button>
             </section>
           </div>
-        )}
-
-        {/* Clean view leaves one small button; permission cards still
-            render below it in the tree and above it on screen. */}
-        {uiHidden && (
-          <button
-            type="button"
-            onClick={() => setUiHidden(false)}
-            aria-label="Tampilkan UI lagi"
-            title="Tampilkan UI lagi (H atau Esc)"
-            className="motion-pop ui-shadow-card absolute bottom-safe-offset-3 right-3 z-30 grid h-11 w-11 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-90"
-          >
-            <Icon d={ICONS.mata} size={19} />
-          </button>
         )}
 
         {/* A permission card outranks every panel and sheet, clean view included */}
