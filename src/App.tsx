@@ -1207,11 +1207,11 @@ export function App() {
         aria-label={item.aria}
         aria-current={active ? "page" : undefined}
         onClick={() => goNav(id)}
-        className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 rounded-[22px] px-1 py-2 active:scale-95 ${
+        className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 rounded-full px-1 py-2 active:scale-95 ${
           active ? "text-white" : "text-[#555555]"
         }`}
       >
-        {active && <span className="motion-indicator absolute inset-0 rounded-[22px] bg-[var(--ink)]" aria-hidden="true" />}
+        {active && <span className="motion-indicator absolute inset-0 rounded-full bg-[var(--ink)]" aria-hidden="true" />}
         <span className="relative"><Icon d={item.icon} size={21} /></span>
         <span className="relative text-[10.5px] font-extrabold leading-none">{item.label}</span>
         {navBadgePill(id, "absolute left-[calc(50%+7px)] top-1.5")}
@@ -1227,21 +1227,22 @@ export function App() {
 
   return (
     <MotionShellContext.Provider value={{ reduced: reducedMotion, panelLeaving }}>
-    <div className="design-shell flex h-dvh w-full overflow-hidden bg-[#333333]">
-      {/* The left sidebar (v0.3.7): a capsule inside a capsule, stuck
-          to the left edge of the screen and separate from the top bar.
-          The black capsule behind is a half capsule — flat at the
-          screen edge, round towards the office — and the white capsule
-          in front is a full capsule holding the menu, in the shape its
-          owner left it: full with labels, or folded to an icon rail.
-          Hidden outright, it is not rendered at all, the top bar runs
-          on to the left edge, and one small button brings it back.
-          Clean view hides this sidebar too — never the top bar. There
-          is no frame around the office: it fills the rest. */}
+    <div className="design-shell flex h-dvh w-full overflow-hidden">
+      {/* The left sidebar (v0.3.8): a true capsule inside a capsule,
+          stuck to the left edge of the screen and separate from the
+          top bar. The black half capsule behind is flat at the screen
+          edge and round towards the office. The white full capsule in
+          front holds the menu and is inset uniformly, with concentric
+          arcs where both layers curve. In the 100px icon rail the
+          layers are 100px and 76px wide, with radii of exactly half
+          those widths. Hidden outright, the sidebar is not rendered,
+          the top bar runs on to the left edge, and one small button
+          brings it back. Clean view hides this sidebar too, never the
+          top bar. There is no frame around the office. */}
       {sidebarMode !== "sembunyi" && (
       <aside
         key={sidebarMode}
-        className={uiHidden ? "hidden" : `ui-capsule-back hidden shrink-0 p-3 md:block ${
+        className={uiHidden ? "hidden" : `ui-capsule-back hidden shrink-0 md:block ${
           sidebarMode === "rel" ? "w-[100px]" : "w-[236px] lg:w-[272px]"
         } ${uiLeaving ? "chrome-left-out" : "chrome-left-in"}`}
       >
@@ -1252,7 +1253,6 @@ export function App() {
           <div className="flex shrink-0 flex-col items-center gap-2 pb-3 pt-1">
             <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[16px] bg-[var(--ink)] text-white">
               <Icon d={ICONS.kantor} size={21} />
-              <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-[var(--gray-mid)]" aria-hidden="true" />
             </span>
             <button
               type="button"
@@ -1268,11 +1268,10 @@ export function App() {
           <div className="flex shrink-0 items-center gap-2 px-1 pb-4 pt-2 lg:gap-3 lg:px-2">
             <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[16px] bg-[var(--ink)] text-white">
               <Icon d={ICONS.kantor} size={21} />
-              <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-[var(--gray-mid)]" aria-hidden="true" />
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[18px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] lg:text-[20px]">mexoffice</span>
-              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]"><span className="hidden lg:inline">kantor harness · </span>v0.3.7</span>
+              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]"><span className="hidden lg:inline">kantor harness · </span>v0.3.8</span>
             </span>
             <button
               type="button"
@@ -1346,7 +1345,7 @@ export function App() {
             </button>
           </div>
         ) : (
-        <section aria-label="Status harness dan chat" className="mt-3 shrink-0 rounded-[26px] bg-[var(--surface-soft)] p-4">
+        <section aria-label="Status harness dan chat" className="mt-3 shrink-0 rounded-[20px] bg-[var(--surface-soft)] p-4">
           <div className="flex items-center justify-between gap-2">
             <p className="ui-card-label">Status kantor</p>
             <span className={`ui-pill ${provider.configured ? "ui-pill-black" : "ui-pill-outline"}`}>
@@ -1412,15 +1411,19 @@ export function App() {
           the office filling the rest to every screen edge. When the
           sidebar is hidden this column starts at the left edge, so the
           top bar extends left with it. */}
-      <div className="flex min-w-0 flex-1 flex-col bg-[#333333]">
-        {/* The top bar (v0.3.7): its own half capsule, flat against the
-            top edge of the screen and round towards the office, separate
-            from the sidebar capsule. One line: office name, real harness
-            and visual status, room, clock. It is never hidden — not when
-            the sidebar is folded or hidden (then it extends left to the
-            screen edge), and not in clean view, where it carries the one
-            small button that brings the interface back. */}
-        <header className="ui-top-capsule relative z-30 flex min-h-14 shrink-0 items-center gap-2 px-4 lg:px-6">
+      <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
+        {/* The top bar (v0.3.8): a fixed height half capsule, flat
+            against the top edge of the screen and round towards the
+            office. A 12px light gap separates it from a visible wide
+            screen sidebar, matching the sidebar inset. The dark office
+            background begins only in main below, so neither lower arc
+            has a dark wedge behind it. One line: office name, real
+            harness and visual status, room, clock. It is never hidden.
+            When the sidebar is hidden or clean view removes it, the gap
+            disappears and this same capsule extends to the left edge. */}
+        <header className={`ui-top-capsule relative z-30 flex shrink-0 items-center gap-2 px-4 lg:px-6 ${
+          !uiHidden && sidebarMode !== "sembunyi" ? "md:ml-3" : ""
+        }`}>
           {uiHidden ? (
             <button
               type="button"
@@ -1509,8 +1512,7 @@ export function App() {
           >
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <span className="ui-pill ui-pill-white">Mulai di sini</span>
-                <h2 className="mt-3 text-[24px] font-extrabold leading-[1.02] tracking-[-0.04em]">
+                <h2 className="text-[24px] font-extrabold leading-[1.02] tracking-[-0.04em]">
                   {employees.length === 0 ? "Kantormu masih kosong" : "Harness belum diatur"}
                 </h2>
               </div>
@@ -1526,7 +1528,7 @@ export function App() {
             <p className="mt-2 text-[13.5px] font-semibold leading-snug text-[#c9c9c9]">
               Ruangan sudah siap. Kamu yang memilih karyawan, memberi nama, dan menulis jobdesk-nya sesuai pekerjaanmu.
             </p>
-            <ul className="mt-4 grid gap-2 rounded-[22px] bg-white/10 p-3.5 text-[13px] font-bold leading-snug">
+            <ul className="mt-4 grid gap-2 rounded-[20px] bg-white/10 p-3.5 text-[13px] font-bold leading-snug">
               <li className="flex gap-2">
                 <span aria-hidden="true">{provider.configured ? "✓" : "1."}</span>
                 <span>{provider.configured ? `${provider.label} jadi harness utama` : "Pilih harness utama: API, CLI lokal, atau harness eksternal"}</span>
@@ -1698,7 +1700,7 @@ export function App() {
         )}
 
         {shownDialogue && (
-          <div className={`${dialoguePresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-[32px] bg-white p-4 text-[var(--ink)] sm:bottom-4 sm:p-5`}>
+          <div className={`${dialoguePresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-[24px] bg-white p-4 text-[var(--ink)] sm:bottom-4 sm:p-5`}>
             <div className="flex items-center gap-3">
               <Avatar look={shownDialogue.npc.look} bg={avatarBg(shownDialogue.npc.id)} className="h-16 w-14 shrink-0 rounded-[20px]" />
               <div className="min-w-0 flex-1">
@@ -1730,15 +1732,15 @@ export function App() {
                   key={i}
                   className={
                     turn.role === "user"
-                      ? "motion-rise ml-auto w-fit max-w-[86%] rounded-[22px] rounded-br-md bg-[var(--ink)] px-4 py-2.5 text-[14.5px] leading-snug text-white"
-                      : "motion-rise w-fit max-w-[86%] rounded-[22px] rounded-bl-md bg-[var(--surface-soft)] px-4 py-2.5 text-[14.5px] leading-snug"
+                      ? "motion-rise ml-auto w-fit max-w-[86%] rounded-[20px] rounded-br-md bg-[var(--ink)] px-4 py-2.5 text-[14.5px] leading-snug text-white"
+                      : "motion-rise w-fit max-w-[86%] rounded-[20px] rounded-bl-md bg-[var(--surface-soft)] px-4 py-2.5 text-[14.5px] leading-snug"
                   }
                 >
                   {turn.text}
                 </p>
               ))}
               {pendingId === shownDialogue.npc.id && (
-                <p role="status" aria-label={`${shownDialogue.npc.name} lagi ngetik`} className="motion-rise w-fit rounded-[22px] rounded-bl-md bg-[var(--surface-soft)] px-4 py-3 text-[var(--dim)]">
+                <p role="status" aria-label={`${shownDialogue.npc.name} lagi ngetik`} className="motion-rise w-fit rounded-[20px] rounded-bl-md bg-[var(--surface-soft)] px-4 py-3 text-[var(--dim)]">
                   <TypingDots />
                 </p>
               )}
@@ -1919,7 +1921,7 @@ export function App() {
                 Tambah karyawan
               </button>
               {employees.length >= MAX_EMPLOYEES && (
-                <p className="mt-3 rounded-[18px] bg-[var(--chip)] px-3.5 py-2.5 text-[12.5px] font-bold leading-snug">
+                <p className="mt-3 rounded-[16px] bg-[var(--chip)] px-3.5 py-2.5 text-[12.5px] font-bold leading-snug">
                   Kantor ini menampung maksimal 8 karyawan, sesuai kursi ruang rapat.
                 </p>
               )}
@@ -1993,7 +1995,7 @@ export function App() {
           </section>
 
           <div className="ui-card-black mt-3 flex gap-4 p-4">
-            <Avatar look={profile} bg={avatarBg("player")} className="h-24 w-20 shrink-0 rounded-[22px]" />
+            <Avatar look={profile} bg={avatarBg("player")} className="h-24 w-20 shrink-0 rounded-[20px]" />
             <div className="min-w-0 flex-1 py-1">
               <p className="text-[17px] font-extrabold tracking-[-0.025em]">{profile.displayName} <span className="ui-pill ui-pill-white ml-1 align-middle">kamu</span></p>
               <p className="mt-1 text-[13px] font-semibold text-[#bdbdbd]">{snap?.playerActivity ?? "Di kantor"}{profile.status ? ` · “${profile.status}”` : ""}</p>
@@ -2070,7 +2072,7 @@ export function App() {
                     );
                   })()}
                   {deletingEmployeeId === npc.id ? (
-                    <div className="mt-3 rounded-[22px] bg-[var(--surface-soft)] p-3.5 ring-1 ring-[var(--ink)]">
+                    <div className="mt-3 rounded-[20px] bg-[var(--surface-soft)] p-3.5 ring-1 ring-[var(--ink)]">
                       <p className="text-[12.5px] font-semibold leading-snug text-[var(--text)]">
                         Hapus {npc.name} dari kantor? Tugas dan notulen lamanya tetap ada.
                       </p>
@@ -2353,7 +2355,7 @@ export function App() {
             />
             <section
               aria-label="Menu lain"
-              className={`${menuPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 rounded-[32px] bg-white p-4 text-[var(--ink)]`}
+              className={`${menuPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 rounded-[24px] bg-white p-4 text-[var(--ink)]`}
             >
               <div className="flex items-center justify-between px-1.5 pb-2">
                 <h2 className="text-[20px] font-extrabold tracking-[-0.035em]">Menu</h2>
@@ -2413,7 +2415,7 @@ export function App() {
         {/* Phone bottom bar: the daily four plus Menu */}
         <nav
           aria-label="Navigasi utama"
-          className={uiHidden ? "hidden" : `ui-shadow-card mx-2 mb-2 mt-2 flex shrink-0 items-stretch gap-1 rounded-[28px] bg-white p-1.5 pb-safe-offset-2 md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
+          className={uiHidden ? "hidden" : `ui-mobile-capsule ui-shadow-card mx-2 mb-2 mt-2 flex shrink-0 items-stretch gap-1 p-1.5 pb-safe-offset-2 md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
         >
           {MOBILE_PRIMARY_ITEMS.map(bottomItem)}
           <button
@@ -2425,12 +2427,12 @@ export function App() {
               setEmotesOpen(false);
               setMenuOpen((open) => !open);
             }}
-            className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 rounded-[22px] px-1 py-2 active:scale-95 ${
+            className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 rounded-full px-1 py-2 active:scale-95 ${
               menuOpen || MOBILE_MENU_ITEMS.includes(activeNav) ? "text-white" : "text-[#555555]"
             }`}
           >
             {(menuOpen || MOBILE_MENU_ITEMS.includes(activeNav)) && (
-              <span className="motion-indicator absolute inset-0 rounded-[22px] bg-[var(--ink)]" aria-hidden="true" />
+              <span className="motion-indicator absolute inset-0 rounded-full bg-[var(--ink)]" aria-hidden="true" />
             )}
             <span className="relative"><Icon d={ICONS.menu} size={21} /></span>
             <span className="relative text-[10.5px] font-extrabold leading-none">Menu</span>
@@ -2507,7 +2509,7 @@ function VisualSettingsPanel({
             aria-label={`Animasi UI ${option.label}`}
             aria-pressed={motion === option.id}
             onClick={() => onMotionChange(option.id)}
-            className={`rounded-[26px] border-2 px-5 py-4 text-left active:scale-[0.99] ${
+            className={`rounded-[20px] border-2 px-5 py-4 text-left active:scale-[0.99] ${
               motion === option.id
                 ? "ui-shadow-soft border-[var(--ink)] bg-white"
                 : "border-transparent bg-[var(--chip)]"
@@ -2540,7 +2542,7 @@ function VisualSettingsPanel({
             aria-label={`Kualitas visual ${option.label}`}
             aria-pressed={value === option.id}
             onClick={() => onChange(option.id)}
-            className={`rounded-[26px] border-2 px-5 py-4 text-left active:scale-[0.99] ${
+            className={`rounded-[20px] border-2 px-5 py-4 text-left active:scale-[0.99] ${
               value === option.id
                 ? "border-[var(--ink)] bg-white ui-shadow-soft"
                 : "border-transparent bg-[var(--chip)]"
@@ -2749,7 +2751,7 @@ function RoomInteriorView({
       )}
 
       {!failed && (
-        <div className="chrome-bottom-in ui-shadow-card absolute inset-x-3 bottom-3 z-10 mx-auto max-w-2xl rounded-[28px] bg-white px-3.5 py-3 text-[var(--ink)] sm:bottom-4">
+        <div className="chrome-bottom-in ui-shadow-card absolute inset-x-3 bottom-3 z-10 mx-auto max-w-2xl rounded-[24px] bg-white px-3.5 py-3 text-[var(--ink)] sm:bottom-4">
           <p className="truncate px-1 text-[12.5px] font-semibold leading-snug text-[var(--dim)]" role="status">
             {people.length ? (
               <>
@@ -2823,7 +2825,7 @@ function RoomInfoPanel({
   return (
     <section
       aria-label={`Info ${zone.name}`}
-      className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 max-h-[48dvh] overflow-y-auto rounded-[32px] bg-white p-5 text-[var(--ink)] md:inset-x-auto md:bottom-auto md:right-4 md:top-4 md:max-h-[calc(100%-32px)] md:w-[348px]`}
+      className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 max-h-[48dvh] overflow-y-auto rounded-[24px] bg-white p-5 text-[var(--ink)] md:inset-x-auto md:bottom-auto md:right-4 md:top-4 md:max-h-[calc(100%-32px)] md:w-[348px]`}
     >
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
@@ -2982,7 +2984,7 @@ function Sheet({
       <div className="absolute inset-0 z-40" role="region" aria-label={title}>
         <div className={`${panelLeaving ? "page-out pointer-events-none" : "page-in"} ui-page absolute inset-0 flex flex-col overflow-hidden`}>
           <div className="mx-auto flex w-full max-w-[880px] shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-6 sm:px-8 sm:pt-8">
-            <h2 className="min-w-0 truncate text-[30px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] sm:text-[36px]">{title}</h2>
+            <h2 className="min-w-0 truncate text-[32px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] sm:text-[36px]">{title}</h2>
             <button type="button" aria-label={`Kembali ke kantor dari ${title.toLowerCase()}`} onClick={onClose} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13.5px] font-extrabold active:scale-95">
               <Icon d={ICONS.kembali} size={15} />
               Kantor
@@ -2998,7 +3000,7 @@ function Sheet({
   return (
     <div className="absolute inset-0 z-40" role="dialog" aria-label={title}>
       <button type="button" aria-label="Tutup panel" onClick={onClose} className={`${panelLeaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/10 sm:bg-transparent`} />
-      <div className={`${panelLeaving ? "panel-out pointer-events-none" : "panel-in"} ui-panel absolute inset-x-2 bottom-2 top-16 flex flex-col overflow-hidden rounded-[30px] sm:inset-x-auto sm:bottom-3 sm:right-3 sm:top-3 sm:w-[min(540px,calc(100%-24px))] sm:rounded-[34px]`}>
+      <div className={`${panelLeaving ? "panel-out pointer-events-none" : "panel-in"} ui-panel absolute inset-x-2 bottom-2 top-16 flex flex-col overflow-hidden sm:inset-x-auto sm:bottom-3 sm:right-3 sm:top-3 sm:w-[min(540px,calc(100%-24px))]`}>
         <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-5 sm:px-6 sm:pt-6">
           <h2 className="min-w-0 truncate text-[26px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)]">{title}</h2>
           <button type="button" aria-label={`Tutup ${title.toLowerCase()}`} onClick={onClose} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13.5px] font-extrabold active:scale-95">
@@ -3059,7 +3061,7 @@ function ApprovalCards({
         key={card.id}
         role="alertdialog"
         aria-label={`Kartu izin: ${card.employeeName} mau ${card.title.toLowerCase()}`}
-        className={`${presence.leaving ? "sheet-down pointer-events-none" : "approval-in"} ui-shadow-card rounded-[32px] bg-[var(--ink)] p-5 text-white ${
+        className={`${presence.leaving ? "sheet-down pointer-events-none" : "approval-in"} ui-shadow-card rounded-[24px] bg-[var(--ink)] p-5 text-white ${
           critical ? "border-4 border-white" : "border border-white/20"
         }`}
       >
@@ -3078,7 +3080,7 @@ function ApprovalCards({
           {card.employeeName} mau: {card.title}
         </h2>
         {card.criticalReason && (
-          <p className="mt-2.5 rounded-[18px] bg-white px-3.5 py-2.5 text-[13px] font-extrabold leading-snug text-[var(--ink)]">
+          <p className="mt-2.5 rounded-[16px] bg-white px-3.5 py-2.5 text-[13px] font-extrabold leading-snug text-[var(--ink)]">
             Kenapa berbahaya: {card.criticalReason}.
           </p>
         )}
@@ -3092,7 +3094,7 @@ function ApprovalCards({
           {card.employeeName} berhenti dan menunggu jawabanmu. Belum ada yang dijalankan.
         </p>
         {error && (
-          <p role="alert" className="motion-rise mt-2.5 rounded-[18px] bg-white px-3.5 py-2.5 text-[13px] font-extrabold text-[var(--ink)]">{error}</p>
+          <p role="alert" className="motion-rise mt-2.5 rounded-[16px] bg-white px-3.5 py-2.5 text-[13px] font-extrabold text-[var(--ink)]">{error}</p>
         )}
         <div className="mt-3 flex gap-2">
           <button
@@ -3339,7 +3341,7 @@ function TasksBoard({
                   aria-label={`Pilih ${n.name}, ${n.role}${busy ? ", lagi kerja" : ""}`}
                   aria-pressed={npc.id === n.id}
                   onClick={() => { onSelect(n.id); setError(""); }}
-                  className={`relative rounded-[22px] border-2 px-1 py-2 text-center active:scale-95 ${
+                  className={`relative rounded-[20px] border-2 px-1 py-2 text-center active:scale-95 ${
                     npc.id === n.id
                       ? "border-[var(--ink)] bg-white ui-shadow-soft"
                       : "border-transparent bg-[var(--chip)]"
@@ -3607,7 +3609,7 @@ function MeetingCard({
   const speaker = turn ? employees.find((n) => n.id === turn.npcId) : undefined;
   const total = session.meeting?.discussion.length ?? 0;
   return (
-    <div className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-[32px] bg-white p-5 text-[var(--ink)] sm:bottom-4`}>
+    <div className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-[24px] bg-white p-5 text-[var(--ink)] sm:bottom-4`}>
       <p className="ui-pill ui-pill-black">
         <span className="h-2 w-2 shrink-0 status-pulse rounded-full bg-white" />
         Rapat tim · ruang rapat
@@ -4338,7 +4340,7 @@ function EmployeeEditor({
               aria-label={`Pilih ${character.label}`}
               aria-pressed={libraryId === character.id}
               onClick={() => setLibraryId(character.id)}
-              className={`rounded-[22px] border-2 px-1 py-2 text-center active:scale-95 ${
+              className={`rounded-[20px] border-2 px-1 py-2 text-center active:scale-95 ${
                 libraryId === character.id
                   ? "border-[var(--ink)] bg-white ui-shadow-soft"
                   : "border-transparent bg-[var(--chip)]"
@@ -4356,10 +4358,10 @@ function EmployeeEditor({
               <Avatar
                 look={{ ...GENERIC_LOOK, imageUrl: imageDataUrl }}
                 bg="#eeeeee"
-                className="h-32 w-28 shrink-0 rounded-[26px]"
+                className="h-32 w-28 shrink-0 rounded-[20px]"
               />
             ) : (
-              <div className="grid h-32 w-28 shrink-0 place-items-center rounded-[26px] bg-[var(--chip)] text-[var(--dim)]" aria-hidden="true"><Icon d={ICONS.karakter} size={34} /></div>
+              <div className="grid h-32 w-28 shrink-0 place-items-center rounded-[20px] bg-[var(--chip)] text-[var(--dim)]" aria-hidden="true"><Icon d={ICONS.karakter} size={34} /></div>
             )}
             <div className="min-w-[190px] flex-1">
               <p className="font-bold text-[var(--text)]">Gambar karakter sendiri</p>
@@ -4503,7 +4505,7 @@ function EmployeeEditor({
           {skills.map((skill) => (
             <label
               key={skill.id}
-              className={`flex cursor-pointer items-start gap-2.5 rounded-[22px] border-2 px-3.5 py-2.5 ${
+              className={`flex cursor-pointer items-start gap-2.5 rounded-[20px] border-2 px-3.5 py-2.5 ${
                 skillIds.includes(skill.id)
                   ? "border-[var(--ink)] bg-white"
                   : "border-transparent bg-[var(--chip)]"
@@ -4562,7 +4564,7 @@ function EmployeeEditor({
                     {server.tools.map((tool) => (
                       <label
                         key={tool.key}
-                        className={`flex cursor-pointer items-start gap-2.5 rounded-[22px] border-2 px-3.5 py-2.5 ${
+                        className={`flex cursor-pointer items-start gap-2.5 rounded-[20px] border-2 px-3.5 py-2.5 ${
                           mcpTools.includes(tool.key)
                             ? "border-[var(--ink)] bg-white"
                             : "border-transparent bg-[var(--chip)]"
@@ -4865,7 +4867,7 @@ function HarnessSettingsPanel({
                     setNotice("");
                     setError("");
                   }}
-                  className={`relative min-h-[68px] rounded-[22px] border-2 px-3.5 py-3 text-left active:scale-95 ${
+                  className={`relative min-h-[68px] rounded-[20px] border-2 px-3.5 py-3 text-left active:scale-95 ${
                     selected === brain.id
                       ? "border-[var(--ink)] bg-white ui-shadow-soft"
                       : "border-transparent bg-[var(--chip)]"
@@ -5070,7 +5072,7 @@ function HarnessSettingsPanel({
               aria-label={`Mode izin ${option.label}`}
               aria-pressed={form.permissionMode === option.id}
               onClick={() => setForm({ ...form, permissionMode: option.id })}
-              className={`rounded-[22px] border-2 px-3.5 py-2.5 text-left active:scale-[0.99] ${
+              className={`rounded-[20px] border-2 px-3.5 py-2.5 text-left active:scale-[0.99] ${
                 form.permissionMode === option.id
                   ? "border-[var(--ink)] bg-white ui-shadow-soft"
                   : "border-transparent bg-[var(--chip)]"
@@ -5365,7 +5367,7 @@ function AbilitiesPanel({
                   : `${server.url}${server.hasToken ? " · token tersimpan lokal" : ""}${server.headerKeys.length ? ` · header: ${server.headerKeys.join(", ")}` : ""}`}
               </p>
               {server.lastError && (
-                <p className="mt-1.5 rounded-[18px] bg-white px-3.5 py-2.5 ring-1 ring-[var(--ink)] text-[12.5px] font-semibold leading-snug text-[var(--text)]">
+                <p className="mt-1.5 rounded-[16px] bg-white px-3.5 py-2.5 ring-1 ring-[var(--ink)] text-[12.5px] font-semibold leading-snug text-[var(--text)]">
                   Belum terhubung: {server.lastError}
                 </p>
               )}
@@ -5374,7 +5376,7 @@ function AbilitiesPanel({
                   {server.tools.map((tool) => {
                     const users = usersOf(tool.key);
                     return (
-                      <li key={tool.key} className="rounded-[18px] bg-white px-3.5 py-2.5">
+                      <li key={tool.key} className="rounded-[16px] bg-white px-3.5 py-2.5">
                         <p className="flex flex-wrap items-center gap-1.5">
                           <span className="font-game text-[12.5px] font-bold text-[var(--text)]">{tool.name}</span>
                           <ToolLevelBadge level={tool.level} />
@@ -5808,7 +5810,7 @@ function CharacterEditor({ initial, onSaved }: { initial: OfficeProfile; onSaved
     >
       <div className="ui-card flex flex-col gap-4 p-5 sm:flex-row">
         <div className="shrink-0 text-center">
-          <Avatar look={draft} bg="#eeeeee" className="mx-auto h-44 w-[150px] rounded-[28px]" />
+          <Avatar look={draft} bg="#eeeeee" className="mx-auto h-44 w-[150px] rounded-[20px]" />
           <p className="mx-auto mt-2 max-w-[150px] truncate text-sm font-extrabold text-[var(--text)]">{draft.displayName || "Tanpa nama"}</p>
         </div>
         <div className="min-w-0 flex-1">

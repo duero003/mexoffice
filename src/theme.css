@@ -34,7 +34,7 @@
   --surface-soft: #f4f4f4;
   --panel: #f7f7f7;
   --text: #111111;
-  --dim: #6f6f6f;
+  --dim: #686868;
   --border: #e1e1e1;
   --accent: #111111;
   --on-accent: #ffffff;
@@ -47,10 +47,32 @@
   --hud-text: #ffffff;
   --hud-dim: #bdbdbd;
   --chip: #eeeeee;
-  --radius: 28px;
-  --shadow-panel: -14px 18px 48px rgba(17, 17, 17, 0.14), 0 2px 10px rgba(17, 17, 17, 0.06);
-  --shadow-card: 0 16px 40px rgba(17, 17, 17, 0.12), 0 2px 8px rgba(17, 17, 17, 0.06);
-  --shadow-soft: 0 1px 2px rgba(17, 17, 17, 0.03), 0 10px 28px rgba(17, 17, 17, 0.055);
+
+  /* Design read: a living office app shell for its owner, in the
+     black and white capsule language he chose, dial ENERGY 2 /
+     RHYTHM 2 / MOTION 2. The capsule is the identity motif, so it
+     belongs to the shell and the active navigation pill. Cards use
+     a smaller, quieter radius and flat cards carry no shadow. Only
+     a surface that really floats over the office gets elevation. */
+  --radius: 20px;
+  --radius-inner: 16px;
+  --radius-panel: 24px;
+  --shadow-panel: -10px 14px 36px rgba(17, 17, 17, 0.13), 0 2px 8px rgba(17, 17, 17, 0.05);
+  --shadow-card: 0 10px 28px rgba(17, 17, 17, 0.1), 0 2px 6px rgba(17, 17, 17, 0.05);
+  --shadow-soft: 0 1px 2px rgba(17, 17, 17, 0.03);
+
+  /* Capsule geometry, kept as arithmetic instead of lookalike corner
+     values. The icon rail is 100px wide. A uniform 12px black inset
+     leaves a 76px white capsule, so the white radius is exactly half
+     its width (38px) and the black radius is 38 + 12 = 50px, exactly
+     half the rail. Their right hand arc centres therefore coincide
+     in the rail and in the full sidebar. The top bar is 56px high,
+     so its half capsule radius is exactly 28px. */
+  --capsule-inset: 12px;
+  --capsule-inner-radius: 38px;
+  --capsule-outer-radius: calc(var(--capsule-inner-radius) + var(--capsule-inset));
+  --top-capsule-height: 56px;
+  --top-capsule-radius: calc(var(--top-capsule-height) / 2);
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface);
   --space-muted: var(--dim);
@@ -135,7 +157,7 @@ button {
 }
 
 button:disabled {
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .font-game {
@@ -148,41 +170,64 @@ button:disabled {
 .ui-shadow-card { box-shadow: var(--shadow-card); }
 .ui-shadow-soft { box-shadow: var(--shadow-soft); }
 
-/* ----- The dashboard surfaces, capsule shell (v0.3.7) ------------
+/* ----- The dashboard surfaces, true capsule shell (v0.3.8) -------
    Only two pieces of chrome exist, and they are separate: the left
    sidebar and the top bar. There is no frame and no stage card
-   around the office any more — the office fills everything to the
-   right of the sidebar and below the top bar, edge to edge. The
-   sidebar is a capsule inside a capsule, stuck to the left edge of
-   the screen: the black capsule behind is a half capsule (flat
-   where it meets the screen, round towards the office), and the
-   white capsule in front is a full capsule holding the menu. The
-   top bar is its own half capsule, flat against the top edge and
-   round towards the office; when the sidebar is hidden it simply
-   runs on to the left edge. Cards stay white, black, or black-framed
-   white with small pills and big tabular numbers. */
+   around the office. The light shell background is deliberate: the
+   dark office starts only inside the office area, so no dark wedge
+   can leak from behind a capsule arc at the top left, top right, or
+   lower sidebar corners. The sidebar is stuck to the left edge. Its
+   black back layer is a half capsule, flat at the screen edge and
+   round towards the office. The white front layer is a full capsule
+   holding the menu, inset by the same 12px on every side. Because
+   the outer radius is the inner radius plus that inset, the arcs
+   facing the office are concentric and the black edge keeps one
+   width all the way around each curve. The top bar is its own half
+   capsule, flat against the top edge, separated from the sidebar by
+   the same 12px gap, and free of a drop shadow that could redraw a
+   gray corner outside its arc. When the sidebar is hidden, the gap
+   goes with it and the bar runs cleanly to the left edge. */
 .design-shell {
   background: var(--bg);
   color: var(--text);
 }
 
-/* The capsule behind: a half capsule stuck to the left screen edge. */
+/* The capsule behind: a half capsule stuck to the left screen edge.
+   Padding lives here, beside the radii it must agree with, rather
+   than in a utility class that could drift away from the geometry. */
 .ui-capsule-back {
   background: var(--ink);
-  border-radius: 0 52px 52px 0;
+  border-radius: 0 var(--capsule-outer-radius) var(--capsule-outer-radius) 0;
+  padding: var(--capsule-inset);
 }
 
-/* The capsule in front: a full white capsule, menu and all. */
+/* The capsule in front: a full white capsule, menu and all. In the
+   100px icon rail this layer is 76px wide and its 38px radius is
+   exactly half that width, so the ends are real semicircles. */
 .ui-sidebar {
   background: #ffffff;
-  border-radius: 44px;
+  border-radius: var(--capsule-inner-radius);
 }
 
-/* The top bar: a half capsule flat against the top screen edge. */
+/* The top bar: a 56px half capsule flat against the top screen edge.
+   Its lower radius is half its height. A hairline follows the lower
+   edge and arcs; there is no shadow and no dark layer behind it. */
 .ui-top-capsule {
   background: #ffffff;
-  border-radius: 0 0 36px 36px;
-  box-shadow: 0 14px 36px rgba(17, 17, 17, 0.14);
+  border-bottom: 1px solid rgba(17, 17, 17, 0.08);
+  border-radius: 0 0 var(--top-capsule-radius) var(--top-capsule-radius);
+  height: var(--top-capsule-height);
+}
+
+/* The phone navigation is shell chrome too. A 999px radius is not a
+   decorative large corner here: CSS clamps it to exactly half the
+   rendered height, including the safe area, so the ends stay true
+   semicircles on every phone. Its active destination uses the same
+   capsule language inside it. */
+.ui-mobile-capsule {
+  background: #ffffff;
+  border: 1px solid rgba(17, 17, 17, 0.07);
+  border-radius: 999px;
 }
 
 /* The icon rail never shows a scrollbar (v0.3.7). In v0.3.6 a real
@@ -208,40 +253,43 @@ button:disabled {
 .ui-panel {
   background: var(--panel);
   border: 1px solid rgba(17, 17, 17, 0.07);
+  border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
 }
 
+/* Flat work cards sit on the page. Their border and contrast carry
+   the grouping, while the smaller radius keeps the capsule shape
+   reserved for navigation. Floating cards opt into ui-shadow-card. */
 .ui-card {
   background: #ffffff;
   border: 1px solid rgba(17, 17, 17, 0.06);
-  border-radius: 28px;
-  box-shadow: var(--shadow-soft);
+  border-radius: var(--radius);
 }
 
 .ui-card-outline {
   background: #ffffff;
   color: var(--ink);
   border: 2px solid var(--ink);
-  border-radius: 28px;
+  border-radius: var(--radius);
 }
 
 .ui-card-black {
   background: var(--ink);
   color: #ffffff;
   border: 1px solid rgba(17, 17, 17, 0.9);
-  border-radius: 28px;
+  border-radius: var(--radius);
 }
 
 .ui-card-soft {
   background: var(--chip);
   border: 1px solid rgba(17, 17, 17, 0.04);
-  border-radius: 28px;
+  border-radius: var(--radius);
 }
 
 .ui-inner-card {
   background: var(--surface-soft);
   border: 1px solid rgba(17, 17, 17, 0.04);
-  border-radius: 22px;
+  border-radius: var(--radius-inner);
 }
 
 .ui-pill {
@@ -261,17 +309,21 @@ button:disabled {
 .ui-pill-soft { background: var(--chip); color: var(--text); }
 .ui-pill-white { background: #ffffff; color: var(--ink); }
 
+/* One type ladder on work pages: the page title leads, a real count
+   sits below it, section headings follow, and labels stay quiet.
+   The count is large because it is scanned, not because every card
+   needs a poster number. */
 .ui-card-label {
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.01em;
 }
 
 .ui-stat-number {
-  font-size: 38px;
-  font-weight: 850;
-  line-height: 0.95;
-  letter-spacing: -0.055em;
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.045em;
   font-variant-numeric: tabular-nums;
 }
 
