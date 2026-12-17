@@ -170,23 +170,21 @@ button:disabled {
 .ui-shadow-card { box-shadow: var(--shadow-card); }
 .ui-shadow-soft { box-shadow: var(--shadow-soft); }
 
-/* ----- The dashboard surfaces, true capsule shell (v0.3.8) -------
+/* ----- The dashboard surfaces, true capsule shell (v0.3.9) -------
    Only two pieces of chrome exist, and they are separate: the left
    sidebar and the top bar. There is no frame and no stage card
-   around the office. The light shell background is deliberate: the
-   dark office starts only inside the office area, so no dark wedge
-   can leak from behind a capsule arc at the top left, top right, or
-   lower sidebar corners. The sidebar is stuck to the left edge. Its
+   around the office. The sidebar is stuck to the left edge. Its
    black back layer is a half capsule, flat at the screen edge and
    round towards the office. The white front layer is a full capsule
    holding the menu, inset by the same 12px on every side. Because
    the outer radius is the inner radius plus that inset, the arcs
    facing the office are concentric and the black edge keeps one
-   width all the way around each curve. The top bar is its own half
-   capsule, flat against the top edge, separated from the sidebar by
-   the same 12px gap, and free of a drop shadow that could redraw a
-   gray corner outside its arc. When the sidebar is hidden, the gap
-   goes with it and the bar runs cleanly to the left edge. */
+   width all the way around each curve. The top bar is not a layout
+   row and has no plane behind it: it is positioned over the office
+   or page, which continues to the top screen edge around both arcs.
+   A visible wide sidebar keeps the same 12px separation. When the
+   sidebar is hidden, that offset goes with it and the capsule runs
+   cleanly to the left edge. */
 .design-shell {
   background: var(--bg);
   color: var(--text);
@@ -209,14 +207,41 @@ button:disabled {
   border-radius: var(--capsule-inner-radius);
 }
 
-/* The top bar: a 56px half capsule flat against the top screen edge.
-   Its lower radius is half its height. A hairline follows the lower
-   edge and arcs; there is no shadow and no dark layer behind it. */
+/* The office column owns no background of its own. Main fills it to
+   the top edge, so the office canvas or full page is what shows
+   around the top capsule. */
+.ui-office-column {
+  position: relative;
+  background: transparent;
+}
+
+/* The top bar: one 56px half capsule positioned over that surface.
+   Its lower radius is half its height. There is no wrapper, square
+   plane, or shadow behind it; the white shape itself is the capsule. */
 .ui-top-capsule {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--top-capsule-left, 0px);
+  z-index: 70;
   background: #ffffff;
   border-bottom: 1px solid rgba(17, 17, 17, 0.08);
   border-radius: 0 0 var(--top-capsule-radius) var(--top-capsule-radius);
   height: var(--top-capsule-height);
+}
+
+@media (min-width: 768px) {
+  .ui-top-capsule-separate {
+    --top-capsule-left: 12px;
+  }
+}
+
+/* Chat is one work surface, not a stack of dashboard cards. The page
+   gives it the remaining height; the list and conversation scroll
+   inside it, so the composer never leaves the phone screen. */
+.ui-chat-shell {
+  height: 100%;
+  min-height: 0;
 }
 
 /* The phone navigation is shell chrome too. A 999px radius is not a

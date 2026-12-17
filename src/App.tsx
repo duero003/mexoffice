@@ -19,6 +19,13 @@ import {
   brainLabel,
   type Approval,
   type BrainId,
+  type CapabilityOverride,
+  type ChatData,
+  type ChatFile,
+  type ChatGroup,
+  type ChatGroupInput,
+  type ChatMessage,
+  type ChatSettings,
   type Employee,
   type EmployeeInput,
   type HarnessSettings,
@@ -26,6 +33,7 @@ import {
   type McpServer,
   type McpTool,
   type Meeting,
+  type ModelCapabilities,
   type Note,
   type NoteColor,
   type OfficeTask,
@@ -111,6 +119,7 @@ const LIMITS = {
  * visual quality live together under Pengaturan.
  */
 type Panel =
+  | "chat"
   | "tim"
   | "tugas"
   | "papan"
@@ -123,6 +132,7 @@ type Panel =
   | null;
 type NavId =
   | "kantor"
+  | "chat"
   | "tim"
   | "tugas"
   | "rapat"
@@ -206,6 +216,13 @@ const ICONS = {
   panelKiri: "M4 4h16v16H4z M9.5 4v16",
   lipatKiri: "M11 7l-5 5 5 5 M18 7l-5 5 5 5",
   mataTutup: "M4 4l16 16 M9.9 5.2A9.6 9.6 0 0 1 12 5c6 0 9.5 7 9.5 7a17.6 17.6 0 0 1-2.7 3.2 M6.1 6.8A16.9 16.9 0 0 0 2.5 12S6 19 12 19c1.2 0 2.3-.3 3.3-.7 M9.9 9.9a3 3 0 0 0 4.2 4.2",
+  chat: "M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z M8 9h8 M8 13h5",
+  berkas: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5 M9 13h6 M9 17h4",
+  lampiran: "M21 12.5l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8L13 5a3.7 3.7 0 0 1 5.2 5.2l-8.2 8.2a1.8 1.8 0 0 1-2.6-2.6L15 8.2",
+  mikrofon: "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z M5 11a7 7 0 0 0 14 0 M12 18v3 M8 21h8",
+  unduh: "M12 4v11 M7 10l5 5 5-5 M4 20h16",
+  putar: "M8 5v14l11-7z",
+  berhenti: "M7 7h10v10H7z",
 };
 
 /**
@@ -216,6 +233,7 @@ const ICONS = {
  */
 const NAV_ITEMS: Record<NavId, { label: string; aria: string; icon: string }> = {
   kantor: { label: "Kantor", aria: "Kantor", icon: ICONS.kantor },
+  chat: { label: "Chat", aria: "Chat dan grup", icon: ICONS.chat },
   tim: { label: "Tim", aria: "Tim", icon: ICONS.tim },
   tugas: { label: "Tugas", aria: "Tugas tim", icon: ICONS.tugas },
   rapat: { label: "Rapat", aria: "Rapat tim", icon: ICONS.rapat },
@@ -229,14 +247,14 @@ const NAV_SECTIONS: Array<{ label: string | null; items: NavId[] }> = [
   {
     label: null,
     items: [
-      "kantor", "tim", "tugas", "rapat", "papan",
+      "kantor", "chat", "tim", "tugas", "rapat", "papan",
       "harness", "kemampuan", "delegasi", "pengaturan",
     ],
   },
 ];
 /** Phone bottom bar: the daily four, the rest one tap away in Menu. */
-const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "tim", "tugas", "rapat"];
-const MOBILE_MENU_ITEMS: NavId[] = ["papan", "harness", "kemampuan", "delegasi", "pengaturan"];
+const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "chat", "tugas", "rapat"];
+const MOBILE_MENU_ITEMS: NavId[] = ["tim", "papan", "harness", "kemampuan", "delegasi", "pengaturan"];
 const VISUAL_LABEL: Record<VisualQuality, string> = {
   otomatis: "Otomatis",
   ringan: "Ringan",
@@ -470,6 +488,21 @@ function ToolLevelBadge({ level }: { level: ToolLevel }) {
   );
 }
 
+const EMPTY_CHAT: ChatData = {
+  groups: [],
+  messages: [],
+  files: [],
+  queue: [],
+  notifications: [],
+  settings: {
+    browser: { messages: true, tasks: true, approvals: true },
+    transcriptionCommand: "",
+  },
+  statuses: {},
+  capabilities: {},
+  rooms: [],
+};
+
 export function App() {
   const queryClient = useQueryClient();
   const office = useQuery({
@@ -479,9 +512,10 @@ export function App() {
     // an eye out, so the card appears while they are still waiting.
     refetchInterval: (query) =>
       query.state.data?.tasks.some((t) => t.status === "dikerjakan" || t.status === "antrean") ||
-      (query.state.data?.approvals.length ?? 0) > 0
+      (query.state.data?.approvals.length ?? 0) > 0 ||
+      (query.state.data?.chat.queue.length ?? 0) > 0
         ? 2000
-        : false,
+        : 10000,
   });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gameRef = useRef<OfficeGame | null>(null);
@@ -609,7 +643,7 @@ export function App() {
   };
   const [emotesOpen, setEmotesOpen] = useState(false);
   const [abilitiesTab, setAbilitiesTab] = useState<"skill" | "mcp">("skill");
-  const [settingsTab, setSettingsTab] = useState<"kantor" | "visual">("kantor");
+  const [settingsTab, setSettingsTab] = useState<"kantor" | "chat" | "visual">("kantor");
   const [taskFor, setTaskFor] = useState<string>("");
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [employeeEditorFocus, setEmployeeEditorFocus] = useState<"skill" | null>(null);
@@ -626,8 +660,10 @@ export function App() {
   const [setupHidden, setSetupHidden] = useState(false);
   const npcsRef = useRef<NpcDef[]>([]);
   const taskStatusRef = useRef<Map<number, string> | null>(null);
+  const seenChatMessageRef = useRef<number | null>(null);
+  const seenNotificationRef = useRef<Set<string> | null>(null);
   const [dialogue, setDialogue] = useState<{ npc: NpcDef } | null>(null);
-  const [conversations, setConversations] = useState<Record<string, ChatTurn[]>>({});
+  const [greetings, setGreetings] = useState<Record<string, string>>({});
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [chatError, setChatError] = useState("");
   const [ask, setAsk] = useState("");
@@ -675,6 +711,27 @@ export function App() {
   const approvals = office.data?.approvals ?? [];
   const skills = office.data?.skills ?? [];
   const mcpServers = office.data?.mcpServers ?? [];
+  const chat = office.data?.chat ?? EMPTY_CHAT;
+  const conversations = useMemo(() => {
+    const all: Record<string, ChatTurn[]> = {};
+    for (const employee of employees) {
+      const saved = chat.messages
+        .filter((message) => message.conversationId === `direct:${employee.id}`)
+        .map((message) => ({
+          role: message.authorType === "bos" ? "user" as const : "employee" as const,
+          text: message.text || (message.attachmentIds.length ? "Berkas terlampir. Buka menu Chat untuk melihatnya." : ""),
+        }))
+        .filter((turn) => turn.text);
+      all[employee.id] = saved.length
+        ? saved
+        : greetings[employee.id]
+          ? [{ role: "employee", text: greetings[employee.id] ?? "Halo!" }]
+          : [];
+    }
+    return all;
+  }, [chat.messages, employees, greetings]);
+  const isChatPending = (employeeId: string) =>
+    pendingId === employeeId || chat.queue.some((job) => job.employeeId === employeeId);
   const runningTasks = tasks.filter((t) => t.status === "dikerjakan" || t.status === "antrean");
   const ready = Boolean(office.data);
   const focusedRaw = ROOM_ZONES.find((zone) => zone.id === focusedRoomId) ?? null;
@@ -762,10 +819,10 @@ export function App() {
         setAsk("");
         // First time we meet, they open with something of their own; after
         // that the conversation is whatever the two of you actually said.
-        setConversations((all) =>
-          all[npc.id]?.length
+        setGreetings((all) =>
+          all[npc.id]
             ? all
-            : { ...all, [npc.id]: [{ role: "employee", text: npc.lines[Math.floor(Math.random() * npc.lines.length)] ?? "Halo!" }] },
+            : { ...all, [npc.id]: npc.lines[Math.floor(Math.random() * npc.lines.length)] ?? "Halo!" },
         );
         setDialogue({ npc });
       },
@@ -825,6 +882,65 @@ export function App() {
     }
     taskStatusRef.current = new Map(tasks.map((t) => [t.id, t.status]));
   }, [tasks, showToast]);
+  // A real chat answer also happens in the living office. The first
+  // load only sets the baseline, so old history never replays itself.
+  useEffect(() => {
+    const latest = chat.messages.reduce((max, message) => Math.max(max, message.id), 0);
+    if (seenChatMessageRef.current === null) {
+      seenChatMessageRef.current = latest;
+      return;
+    }
+    for (const message of chat.messages) {
+      if (message.id <= seenChatMessageRef.current) continue;
+      if (message.authorType === "karyawan" && message.employeeId) {
+        const text = message.text.replace(/\s+/g, " ").trim();
+        gameRef.current?.npcSay(
+          message.employeeId,
+          text.length > 150 ? `${text.slice(0, 147)}…` : text,
+        );
+      }
+    }
+    seenChatMessageRef.current = Math.max(seenChatMessageRef.current, latest);
+  }, [chat.messages]);
+
+  // Browser and phone notifications are opt-in through the browser's
+  // own permission, then filtered by the owner's per-kind settings.
+  // Permission cards are live state, so they join the saved message
+  // and task notifications here without pretending to be history.
+  useEffect(() => {
+    const items = [
+      ...chat.notifications
+        .filter((item) => !item.readAt)
+        .map((item) => ({
+          id: `tersimpan:${item.id}`,
+          kind: item.type === "pesan" ? "messages" as const : "tasks" as const,
+          title: item.title,
+          body: item.body,
+        })),
+      ...approvals.map((card) => ({
+        id: `izin:${card.id}`,
+        kind: "approvals" as const,
+        title: `${card.employeeName} menunggu izin`,
+        body: card.title,
+      })),
+    ];
+    if (seenNotificationRef.current === null) {
+      seenNotificationRef.current = new Set(items.map((item) => item.id));
+      return;
+    }
+    for (const item of items) {
+      if (seenNotificationRef.current.has(item.id)) continue;
+      seenNotificationRef.current.add(item.id);
+      if (
+        chat.settings.browser[item.kind] &&
+        "Notification" in window &&
+        Notification.permission === "granted"
+      ) {
+        new Notification(item.title, { body: item.body, tag: item.id });
+      }
+    }
+  }, [approvals, chat.notifications, chat.settings.browser]);
+
   useEffect(() => {
     const id = setInterval(() => {
       if (!gameRef.current || document.hidden) return;
@@ -951,6 +1067,15 @@ export function App() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["office"] });
 
+  useEffect(() => {
+    if (!dialogue) return;
+    const conversationId = `direct:${dialogue.npc.id}`;
+    if (!chat.messages.some((message) => message.conversationId === conversationId && !message.readAt)) return;
+    void api.readConversation(conversationId).then(invalidate);
+    // invalidate is a stable query-client call for this mounted office.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat.messages, dialogue]);
+
   const deleteEmployee = useMutation({
     mutationFn: (id: string) => api.deleteEmployee(id),
     onSuccess: () => {
@@ -962,21 +1087,19 @@ export function App() {
   });
 
   const reply = useMutation({
-    mutationFn: (vars: { npc: NpcDef; text: string; history: ChatTurn[] }) =>
-      api.chatWithEmployee({
-        npcId: vars.npc.id,
-        message: vars.text,
-        history: vars.history,
+    mutationFn: (vars: { npc: NpcDef; text: string }) =>
+      api.sendChatMessage({
+        conversationId: `direct:${vars.npc.id}`,
+        text: vars.text,
         playerName: profile.displayName,
-        activity: snap?.activities[vars.npc.id] ?? vars.npc.homeActivity,
-        room: snap?.room ?? "",
+        files: [],
+        mode: "pesan",
+        taskEmployeeId: "",
+        voiceReply: false,
       }),
-    onSuccess: ({ reply: answer }, vars) => {
-      setConversations((all) => ({
-        ...all,
-        [vars.npc.id]: [...(all[vars.npc.id] ?? []), { role: "employee" as const, text: answer }],
-      }));
-      gameRef.current?.npcSay(vars.npc.id, answer);
+    onSuccess: ({ notice }) => {
+      invalidate();
+      if (notice) showToast(notice);
     },
     onError: (error, vars) => {
       gameRef.current?.clearNpcBubble(vars.npc.id);
@@ -985,19 +1108,14 @@ export function App() {
     onSettled: () => setPendingId(null),
   });
 
-  /** Ask one employee something and get a real answer back. */
+  /** The quick office conversation is the same saved direct chat. */
   const askEmployee = (npc: NpcDef, raw: string) => {
     const text = raw.trim();
     if (!text || pendingId) return;
-    const history = (conversations[npc.id] ?? []).slice(-10);
     setChatError("");
     setPendingId(npc.id);
-    setConversations((all) => ({
-      ...all,
-      [npc.id]: [...(all[npc.id] ?? []), { role: "user" as const, text }],
-    }));
     gameRef.current?.npcThinking(npc.id);
-    reply.mutate({ npc, text, history });
+    reply.mutate({ npc, text });
   };
 
   const holdMeeting = useMutation({
@@ -1108,8 +1226,20 @@ export function App() {
   const activeDelegations = tasks.filter(
     (t) => t.parentTaskId && (t.status === "dikerjakan" || t.status === "antrean"),
   );
+  const unreadMessages = chat.messages.filter(
+    (message) => message.authorType !== "bos" && !message.readAt,
+  ).length;
+  const unreadTaskNotifications = chat.notifications.filter(
+    (item) => item.type !== "pesan" && !item.readAt,
+  ).length;
   const navBadge = (id: NavId): number =>
-    id === "tugas" ? runningTasks.length : id === "delegasi" ? activeDelegations.length : 0;
+    id === "chat"
+      ? unreadMessages
+      : id === "tugas"
+        ? runningTasks.length + unreadTaskNotifications + approvals.length
+        : id === "delegasi"
+          ? activeDelegations.length
+          : 0;
   const navWarning = (id: NavId): boolean => id === "harness" && !provider.configured;
   /**
    * Every panel opens from here, and only one is ever open. The entry
@@ -1123,6 +1253,9 @@ export function App() {
     setEmotesOpen(false);
     setDialogue(null);
     setInteriorRoom(null);
+    if (id === "tugas" && panel !== "tugas" && unreadTaskNotifications > 0) {
+      void api.readNotifications(["tugas-selesai", "tugas-gagal"]).then(invalidate);
+    }
     setPanel((current) => panelAfterNav(current, id));
   };
   /** The one close every drawer uses: back to the office, never a detour. */
@@ -1135,7 +1268,11 @@ export function App() {
     ) : navWarning(id) ? (
       <span className={`motion-pop h-2.5 w-2.5 rounded-full bg-white ring-2 ring-[var(--ink)] ${className}`} aria-hidden="true" />
     ) : null;
-  const pendingNpc = pendingId ? npcs.find((n) => n.id === pendingId) : undefined;
+  const pendingEmployeeId =
+    pendingId ?? chat.queue.find((job) => job.status === "dikerjakan")?.employeeId;
+  const pendingNpc = pendingEmployeeId
+    ? npcs.find((n) => n.id === pendingEmployeeId)
+    : undefined;
   const sidebarItem = (id: NavId) => {
     const item = NAV_ITEMS[id];
     const active = activeNav === id;
@@ -1271,7 +1408,7 @@ export function App() {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[18px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] lg:text-[20px]">mexoffice</span>
-              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]"><span className="hidden lg:inline">kantor harness · </span>v0.3.8</span>
+              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]"><span className="hidden lg:inline">kantor harness · </span>v0.3.9</span>
             </span>
             <button
               type="button"
@@ -1407,22 +1544,19 @@ export function App() {
       </aside>
       )}
 
-      {/* Everything that is not the sidebar: the top half capsule, then
-          the office filling the rest to every screen edge. When the
-          sidebar is hidden this column starts at the left edge, so the
-          top bar extends left with it. */}
-      <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
-        {/* The top bar (v0.3.8): a fixed height half capsule, flat
-            against the top edge of the screen and round towards the
-            office. A 12px light gap separates it from a visible wide
-            screen sidebar, matching the sidebar inset. The dark office
-            background begins only in main below, so neither lower arc
-            has a dark wedge behind it. One line: office name, real
-            harness and visual status, room, clock. It is never hidden.
-            When the sidebar is hidden or clean view removes it, the gap
-            disappears and this same capsule extends to the left edge. */}
-        <header className={`ui-top-capsule relative z-30 flex shrink-0 items-center gap-2 px-4 lg:px-6 ${
-          !uiHidden && sidebarMode !== "sembunyi" ? "md:ml-3" : ""
+      {/* Everything that is not the sidebar. This column owns no
+          background: main fills it to the top screen edge, and the
+          top capsule is positioned over main. When the sidebar is
+          hidden this column starts at the left edge, so the capsule
+          extends left with it. */}
+      <div className="ui-office-column flex min-w-0 flex-1 flex-col">
+        {/* The top bar (v0.3.9): one fixed height half capsule over
+            the office or page, with no wrapper or square plane behind
+            it. A visible wide screen sidebar keeps a 12px separation.
+            One line: office name, real harness and visual status,
+            room, clock. It is never hidden. */}
+        <header className={`ui-top-capsule flex items-center gap-2 px-4 lg:px-6 ${
+          !uiHidden && sidebarMode !== "sembunyi" ? "ui-top-capsule-separate" : ""
         }`}>
           {uiHidden ? (
             <button
@@ -1493,9 +1627,9 @@ export function App() {
         </header>
 
         {/* The office itself, with no frame and no stage card around it:
-            the canvas fills everything right of the sidebar and below
-            the top capsule, to every screen edge. Full-page menus
-            replace this area; floating menus live over it. */}
+            the canvas fills everything right of the sidebar, including
+            the space around the top capsule. Full-page menus replace
+            this area; floating menus live over it. */}
         <main className={`relative min-h-0 flex-1 overflow-hidden bg-[#333333] ${uiLeaving ? "stage-ui-leaving" : ""}`}>
         <canvas
           ref={canvasRef}
@@ -1508,7 +1642,7 @@ export function App() {
         {setupPresence.value && (
           <section
             aria-label="Panduan awal"
-            className={`${setupPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-card-black ui-shadow-card absolute left-3 top-3 z-20 w-[340px] max-w-[calc(100%-84px)] p-5 sm:left-4 sm:top-4 sm:max-w-[340px]`}
+            className={`${setupPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-card-black ui-shadow-card absolute left-3 top-[68px] z-20 w-[340px] max-w-[calc(100%-84px)] p-5 sm:left-4 sm:max-w-[340px]`}
           >
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
@@ -1560,7 +1694,7 @@ export function App() {
         )}
 
         {debugPresence.value && (
-          <div className={`${debugPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-card-black ui-shadow-card absolute left-3 top-3 z-40 w-[280px] max-w-[86vw] p-5`}>
+          <div className={`${debugPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-card-black ui-shadow-card absolute left-3 top-[68px] z-40 w-[280px] max-w-[86vw] p-5`}>
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-bold">Debug siang-malam</p>
               <button
@@ -1608,7 +1742,7 @@ export function App() {
         )}
 
         {hintPresence.value && (
-          <p className={`${hintPresence.leaving ? "motion-fade-out" : "motion-fade-in"} ui-shadow-card pointer-events-none absolute left-3 top-3 z-10 max-w-[248px] rounded-[24px] bg-white px-4 py-3.5 text-[12.5px] font-semibold leading-snug text-[#3f3f3f] sm:left-4 sm:top-4`}>
+          <p className={`${hintPresence.leaving ? "motion-fade-out" : "motion-fade-in"} ui-shadow-card pointer-events-none absolute left-3 top-[68px] z-10 max-w-[248px] rounded-[24px] bg-white px-4 py-3.5 text-[12.5px] font-semibold leading-snug text-[#3f3f3f] sm:left-4`}>
             Seret layar buat geser kamera. Cubit atau tombol zoom buat zoom keluar sampai kantor penuh. Ketuk lantai buat jalan; ketuk ruangan yang sama 3 kali cepat buat zoom ke situ, lalu tombol Masuk buat lihat dalamnya 360°.
           </p>
         )}
@@ -1616,7 +1750,7 @@ export function App() {
         {zoomPresence.value && (
           <div
             aria-label="Zoom kantor"
-            className={`${zoomPresence.leaving ? "motion-pop-out pointer-events-none" : "motion-pop"} ui-shadow-card absolute right-3 top-3 z-20 flex flex-col gap-0.5 rounded-full bg-white p-1.5 text-[var(--ink)] sm:right-4 sm:top-4`}
+            className={`${zoomPresence.leaving ? "motion-pop-out pointer-events-none" : "motion-pop"} ui-shadow-card absolute right-3 top-[68px] z-20 flex flex-col gap-0.5 rounded-full bg-white p-1.5 text-[var(--ink)] sm:right-4`}
           >
             <button
               type="button"
@@ -1674,7 +1808,7 @@ export function App() {
         )}
 
         {toastPresence.value && (
-          <p key={toastPresence.value} role="status" className={`${toastPresence.leaving ? "toast-out" : "toast-in"} ui-shadow-card pointer-events-none absolute left-1/2 top-3 z-30 flex w-max max-w-[88%] -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--ink)] px-4 py-3 text-center text-sm font-extrabold text-white sm:top-4`}>
+          <p key={toastPresence.value} role="status" className={`${toastPresence.leaving ? "toast-out" : "toast-in"} ui-shadow-card pointer-events-none absolute left-1/2 top-[68px] z-[75] flex w-max max-w-[88%] -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--ink)] px-4 py-3 text-center text-sm font-extrabold text-white`}>
             <span className="h-2 w-2 shrink-0 rounded-full bg-white" aria-hidden="true" />
             {toastPresence.value}
           </p>
@@ -1709,11 +1843,11 @@ export function App() {
                   <span className="ui-pill ui-pill-black ml-2 align-middle">{shownDialogue.npc.role}</span>
                 </p>
                 <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12.5px] font-semibold text-[var(--dim)]">
-                  <span className={`h-2 w-2 shrink-0 rounded-full bg-[var(--ink)] ${pendingId === shownDialogue.npc.id ? "status-pulse" : ""}`} />
-                  <span key={pendingId === shownDialogue.npc.id ? "ngetik" : (snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)} className="motion-fade-in truncate">
-                    {pendingId === shownDialogue.npc.id ? "lagi ngetik" : (snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)}
+                  <span className={`h-2 w-2 shrink-0 rounded-full bg-[var(--ink)] ${isChatPending(shownDialogue.npc.id) ? "status-pulse" : ""}`} />
+                  <span key={isChatPending(shownDialogue.npc.id) ? "ngetik" : (chat.statuses[shownDialogue.npc.id]?.label ?? snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)} className="motion-fade-in truncate">
+                    {isChatPending(shownDialogue.npc.id) ? "lagi ngetik atau antre" : (chat.statuses[shownDialogue.npc.id]?.label ?? snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)}
                   </span>
-                  {pendingId === shownDialogue.npc.id && <TypingDots className="text-[var(--dim)]" />}
+                  {isChatPending(shownDialogue.npc.id) && <TypingDots className="text-[var(--dim)]" />}
                 </p>
               </div>
               <button
@@ -1739,8 +1873,8 @@ export function App() {
                   {turn.text}
                 </p>
               ))}
-              {pendingId === shownDialogue.npc.id && (
-                <p role="status" aria-label={`${shownDialogue.npc.name} lagi ngetik`} className="motion-rise w-fit rounded-[20px] rounded-bl-md bg-[var(--surface-soft)] px-4 py-3 text-[var(--dim)]">
+              {isChatPending(shownDialogue.npc.id) && (
+                <p role="status" aria-label={`${shownDialogue.npc.name} lagi ngetik atau antre`} className="motion-rise w-fit rounded-[20px] rounded-bl-md bg-[var(--surface-soft)] px-4 py-3 text-[var(--dim)]">
                   <TypingDots />
                 </p>
               )}
@@ -1884,10 +2018,26 @@ export function App() {
           />
         )}
 
-        {/* Menus (v0.3.7): Tim, Delegasi, Harness, and Pengaturan replace
+        {/* Menus: Chat, Tim, Delegasi, Harness, and Pengaturan replace
             this office area as a full page; Skill & MCP, Tugas, Rapat,
             and Papan float over it while the employees keep living
             behind them. panelSurface in uiState.mjs owns the split. */}
+
+      {panel === "chat" && (
+        <Sheet panelId="chat" title="Chat" onClose={closePanel} wide>
+          <ChatBoard
+            employees={employees}
+            npcs={npcs}
+            chat={chat}
+            activities={snap?.activities ?? {}}
+            playerName={profile.displayName}
+            onChanged={invalidate}
+            showToast={showToast}
+            onAddEmployee={openAddEmployee}
+            onOpenTasks={() => setPanel("tugas")}
+          />
+        </Sheet>
+      )}
 
       {panel === "tim" && (
         <Sheet panelId="tim" title="Tim di kantor" onClose={closePanel}>
@@ -2041,6 +2191,10 @@ export function App() {
                     Otak: {npc.harnessLabel}{employee.harnessId ? "" : " (utama)"}
                     {employee.memory.trim() ? " · punya memori" : ""}
                   </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <ChatStatusLabel status={displayChatStatus(chat, npc.id, snap?.activities[npc.id])} />
+                    <CapabilityBadges capabilities={chat.capabilities[npc.id]} />
+                  </div>
                   <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-[13px] leading-snug text-[var(--dim)]">{npc.jobdesk}</p>
                   {(() => {
                     const ownSkills = skills.filter((skill) => employee.skillIds.includes(skill.id));
@@ -2250,6 +2404,7 @@ export function App() {
             mainLabel={provider.label}
             skills={skills}
             mcpServers={mcpServers}
+            capabilities={editingEmployee ? chat.capabilities[editingEmployee.id] : undefined}
             focusSkills={employeeEditorFocus === "skill"}
             onCancel={() => setPanel("tim")}
             onSaved={(employee, created) => {
@@ -2313,11 +2468,12 @@ export function App() {
       {panel === "pengaturan" && (
         <Sheet panelId="pengaturan" title="Pengaturan" onClose={closePanel}>
           <PanelTabs
-            label="Pengaturan karakter atau visual"
+            label="Pengaturan karakter, chat, atau visual"
             value={settingsTab}
             onChange={setSettingsTab}
             options={[
               { id: "kantor", label: "Karakter & kantor" },
+              { id: "chat", label: "Chat & notifikasi" },
               { id: "visual", label: "Visual" },
             ]}
           />
@@ -2330,6 +2486,14 @@ export function App() {
                 setPanel(null);
                 showToast("Pengaturan kantor tersimpan.");
               }}
+            />
+          </div>
+          <div className={settingsTab === "chat" ? "motion-rise" : "hidden"}>
+            <ChatSettingsPanel
+              key={JSON.stringify(chat.settings)}
+              initial={chat.settings}
+              onChanged={invalidate}
+              showToast={showToast}
             />
           </div>
           <div className={settingsTab === "visual" ? "motion-rise" : "hidden"}>
@@ -2448,6 +2612,1168 @@ export function App() {
 }
 
 
+
+type DisplayChatStatus = {
+  state: "online" | "sibuk" | "istirahat" | "tidak-tersambung";
+  label: string;
+};
+
+const REST_ACTIVITY =
+  /ngopi|camilan|ngemil|santai|rebahan|arcade|treadmill|sepeda statis|dumbbell|peregangan|samsak|pemanasan|berenang|ngambang|kolam|jemur|rooftop|teleskop|masjid|gereja|klenteng|pura|vihara|ruang tenang|sholat|duduk tenang|lihat kota|ambil minum|lihat-lihat buku/i;
+
+/**
+ * Server state wins for work and connection. Only an online employee
+ * can be shown resting, and only from the activity the living office
+ * is actually drawing for them.
+ */
+function displayChatStatus(
+  chat: ChatData,
+  employeeId: string,
+  activity?: string,
+): DisplayChatStatus {
+  const status = chat.statuses[employeeId];
+  if (!status) return { state: "tidak-tersambung", label: "Otak tidak tersambung" };
+  if (status.state === "online" && activity && REST_ACTIVITY.test(activity)) {
+    return { state: "istirahat", label: `Istirahat: ${activity}` };
+  }
+  return { state: status.state, label: status.label };
+}
+
+function ChatStatusLabel({ status, compact = false }: { status: DisplayChatStatus; compact?: boolean }) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-bold text-[var(--dim)]">
+      <span
+        className={`h-2 w-2 shrink-0 rounded-full ${
+          status.state === "online"
+            ? "bg-[var(--ink)]"
+            : status.state === "sibuk"
+              ? "status-pulse bg-[var(--ink)]"
+              : status.state === "istirahat"
+                ? "bg-white ring-2 ring-[var(--ink)]"
+                : "bg-white ring-2 ring-[var(--gray-mid)]"
+        }`}
+        aria-hidden="true"
+      />
+      <span className={compact ? "truncate" : ""}>{status.label}</span>
+    </span>
+  );
+}
+
+function CapabilityBadges({ capabilities }: { capabilities?: ModelCapabilities }) {
+  if (!capabilities) return <span className="ui-pill ui-pill-soft">Teks saja</span>;
+  const labels = [
+    capabilities.image ? "Gambar" : "",
+    capabilities.file ? "File" : "",
+    capabilities.voice ? "Voice" : "",
+  ].filter(Boolean);
+  return (
+    <>
+      {(labels.length ? labels : ["Teks saja"]).map((label) => (
+        <span key={label} className="ui-pill ui-pill-soft">{label}</span>
+      ))}
+    </>
+  );
+}
+
+function chatTime(iso: string): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
+}
+
+function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toLocaleString("id-ID", { maximumFractionDigits: 1 })} MB`;
+}
+
+const CHAT_FILE_ACCEPT =
+  ".png,.jpg,.jpeg,.webp,.gif,.txt,.md,.csv,.json,.pdf,.docx,.webm,.ogg,.mp3,.wav,.m4a";
+const CHAT_FILE_EXTENSIONS = new Set(CHAT_FILE_ACCEPT.split(","));
+
+async function fileBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 32768) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 32768));
+  }
+  return btoa(binary);
+}
+
+function ChatAttachment({ file, dark }: { file: ChatFile; dark: boolean }) {
+  const url = `/api/chat/files/${encodeURIComponent(file.id)}`;
+  return (
+    <div className={`mt-2 overflow-hidden rounded-[16px] ${dark ? "bg-white text-[var(--ink)]" : "bg-white ring-1 ring-[var(--border)]"}`}>
+      {file.kind === "gambar" && (
+        <img
+          src={url}
+          alt={file.name}
+          width={640}
+          height={420}
+          loading="lazy"
+          className="aspect-[4/3] max-h-72 w-full bg-[var(--surface-soft)] object-contain"
+        />
+      )}
+      {file.kind === "voice" && (
+        <audio controls preload="metadata" src={url} className="w-full px-3 pt-3" aria-label={`Voice note ${file.name}`} />
+      )}
+      <div className="flex min-w-0 items-start gap-3 p-3">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--chip)]" aria-hidden="true">
+          <Icon d={file.kind === "voice" ? ICONS.mikrofon : ICONS.berkas} size={17} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block break-words text-[13px] font-extrabold leading-snug">{file.name}</span>
+          <span className="mt-0.5 block text-[11.5px] font-semibold text-[var(--dim)]">
+            {file.kind} · {fileSize(file.size)}
+            {file.hasExtractedText ? " · teks terbaca lokal" : ""}
+          </span>
+          {file.transcript && (
+            <span className="mt-1.5 block whitespace-pre-wrap text-[12.5px] leading-snug text-[var(--gray-strong)]">
+              Transkrip: {file.transcript}
+            </span>
+          )}
+          {file.extractionNote && (
+            <span className="mt-1 block text-[11.5px] font-semibold leading-snug text-[var(--dim)]">
+              {file.extractionNote}
+            </span>
+          )}
+        </span>
+        <a
+          href={`${url}?download=1`}
+          download={file.name}
+          aria-label={`Unduh ${file.name}`}
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--ink)] text-white active:scale-95"
+        >
+          <Icon d={ICONS.unduh} size={16} />
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function ChatGroupEditor({
+  initial,
+  employees,
+  npcs,
+  rooms,
+  onCancel,
+  onSaved,
+  onDeleted,
+}: {
+  initial: ChatGroup | null;
+  employees: Employee[];
+  npcs: NpcDef[];
+  rooms: ChatData["rooms"];
+  onCancel: () => void;
+  onSaved: (group: ChatGroup) => void;
+  onDeleted: () => void;
+}) {
+  const [name, setName] = useState(initial?.name ?? "");
+  const [kind, setKind] = useState<"grup" | "ruangan">(initial?.kind ?? "grup");
+  const [roomId, setRoomId] = useState(initial?.roomId ?? rooms[0]?.id ?? "");
+  const [memberIds, setMemberIds] = useState<string[]>(initial?.memberIds ?? []);
+  const [enabled, setEnabled] = useState(initial?.autoReply.enabled ?? true);
+  const [maxResponders, setMaxResponders] = useState(initial?.autoReply.maxResponders ?? 2);
+  const [cooldownSeconds, setCooldownSeconds] = useState(initial?.autoReply.cooldownSeconds ?? 120);
+  const [error, setError] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const save = useMutation({
+    mutationFn: async (input: ChatGroupInput) =>
+      initial ? await api.updateChatGroup(initial.id, input) : await api.addChatGroup(input),
+    onSuccess: ({ group }) => onSaved(group),
+    onError: (e) => setError(errorMessage(e, "Grupnya gagal disimpan. Coba lagi ya.")),
+  });
+  const remove = useMutation({
+    mutationFn: () => api.deleteChatGroup(initial?.id ?? ""),
+    onSuccess: onDeleted,
+    onError: (e) => setError(errorMessage(e, "Grupnya gagal dihapus. Coba lagi ya.")),
+  });
+
+  return (
+    <form
+      className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!name.trim()) {
+          setError("Nama grupnya belum diisi.");
+          return;
+        }
+        if (!memberIds.length) {
+          setError("Pilih minimal satu anggota tetap.");
+          return;
+        }
+        if (kind === "ruangan" && !roomId) {
+          setError("Ruangannya belum dipilih.");
+          return;
+        }
+        setError("");
+        save.mutate({
+          name: name.trim(),
+          kind,
+          roomId: kind === "ruangan" ? roomId : null,
+          memberIds,
+          autoReply: { enabled, maxResponders, cooldownSeconds },
+        });
+      }}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-[22px] font-extrabold tracking-[-0.035em]">
+            {initial ? "Edit grup" : "Grup baru"}
+          </h3>
+          <p className="mt-1 text-[13px] font-semibold leading-snug text-[var(--dim)]">
+            Anggota grup tetap sampai kamu mengubahnya di sini. Karyawan hanya bangun oleh pesanmu.
+          </p>
+        </div>
+        <button type="button" onClick={onCancel} aria-label="Batal mengedit grup" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--chip)] active:scale-95">
+          <Icon d={ICONS.tutup} size={15} />
+        </button>
+      </div>
+
+      <label htmlFor="chat-group-name" className="mt-5 block text-[13px] font-extrabold">Nama grup</label>
+      <input
+        id="chat-group-name"
+        value={name}
+        maxLength={80}
+        required
+        onChange={(event) => setName(event.target.value)}
+        placeholder="Misalnya: Produksi minggu ini"
+        className={`${INPUT_CLASS} mt-1.5`}
+      />
+
+      <Field label="Jenis grup">
+        <ChoiceRow
+          options={[
+            { id: "grup", label: "Grup buatanmu" },
+            { id: "ruangan", label: "Grup ruangan" },
+          ]}
+          value={kind}
+          onChange={(next) => {
+            setKind(next);
+            if (next === "ruangan" && !name.trim()) {
+              const room = rooms.find((candidate) => candidate.id === roomId) ?? rooms[0];
+              if (room) setName(`Grup ${room.name}`);
+            }
+          }}
+        />
+      </Field>
+
+      {kind === "ruangan" && (
+        <>
+          <label htmlFor="chat-group-room" className="mt-4 block text-[13px] font-extrabold">Ruangan</label>
+          <select
+            id="chat-group-room"
+            value={roomId}
+            onChange={(event) => {
+              setRoomId(event.target.value);
+              if (!initial) {
+                const room = rooms.find((candidate) => candidate.id === event.target.value);
+                if (room) setName(`Grup ${room.name}`);
+              }
+            }}
+            className={`${INPUT_CLASS} mt-1.5`}
+          >
+            {rooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
+          </select>
+        </>
+      )}
+
+      <Field label="Anggota tetap">
+        <div className="grid gap-2 sm:grid-cols-2">
+          {employees.map((employee) => {
+            const npc = npcs.find((candidate) => candidate.id === employee.id);
+            const checked = memberIds.includes(employee.id);
+            return (
+              <label
+                key={employee.id}
+                className={`flex min-h-16 cursor-pointer items-center gap-3 rounded-[16px] border-2 px-3 py-2 ${checked ? "border-[var(--ink)] bg-white" : "border-transparent bg-[var(--surface-soft)]"}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  aria-label={`Anggota grup ${employee.name}`}
+                  onChange={() => setMemberIds((current) =>
+                    checked ? current.filter((id) => id !== employee.id) : [...current, employee.id])}
+                  className="h-5 w-5 shrink-0 accent-black"
+                />
+                {npc && <Avatar look={npc.look} bg={avatarBg(npc.id)} className="h-12 w-10 shrink-0 rounded-[16px]" />}
+                <span className="min-w-0">
+                  <span className="block truncate text-[14px] font-extrabold">{employee.name}</span>
+                  <span className="block truncate text-[11.5px] font-semibold text-[var(--dim)]">{employee.role || "Karyawan"}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </Field>
+
+      <div className="mt-5 border-t border-[var(--border)] pt-4">
+        <label className="flex min-h-11 cursor-pointer items-center justify-between gap-4">
+          <span>
+            <span className="block text-[14px] font-extrabold">Penyahut relevan</span>
+            <span className="mt-0.5 block text-[12px] font-semibold leading-snug text-[var(--dim)]">
+              Yang jobdesk atau skill-nya nyambung boleh menyahut. Mention tetap wajib dan melewati cooldown.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={enabled}
+            aria-label="Nyalakan penyahut relevan"
+            onChange={(event) => setEnabled(event.target.checked)}
+            className="h-6 w-6 shrink-0 accent-black"
+          />
+        </label>
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="chat-max-responders" className="text-[12.5px] font-extrabold">Maksimum penyahut</label>
+            <input
+              id="chat-max-responders"
+              type="number"
+              min={0}
+              max={4}
+              step={1}
+              value={maxResponders}
+              disabled={!enabled}
+              onChange={(event) => setMaxResponders(Number(event.target.value))}
+              className={`${INPUT_CLASS} mt-1.5 disabled:opacity-45`}
+            />
+          </div>
+          <div>
+            <label htmlFor="chat-cooldown" className="text-[12.5px] font-extrabold">Cooldown, detik</label>
+            <input
+              id="chat-cooldown"
+              type="number"
+              min={0}
+              max={3600}
+              step={1}
+              value={cooldownSeconds}
+              disabled={!enabled}
+              onChange={(event) => setCooldownSeconds(Number(event.target.value))}
+              className={`${INPUT_CLASS} mt-1.5 disabled:opacity-45`}
+            />
+          </div>
+        </div>
+      </div>
+
+      {error && <p role="alert" className="mt-3 text-sm font-bold">{error}</p>}
+      <div className="mt-5 flex flex-wrap gap-2">
+        <button type="button" onClick={onCancel} className="min-h-11 rounded-full bg-[var(--chip)] px-5 py-2.5 text-sm font-extrabold active:scale-95">
+          Batal
+        </button>
+        <button type="submit" disabled={save.isPending || remove.isPending} className="ui-button-black min-h-11 flex-1 rounded-full px-5 py-2.5 text-sm font-extrabold active:scale-[0.98] disabled:opacity-50">
+          {save.isPending ? "Menyimpan…" : initial ? "Simpan grup" : "Buat grup"}
+        </button>
+      </div>
+
+      {initial && (
+        <div className="mt-6 border-t border-[var(--border)] pt-4">
+          {confirmDelete ? (
+            <div className="rounded-[16px] bg-[var(--surface-soft)] p-4 ring-1 ring-[var(--ink)]">
+              <p className="text-[13px] font-bold leading-snug">
+                Hapus grup ini beserta riwayat chat dan berkas lokalnya? Tugas yang sudah dibuat tetap ada di papan tugas.
+              </p>
+              <div className="mt-3 flex gap-2">
+                <button type="button" disabled={remove.isPending} onClick={() => remove.mutate()} className="min-h-11 rounded-full bg-[var(--ink)] px-4 py-2.5 text-[13px] font-extrabold text-white active:scale-95 disabled:opacity-50">
+                  {remove.isPending ? "Menghapus…" : "Ya, hapus grup"}
+                </button>
+                <button type="button" onClick={() => setConfirmDelete(false)} className="min-h-11 rounded-full bg-white px-4 py-2.5 text-[13px] font-extrabold active:scale-95">
+                  Batal
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" onClick={() => setConfirmDelete(true)} className="min-h-11 rounded-full bg-[var(--chip)] px-4 py-2.5 text-[13px] font-extrabold active:scale-95">
+              Hapus grup
+            </button>
+          )}
+        </div>
+      )}
+    </form>
+  );
+}
+
+type ChatConversation = {
+  id: string;
+  title: string;
+  memberIds: string[];
+  group: ChatGroup | null;
+  employee: Employee | null;
+};
+
+function ChatBoard({
+  employees,
+  npcs,
+  chat,
+  activities,
+  playerName,
+  onChanged,
+  showToast,
+  onAddEmployee,
+  onOpenTasks,
+}: {
+  employees: Employee[];
+  npcs: NpcDef[];
+  chat: ChatData;
+  activities: Record<string, string>;
+  playerName: string;
+  onChanged: () => void;
+  showToast: (message: string) => void;
+  onAddEmployee: () => void;
+  onOpenTasks: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editor, setEditor] = useState<ChatGroup | "baru" | null>(null);
+  const [text, setText] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [mode, setMode] = useState<"pesan" | "tugas">("pesan");
+  const [taskEmployeeId, setTaskEmployeeId] = useState("");
+  const [voiceReply, setVoiceReply] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [speakingId, setSpeakingId] = useState<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+
+  const conversations = useMemo<ChatConversation[]>(() => [
+    ...employees.map((employee) => ({
+      id: `direct:${employee.id}`,
+      title: employee.name,
+      memberIds: [employee.id],
+      group: null,
+      employee,
+    })),
+    ...chat.groups.map((group) => ({
+      id: group.id,
+      title: group.name,
+      memberIds: group.memberIds.filter((id) => employees.some((employee) => employee.id === id)),
+      group,
+      employee: null,
+    })),
+  ], [chat.groups, employees]);
+  const active = conversations.find((conversation) => conversation.id === selectedId) ?? conversations[0];
+  const messages = active
+    ? chat.messages.filter((message) => message.conversationId === active.id)
+    : [];
+  const queue = active ? chat.queue.filter((job) => job.conversationId === active.id) : [];
+  const unreadActive = messages.filter((message) => message.authorType !== "bos" && !message.readAt).length;
+  const employeeName = (id: string | null) =>
+    employees.find((employee) => employee.id === id)?.name ?? "Karyawan lama";
+  const npcFor = (id: string | null) => npcs.find((npc) => npc.id === id);
+
+  useEffect(() => {
+    setText("");
+    setFiles([]);
+    setMode("pesan");
+    setVoiceReply(false);
+    setNotice("");
+    setError("");
+    setTaskEmployeeId(active?.memberIds[0] ?? "");
+    // A conversation change is the boundary for an unsent composer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.id]);
+
+  useEffect(() => {
+    if (active && !active.memberIds.includes(taskEmployeeId)) {
+      setTaskEmployeeId(active.memberIds[0] ?? "");
+    }
+  }, [active, taskEmployeeId]);
+
+  useEffect(() => {
+    if (!active || !unreadActive || editor) return;
+    if (!selectedId && !window.matchMedia("(min-width: 768px)").matches) return;
+    void api.readConversation(active.id).then(onChanged).catch(() => undefined);
+    // The conversation id and unread count are the real triggers; a
+    // polling render with the same values must not repeat the write.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.id, editor, selectedId, unreadActive]);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [active?.id, messages.length, queue.length]);
+
+  useEffect(() => () => {
+    if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop();
+    recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, []);
+
+  const send = useMutation({
+    mutationFn: async () => {
+      if (!active) throw new Error("Percakapannya tidak ketemu.");
+      return api.sendChatMessage({
+        conversationId: active.id,
+        text: text.trim(),
+        playerName,
+        files: await Promise.all(files.map(async (file) => ({
+          name: file.name,
+          dataBase64: await fileBase64(file),
+        }))),
+        mode,
+        taskEmployeeId: mode === "tugas" ? taskEmployeeId : "",
+        voiceReply: mode === "pesan" && voiceReply,
+      });
+    },
+    onSuccess: (result) => {
+      setText("");
+      setFiles([]);
+      setVoiceReply(false);
+      setError("");
+      setNotice(
+        result.notice ||
+          (result.task
+            ? `Tugas #${result.task.id} dibuat. Hasil dan berkasnya akan dilaporkan ke chat ini.`
+            : ""),
+      );
+      onChanged();
+    },
+    onError: (e) => setError(errorMessage(e, "Pesan gagal dikirim. Coba lagi ya.")),
+  });
+
+  const transfer = useMutation({
+    mutationFn: (vars: { messageId: number; employeeId: string }) =>
+      api.transferChatMessage(vars.messageId, vars.employeeId, playerName),
+    onSuccess: (result) => {
+      setSelectedId(result.conversationId);
+      setNotice(result.notice);
+      setError("");
+      onChanged();
+      showToast("Berkas dialihkan ke rekan yang mampu.");
+    },
+    onError: (e) => setError(errorMessage(e, "Berkas gagal dialihkan. Coba lagi ya.")),
+  });
+
+  const addFiles = (incoming: File[]) => {
+    const next = [...files, ...incoming];
+    if (next.length > 3) {
+      setError("Maksimal 3 berkas per pesan.");
+      return;
+    }
+    for (const file of incoming) {
+      const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+      if (!CHAT_FILE_EXTENSIONS.has(extension)) {
+        setError(`${file.name} belum didukung. Pakai gambar, TXT, MD, CSV, JSON, PDF, DOCX, atau audio.`);
+        return;
+      }
+      if (!file.size || file.size > 8_000_000) {
+        setError(`${file.name} harus berisi data dan maksimal 8 MB.`);
+        return;
+      }
+    }
+    if (next.reduce((total, file) => total + file.size, 0) > 12_000_000) {
+      setError("Total berkas satu pesan maksimal 12 MB.");
+      return;
+    }
+    setError("");
+    setFiles(next);
+  };
+
+  const stopRecordingTracks = () => {
+    recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    recordingStreamRef.current = null;
+  };
+
+  const toggleRecording = async () => {
+    if (recording) {
+      recorderRef.current?.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("Browser ini belum bisa merekam voice note. Berkas audio tetap bisa dilampirkan.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"]
+        .find((candidate) => MediaRecorder.isTypeSupported(candidate));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      recordingChunksRef.current = [];
+      recordingStreamRef.current = stream;
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) recordingChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        setRecording(false);
+        stopRecordingTracks();
+        const type = recorder.mimeType || "audio/webm";
+        const extension = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+        const blob = new Blob(recordingChunksRef.current, { type });
+        if (blob.size) {
+          addFiles([new File([blob], `voice-note-${Date.now()}.${extension}`, { type })]);
+        }
+      };
+      recorder.start();
+      setRecording(true);
+      setError("");
+    } catch {
+      stopRecordingTracks();
+      setError("Mikrofon belum bisa dipakai. Periksa izin browser, atau lampirkan berkas audio.");
+    }
+  };
+
+  const speak = (message: ChatMessage) => {
+    if (!("speechSynthesis" in window)) {
+      setError("Browser ini tidak punya suara perangkat untuk memutar balasan voice.");
+      return;
+    }
+    if (speakingId === message.id) {
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(message.text);
+    utterance.lang = "id-ID";
+    utterance.onend = () => setSpeakingId(null);
+    utterance.onerror = () => setSpeakingId(null);
+    setSpeakingId(message.id);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  if (!employees.length) {
+    return (
+      <section className="ui-chat-shell grid place-items-center rounded-[24px] border border-[var(--border)] bg-white p-6 text-center" aria-label="Chat kosong">
+        <div className="max-w-sm">
+          <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[var(--ink)] text-white" aria-hidden="true">
+            <Icon d={ICONS.chat} size={20} />
+          </span>
+          <h3 className="mt-4 text-[22px] font-extrabold tracking-[-0.035em]">Belum ada yang bisa diajak chat.</h3>
+          <p className="mt-2 text-sm font-semibold leading-snug text-[var(--dim)]">
+            Tambah karyawan pertama, tulis nama dan jobdesk-nya, lalu chat langsung dan grup akan muncul di sini.
+          </p>
+          <button type="button" onClick={onAddEmployee} className="ui-button-black mt-5 min-h-11 rounded-full px-5 py-2.5 text-sm font-extrabold active:scale-95">
+            Tambah karyawan
+          </button>
+        </div>
+      </section>
+    );
+  }
+  if (!active) return null;
+
+  const conversationRow = (conversation: ChatConversation) => {
+    const ownMessages = chat.messages.filter((message) => message.conversationId === conversation.id);
+    const last = ownMessages[ownMessages.length - 1];
+    const unread = ownMessages.filter((message) => message.authorType !== "bos" && !message.readAt).length;
+    const directNpc = conversation.employee ? npcFor(conversation.employee.id) : undefined;
+    const memberNpcs = conversation.memberIds
+      .map((id) => npcFor(id))
+      .filter((npc): npc is NpcDef => Boolean(npc));
+    const selected = active.id === conversation.id && !editor;
+    return (
+      <button
+        key={conversation.id}
+        type="button"
+        aria-current={selected ? "page" : undefined}
+        aria-label={`${conversation.title}${unread ? `, ${unread} belum dibaca` : ""}`}
+        onClick={() => {
+          setSelectedId(conversation.id);
+          setEditor(null);
+        }}
+        className={`flex min-h-[78px] w-full items-center gap-3 rounded-[16px] px-3 py-2.5 text-left active:scale-[0.99] ${selected ? "bg-[var(--ink)] text-white" : "hover:bg-[var(--surface-soft)]"}`}
+      >
+        {directNpc ? (
+          <Avatar look={directNpc.look} bg={avatarBg(directNpc.id)} className="h-14 w-12 shrink-0 rounded-[16px]" />
+        ) : (
+          <span className="flex w-14 shrink-0 justify-center"><AvatarStack people={memberNpcs} limit={3} /></span>
+        )}
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-[14.5px] font-extrabold">{conversation.title}</span>
+            {unread > 0 && (
+              <span className={`grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-extrabold ${selected ? "bg-white text-[var(--ink)]" : "bg-[var(--ink)] text-white"}`}>
+                {unread}
+              </span>
+            )}
+          </span>
+          <span className={`mt-0.5 block truncate text-[11.5px] font-semibold ${selected ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>
+            {conversation.employee
+              ? displayChatStatus(chat, conversation.employee.id, activities[conversation.employee.id]).label
+              : conversation.group?.roomName
+                ? `${conversation.group.roomName} · ${conversation.memberIds.length} anggota tetap`
+                : `${conversation.memberIds.length} anggota tetap`}
+          </span>
+          <span className={`mt-0.5 block truncate text-[12px] font-semibold ${selected ? "text-white" : "text-[var(--gray-strong)]"}`}>
+            {last ? last.text || "Berkas terlampir" : "Belum ada pesan"}
+          </span>
+        </span>
+      </button>
+    );
+  };
+
+  const activeNpc = active.employee ? npcFor(active.employee.id) : undefined;
+  const activeMemberNpcs = active.memberIds
+    .map((id) => npcFor(id))
+    .filter((npc): npc is NpcDef => Boolean(npc));
+  const detailVisible = Boolean(selectedId || editor);
+
+  return (
+    <section className="ui-chat-shell grid min-h-0 overflow-hidden rounded-[24px] border border-[var(--border)] bg-white md:grid-cols-[320px_minmax(0,1fr)]" aria-label="Chat dan grup">
+      <aside className={`${detailVisible ? "hidden md:flex" : "flex"} min-h-0 flex-col border-[var(--border)] md:border-r`} aria-label="Daftar percakapan">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] p-4">
+          <div>
+            <h3 className="text-[18px] font-extrabold tracking-[-0.03em]">Percakapan</h3>
+            <p className="mt-0.5 text-[11.5px] font-semibold text-[var(--dim)]">
+              {chat.queue.length ? `${chat.queue.length} jawaban jalan atau antre` : "Riwayat tersimpan lokal"}
+            </p>
+          </div>
+          <button type="button" onClick={() => setEditor("baru")} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2.5 text-[12.5px] font-extrabold active:scale-95">
+            <Icon d={ICONS.tambah} size={14} />
+            Grup baru
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+          <p className="px-2 pb-1.5 pt-1 text-[12px] font-extrabold text-[var(--dim)]">Langsung</p>
+          <div className="grid gap-1">
+            {conversations.filter((conversation) => !conversation.group).map(conversationRow)}
+          </div>
+          <p className="px-2 pb-1.5 pt-4 text-[12px] font-extrabold text-[var(--dim)]">Grup</p>
+          {chat.groups.length ? (
+            <div className="grid gap-1">
+              {conversations.filter((conversation) => conversation.group).map(conversationRow)}
+            </div>
+          ) : (
+            <p className="px-2 pb-3 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">
+              Belum ada grup. Buat grup biasa atau grup ruangan, lalu pilih anggota tetapnya.
+            </p>
+          )}
+        </div>
+      </aside>
+
+      <div className={`${detailVisible ? "flex" : "hidden md:flex"} min-h-0 min-w-0 flex-col`}>
+        {editor ? (
+          <ChatGroupEditor
+            key={editor === "baru" ? "baru" : editor.id}
+            initial={editor === "baru" ? null : editor}
+            employees={employees}
+            npcs={npcs}
+            rooms={chat.rooms}
+            onCancel={() => setEditor(null)}
+            onSaved={(group) => {
+              setEditor(null);
+              setSelectedId(group.id);
+              onChanged();
+              showToast(`Grup ${group.name} tersimpan.`);
+            }}
+            onDeleted={() => {
+              setEditor(null);
+              setSelectedId(null);
+              onChanged();
+              showToast("Grup dan riwayat chatnya dihapus.");
+            }}
+          />
+        ) : (
+          <>
+            <header className="flex shrink-0 items-center gap-3 border-b border-[var(--border)] px-3 py-3 sm:px-4">
+              <button type="button" onClick={() => setSelectedId(null)} aria-label="Kembali ke daftar percakapan" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--chip)] active:scale-95 md:hidden">
+                <Icon d={ICONS.kembali} size={16} />
+              </button>
+              {activeNpc ? (
+                <Avatar look={activeNpc.look} bg={avatarBg(activeNpc.id)} className="h-14 w-12 shrink-0 rounded-[16px]" />
+              ) : (
+                <AvatarStack people={activeMemberNpcs} limit={4} className="shrink-0" />
+              )}
+              <div className="min-w-0 flex-1">
+                <h3 className="truncate text-[18px] font-extrabold leading-tight tracking-[-0.03em]">{active.title}</h3>
+                {active.employee ? (
+                  <>
+                    <ChatStatusLabel compact status={displayChatStatus(chat, active.employee.id, activities[active.employee.id])} />
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      <CapabilityBadges capabilities={chat.capabilities[active.employee.id]} />
+                    </div>
+                  </>
+                ) : (
+                  <p className="mt-0.5 truncate text-[11.5px] font-semibold text-[var(--dim)]">
+                    {active.group?.roomName ? `${active.group.roomName} · ` : ""}
+                    {active.memberIds.map((id) => employeeName(id)).join(", ")}
+                    {active.group?.autoReply.enabled
+                      ? ` · maksimal ${active.group.autoReply.maxResponders} penyahut, cooldown ${active.group.autoReply.cooldownSeconds} detik`
+                      : " · penyahut otomatis mati"}
+                  </p>
+                )}
+              </div>
+              {active.group && (
+                <button type="button" onClick={() => setEditor(active.group)} className="min-h-11 shrink-0 rounded-full bg-[var(--chip)] px-4 py-2.5 text-[12.5px] font-extrabold active:scale-95">
+                  Edit grup
+                </button>
+              )}
+            </header>
+
+            <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-[var(--surface-soft)] px-3 py-4 sm:px-5" aria-label={`Riwayat ${active.title}`}>
+              {!messages.length && (
+                <div className="mx-auto max-w-sm py-10 text-center">
+                  <p className="text-[18px] font-extrabold tracking-[-0.03em]">Mulai dari pesanmu.</p>
+                  <p className="mt-2 text-[13px] font-semibold leading-snug text-[var(--dim)]">
+                    {active.group
+                      ? "Sebut @nama untuk jawaban wajib, atau tulis topiknya dan karyawan yang relevan boleh menyahut dalam batas grup."
+                      : "Tanya langsung, lampirkan berkas, rekam voice note, atau ubah mode menjadi Tugas kalau perlu alat dan hasil lengkap."}
+                  </p>
+                </div>
+              )}
+              <div className="grid gap-3">
+                {messages.map((message) => {
+                  const own = message.authorType === "bos";
+                  const system = message.authorType === "sistem";
+                  const senderNpc = npcFor(message.employeeId);
+                  const attachments = message.attachmentIds
+                    .map((id) => chat.files.find((file) => file.id === id))
+                    .filter((file): file is ChatFile => Boolean(file));
+                  if (system) {
+                    return (
+                      <p key={message.id} role="status" className="motion-rise mx-auto max-w-[92%] rounded-[16px] bg-white px-4 py-3 text-center text-[12.5px] font-bold leading-snug ring-1 ring-[var(--border)]">
+                        {message.text}
+                        <span className="mt-1 block text-[10.5px] font-semibold text-[var(--dim)]">{chatTime(message.createdAt)}</span>
+                      </p>
+                    );
+                  }
+                  return (
+                    <article key={message.id} className={`motion-rise flex min-w-0 gap-2.5 ${own ? "justify-end" : "justify-start"}`}>
+                      {!own && senderNpc && (
+                        <Avatar look={senderNpc.look} bg={avatarBg(senderNpc.id)} className="mt-1 h-11 w-9 shrink-0 rounded-[16px]" />
+                      )}
+                      <div className={`min-w-0 max-w-[88%] rounded-[20px] px-4 py-3 sm:max-w-[76%] ${own ? "rounded-br-md bg-[var(--ink)] text-white" : "rounded-bl-md bg-white ring-1 ring-[var(--border)]"}`}>
+                        <p className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-extrabold ${own ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>
+                          <span>{own ? playerName : employeeName(message.employeeId)}</span>
+                          <span>{chatTime(message.createdAt)}</span>
+                          {message.kind === "tugas" && <span>Tugas #{message.taskId}</span>}
+                          {message.kind === "hasil-tugas" && <span>Hasil tugas #{message.taskId}</span>}
+                          {message.voice && <span>Balasan voice</span>}
+                        </p>
+                        {message.text && (
+                          <p className="mt-1.5 whitespace-pre-wrap break-words text-[14.5px] leading-relaxed">{message.text}</p>
+                        )}
+                        {attachments.map((file) => <ChatAttachment key={file.id} file={file} dark={own} />)}
+                        {(message.voice || message.kind === "hasil-tugas" || message.transferToIds.length > 0) && (
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            {message.voice && message.text && (
+                              <button type="button" onClick={() => speak(message)} className="flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--ink)] px-3.5 py-2.5 text-[12px] font-extrabold text-white active:scale-95">
+                                <Icon d={speakingId === message.id ? ICONS.berhenti : ICONS.putar} size={14} />
+                                {speakingId === message.id ? "Berhenti" : "Putar suara perangkat"}
+                              </button>
+                            )}
+                            {message.kind === "hasil-tugas" && (
+                              <button type="button" onClick={onOpenTasks} className="min-h-11 rounded-full bg-[var(--chip)] px-3.5 py-2.5 text-[12px] font-extrabold text-[var(--ink)] active:scale-95">
+                                Lihat papan tugas
+                              </button>
+                            )}
+                            {message.transferToIds.map((id) => (
+                              <button
+                                key={id}
+                                type="button"
+                                disabled={transfer.isPending}
+                                onClick={() => transfer.mutate({ messageId: message.id, employeeId: id })}
+                                className="min-h-11 rounded-full bg-[var(--ink)] px-3.5 py-2.5 text-[12px] font-extrabold text-white active:scale-95 disabled:opacity-50"
+                              >
+                                Alihkan ke {employeeName(id)}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+                {queue.map((job) => (
+                  <p key={job.id} role="status" className="motion-rise flex w-fit max-w-[92%] items-center gap-2 rounded-[16px] bg-white px-4 py-3 text-[12.5px] font-bold ring-1 ring-[var(--border)]">
+                    <TypingDots className="shrink-0 text-[var(--dim)]" />
+                    <span>
+                      {employeeName(job.employeeId)} {job.status === "dikerjakan" ? "lagi menjawab" : "antre menjawab"}
+                      {job.reason === "mention" ? " karena di-mention" : job.reason === "relevan" ? " karena relevan" : ""}
+                    </span>
+                  </p>
+                ))}
+              </div>
+            </div>
+
+            <form
+              className="shrink-0 border-t border-[var(--border)] bg-white p-3 sm:p-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!active.memberIds.length) {
+                  setError("Grup ini belum punya anggota yang masih ada. Edit grup dan pilih anggota dulu.");
+                  return;
+                }
+                if (!text.trim() && !files.length) {
+                  setError("Tulis pesan, lampirkan berkas, atau rekam voice note dulu.");
+                  return;
+                }
+                if (mode === "tugas" && !taskEmployeeId) {
+                  setError("Pilih karyawan untuk tugas ini.");
+                  return;
+                }
+                setError("");
+                send.mutate();
+              }}
+            >
+              {notice && <p role="status" className="mb-2 rounded-[16px] bg-[var(--surface-soft)] px-3.5 py-2.5 text-[12.5px] font-bold leading-snug">{notice}</p>}
+              {error && <p role="alert" className="mb-2 text-[13px] font-bold">{error}</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex rounded-full bg-[var(--chip)] p-1" role="group" aria-label="Mode kiriman chat">
+                  {(["pesan", "tugas"] as const).map((candidate) => (
+                    <button
+                      key={candidate}
+                      type="button"
+                      aria-pressed={mode === candidate}
+                      onClick={() => setMode(candidate)}
+                      className={`min-h-10 rounded-full px-4 py-2 text-[12.5px] font-extrabold active:scale-95 ${mode === candidate ? "bg-[var(--ink)] text-white" : "text-[var(--dim)]"}`}
+                    >
+                      {candidate === "pesan" ? "Pesan" : "Tugas"}
+                    </button>
+                  ))}
+                </div>
+                {mode === "tugas" && (
+                  <>
+                    <label htmlFor="chat-task-employee" className="sr-only">Karyawan pelaksana tugas</label>
+                    <select
+                      id="chat-task-employee"
+                      value={taskEmployeeId}
+                      onChange={(event) => setTaskEmployeeId(event.target.value)}
+                      className="min-h-11 min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3.5 text-[13px] font-extrabold outline-none focus:ring-2 focus:ring-[var(--ink)] sm:flex-none"
+                    >
+                      {active.memberIds.map((id) => <option key={id} value={id}>{employeeName(id)}</option>)}
+                    </select>
+                  </>
+                )}
+                {mode === "pesan" && active.group && (
+                  <div className="flex min-w-0 flex-wrap gap-1" aria-label="Mention anggota grup">
+                    {active.memberIds.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setText((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}@${employeeName(id)} `)}
+                        className="min-h-10 rounded-full bg-[var(--surface-soft)] px-3 py-2 text-[11.5px] font-extrabold active:scale-95"
+                      >
+                        @{employeeName(id)}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setText((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}@semua `)}
+                      className="min-h-10 rounded-full bg-[var(--surface-soft)] px-3 py-2 text-[11.5px] font-extrabold active:scale-95"
+                    >
+                      @semua
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {files.length > 0 && (
+                <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Berkas yang akan dikirim">
+                  {files.map((file, index) => (
+                    <li key={`${file.name}-${index}`} className="flex min-h-11 max-w-full items-center gap-2 rounded-full bg-[var(--surface-soft)] py-1.5 pl-3.5 pr-1.5 text-[12px] font-bold">
+                      <span className="max-w-[220px] truncate">{file.name} · {fileSize(file.size)}</span>
+                      <button type="button" aria-label={`Batalkan berkas ${file.name}`} onClick={() => setFiles((current) => current.filter((_, candidate) => candidate !== index))} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white active:scale-95">
+                        <Icon d={ICONS.tutup} size={13} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <label htmlFor="chat-message" className="sr-only">
+                {mode === "tugas" ? "Brief tugas" : `Pesan ke ${active.title}`}
+              </label>
+              <textarea
+                id="chat-message"
+                value={text}
+                maxLength={4000}
+                rows={2}
+                onChange={(event) => setText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
+                placeholder={mode === "tugas"
+                  ? "Tulis tugas lengkapnya. Alat dan kartu izin tetap berlaku."
+                  : active.group
+                    ? "Tulis pesan. @nama wajib menjawab."
+                    : `Tulis pesan ke ${active.title}.`}
+                className="mt-2 min-h-[68px] w-full resize-none rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-[15px] font-semibold leading-snug outline-none placeholder:text-[var(--dim)] focus:border-[var(--ink)] focus:ring-2 focus:ring-[var(--ink)]"
+              />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <label className={`flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--chip)] px-3.5 py-2.5 text-[12.5px] font-extrabold active:scale-95 ${files.length >= 3 ? "pointer-events-none opacity-45" : ""}`}>
+                  <Icon d={ICONS.lampiran} size={15} />
+                  Berkas
+                  <input
+                    type="file"
+                    multiple
+                    accept={CHAT_FILE_ACCEPT}
+                    aria-label="Lampirkan gambar, dokumen, atau audio"
+                    disabled={files.length >= 3}
+                    onChange={(event) => {
+                      addFiles([...(event.target.files ?? [])]);
+                      event.target.value = "";
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={files.length >= 3 && !recording}
+                  onClick={() => void toggleRecording()}
+                  aria-pressed={recording}
+                  className={`flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-2.5 text-[12.5px] font-extrabold active:scale-95 disabled:opacity-45 ${recording ? "bg-[var(--ink)] text-white" : "bg-[var(--chip)]"}`}
+                >
+                  <Icon d={recording ? ICONS.berhenti : ICONS.mikrofon} size={15} />
+                  {recording ? "Berhenti rekam" : "Voice note"}
+                </button>
+                {mode === "pesan" && (
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-[var(--surface-soft)] px-3.5 py-2.5 text-[12.5px] font-extrabold">
+                    <input
+                      type="checkbox"
+                      checked={voiceReply}
+                      aria-label="Minta balasan voice"
+                      onChange={(event) => setVoiceReply(event.target.checked)}
+                      className="h-5 w-5 accent-black"
+                    />
+                    Balasan voice
+                  </label>
+                )}
+                <span className="hidden min-w-0 flex-1 text-[11px] font-semibold leading-snug text-[var(--dim)] lg:block">
+                  Maksimal 3 berkas, 8 MB per berkas, 12 MB total. Dokumen diekstrak lokal.
+                </span>
+                <button type="submit" disabled={send.isPending || recording} className="ui-button-black ml-auto flex min-h-12 shrink-0 items-center gap-1.5 rounded-full px-5 py-3 text-sm font-extrabold active:scale-95 disabled:opacity-50">
+                  <Icon d={ICONS.kirim} size={15} />
+                  {send.isPending ? "Mengirim…" : mode === "tugas" ? "Kirim tugas" : "Kirim"}
+                </button>
+              </div>
+            </form>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ChatSettingsPanel({
+  initial,
+  onChanged,
+  showToast,
+}: {
+  initial: ChatSettings;
+  onChanged: () => void;
+  showToast: (message: string) => void;
+}) {
+  const [settings, setSettings] = useState<ChatSettings>(initial);
+  const [error, setError] = useState("");
+  const [permission, setPermission] = useState(() =>
+    "Notification" in window ? Notification.permission : "unsupported",
+  );
+  const save = useMutation({
+    mutationFn: () => api.saveChatSettings(settings),
+    onSuccess: () => {
+      onChanged();
+      showToast("Pengaturan chat dan notifikasi tersimpan.");
+    },
+    onError: (e) => setError(errorMessage(e, "Pengaturan chat gagal disimpan. Coba lagi ya.")),
+  });
+  const rows: Array<{
+    id: keyof ChatSettings["browser"];
+    label: string;
+    note: string;
+  }> = [
+    { id: "messages", label: "Pesan baru", note: "Jawaban karyawan dan kabar chat yang belum dibaca." },
+    { id: "tasks", label: "Tugas selesai atau gagal", note: "Hasil tugas akar, termasuk tugas dari chat." },
+    { id: "approvals", label: "Kartu izin menunggu", note: "Alat yang berhenti sampai kamu menjawab kartunya." },
+  ];
+
+  return (
+    <form
+      className="ui-card p-5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (/\s/.test(settings.transcriptionCommand.trim())) {
+          setError("Perintah transkripsi harus satu executable tanpa argumen. Berkas audio dikirim sebagai argumen pertama.");
+          return;
+        }
+        setError("");
+        save.mutate();
+      }}
+    >
+      <h3 className="text-[20px] font-extrabold tracking-[-0.03em]">Notifikasi browser dan HP</h3>
+      <p className="mt-1 text-[13px] font-semibold leading-snug text-[var(--dim)]">
+        Tanda belum dibaca di kantor selalu ada. Notifikasi perangkat hanya muncul kalau jenisnya menyala dan browser ini sudah memberi izin.
+      </p>
+      <div className="mt-4 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+        {rows.map((row) => (
+          <label key={row.id} className="flex min-h-16 cursor-pointer items-center justify-between gap-4 py-3">
+            <span>
+              <span className="block text-[14px] font-extrabold">{row.label}</span>
+              <span className="mt-0.5 block text-[12px] font-semibold leading-snug text-[var(--dim)]">{row.note}</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={settings.browser[row.id]}
+              aria-label={`Notifikasi browser ${row.label.toLowerCase()}`}
+              onChange={(event) => setSettings((current) => ({
+                ...current,
+                browser: { ...current.browser, [row.id]: event.target.checked },
+              }))}
+              className="h-6 w-6 shrink-0 accent-black"
+            />
+          </label>
+        ))}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={permission === "unsupported" || permission === "granted"}
+          onClick={() => {
+            if (!("Notification" in window)) return;
+            void Notification.requestPermission().then(setPermission);
+          }}
+          className="ui-button-outline min-h-11 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-95 disabled:opacity-45"
+        >
+          {permission === "granted" ? "Izin browser sudah diberikan" : "Minta izin browser"}
+        </button>
+        <p className="text-[12.5px] font-semibold text-[var(--dim)]" role="status">
+          {permission === "unsupported"
+            ? "Browser ini tidak menyediakan notifikasi perangkat."
+            : permission === "denied"
+              ? "Izin ditolak di browser ini. Ubah dari pengaturan situs kalau mau dinyalakan."
+              : permission === "granted"
+                ? "Perangkat ini boleh menampilkan notifikasi mexoffice."
+                : "Izin perangkat belum diminta."}
+        </p>
+      </div>
+
+      <h3 className="mt-7 text-[20px] font-extrabold tracking-[-0.03em]">Transkripsi voice note lokal</h3>
+      <p className="mt-1 text-[13px] font-semibold leading-snug text-[var(--dim)]">
+        Audio tidak dikirim ke layanan transkripsi cloud. Isi satu executable lokal pilihanmu. Mexoffice memanggilnya dengan path audio sebagai argumen pertama dan membaca transkrip dari stdout.
+      </p>
+      <label htmlFor="chat-transcription-command" className="mt-4 block text-[13px] font-extrabold">
+        Perintah transkripsi lokal <span className="font-semibold text-[var(--dim)]">(boleh kosong)</span>
+      </label>
+      <input
+        id="chat-transcription-command"
+        value={settings.transcriptionCommand}
+        maxLength={500}
+        onChange={(event) => setSettings((current) => ({
+          ...current,
+          transcriptionCommand: event.target.value,
+        }))}
+        placeholder="/path/ke/transcribe-lokal"
+        className={`${INPUT_CLASS} font-game mt-1.5`}
+      />
+      <p className="mt-1.5 text-[12px] font-semibold leading-snug text-[var(--dim)]">
+        Kalau kosong, voice note tetap tersimpan dan bisa diputar, tetapi karyawan tidak dibangunkan dari audio tanpa teks.
+      </p>
+      {error && <p role="alert" className="mt-3 text-sm font-bold">{error}</p>}
+      <button type="submit" disabled={save.isPending} className="ui-button-black mt-5 min-h-12 w-full rounded-full px-5 py-3 text-sm font-extrabold active:scale-[0.98] disabled:opacity-50">
+        {save.isPending ? "Menyimpan…" : "Simpan pengaturan chat"}
+      </button>
+    </form>
+  );
+}
 
 function VisualSettingsPanel({
   value,
@@ -2710,7 +4036,7 @@ function RoomInteriorView({
         aria-label={`Interior 3D ${zone.name}. Geser untuk memutar kamera 360 derajat, cubit atau scroll untuk zoom. Tombol Keluar atau Esc kembali ke kantor.`}
       />
 
-      <header className="chrome-top-in pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 px-3 pt-3 sm:px-4">
+      <header className="chrome-top-in pointer-events-none absolute inset-x-0 top-[68px] z-10 flex items-start gap-2 px-3 sm:px-4">
         <div className="ui-shadow-card min-w-0 rounded-[24px] bg-white px-4 py-3 text-[var(--ink)]">
           <p className="flex items-center gap-2 text-[18px] font-extrabold leading-tight tracking-[-0.03em]">
             {zone.name}
@@ -2825,7 +4151,7 @@ function RoomInfoPanel({
   return (
     <section
       aria-label={`Info ${zone.name}`}
-      className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 max-h-[48dvh] overflow-y-auto rounded-[24px] bg-white p-5 text-[var(--ink)] md:inset-x-auto md:bottom-auto md:right-4 md:top-4 md:max-h-[calc(100%-32px)] md:w-[348px]`}
+      className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 max-h-[48dvh] overflow-y-auto rounded-[24px] bg-white p-5 text-[var(--ink)] md:inset-x-auto md:bottom-auto md:right-4 md:top-[68px] md:max-h-[calc(100%-84px)] md:w-[348px]`}
     >
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
@@ -2971,27 +4297,30 @@ function Sheet({
   panelId,
   title,
   onClose,
+  wide = false,
   children,
 }: {
   panelId: PanelId;
   title: string;
   onClose: () => void;
+  wide?: boolean;
   children: ReactNode;
 }) {
   const { panelLeaving } = useContext(MotionShellContext);
   if (panelSurface(panelId) === "halaman") {
+    const width = wide ? "max-w-[1180px]" : "max-w-[880px]";
     return (
       <div className="absolute inset-0 z-40" role="region" aria-label={title}>
         <div className={`${panelLeaving ? "page-out pointer-events-none" : "page-in"} ui-page absolute inset-0 flex flex-col overflow-hidden`}>
-          <div className="mx-auto flex w-full max-w-[880px] shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-6 sm:px-8 sm:pt-8">
+          <div className={`mx-auto flex w-full ${width} shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-[76px] sm:px-8 sm:pt-[84px]`}>
             <h2 className="min-w-0 truncate text-[32px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] sm:text-[36px]">{title}</h2>
             <button type="button" aria-label={`Kembali ke kantor dari ${title.toLowerCase()}`} onClick={onClose} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13.5px] font-extrabold active:scale-95">
               <Icon d={ICONS.kembali} size={15} />
               Kantor
             </button>
           </div>
-          <div className="panel-content-in min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-[880px] px-4 pb-safe-offset-6 pt-2 sm:px-8">{children}</div>
+          <div className={`panel-content-in min-h-0 flex-1 ${wide ? "overflow-hidden" : "overflow-y-auto"}`}>
+            <div className={`mx-auto w-full ${width} px-4 pt-2 sm:px-8 ${wide ? "h-full pb-4" : "pb-safe-offset-6"}`}>{children}</div>
           </div>
         </div>
       </div>
@@ -3000,7 +4329,7 @@ function Sheet({
   return (
     <div className="absolute inset-0 z-40" role="dialog" aria-label={title}>
       <button type="button" aria-label="Tutup panel" onClick={onClose} className={`${panelLeaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/10 sm:bg-transparent`} />
-      <div className={`${panelLeaving ? "panel-out pointer-events-none" : "panel-in"} ui-panel absolute inset-x-2 bottom-2 top-16 flex flex-col overflow-hidden sm:inset-x-auto sm:bottom-3 sm:right-3 sm:top-3 sm:w-[min(540px,calc(100%-24px))]`}>
+      <div className={`${panelLeaving ? "panel-out pointer-events-none" : "panel-in"} ui-panel absolute inset-x-2 bottom-2 top-[68px] flex flex-col overflow-hidden sm:inset-x-auto sm:bottom-3 sm:right-3 sm:top-[68px] sm:w-[min(540px,calc(100%-24px))]`}>
         <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-5 sm:px-6 sm:pt-6">
           <h2 className="min-w-0 truncate text-[26px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)]">{title}</h2>
           <button type="button" aria-label={`Tutup ${title.toLowerCase()}`} onClick={onClose} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13.5px] font-extrabold active:scale-95">
@@ -4218,6 +5547,7 @@ function EmployeeEditor({
   mainLabel,
   skills,
   mcpServers,
+  capabilities,
   focusSkills = false,
   onCancel,
   onSaved,
@@ -4226,6 +5556,7 @@ function EmployeeEditor({
   mainLabel: string;
   skills: Skill[];
   mcpServers: McpServer[];
+  capabilities?: ModelCapabilities;
   focusSkills?: boolean;
   onCancel: () => void;
   onSaved: (employee: Employee, created: boolean) => void;
@@ -4246,6 +5577,9 @@ function EmployeeEditor({
   const [workspace, setWorkspace] = useState(initial?.workspace ?? "");
   const [skillIds, setSkillIds] = useState<string[]>(initial?.skillIds ?? []);
   const [mcpTools, setMcpTools] = useState<string[]>(initial?.mcpTools ?? []);
+  const [capabilityOverride, setCapabilityOverride] = useState<CapabilityOverride>(
+    initial?.capabilityOverride ?? { image: null, file: null, voice: null },
+  );
   const toggle = (list: string[], set: (next: string[]) => void, id: string) =>
     set(list.includes(id) ? list.filter((item) => item !== id) : [...list, id]);
   const [error, setError] = useState("");
@@ -4313,6 +5647,7 @@ function EmployeeEditor({
           workspace: workspace.trim(),
           skillIds,
           mcpTools,
+          capabilityOverride,
         });
       }}
     >
@@ -4481,6 +5816,44 @@ function EmployeeEditor({
           </p>
         </div>
       </div>
+
+      <Field label="Kemampuan model di chat">
+        <p className="mb-3 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">
+          {capabilities
+            ? `${capabilities.brainLabel}${capabilities.model ? ` · ${capabilities.model}` : ""}. Deteksi: gambar ${capabilities.detected.image ? "bisa" : "tidak"}, file ${capabilities.detected.file ? "bisa" : "tidak"}, voice ${capabilities.detected.voice ? "bisa" : "tidak"}. ${capabilities.note}`
+            : "Setelah karyawan disimpan, mexoffice mendeteksi kemampuan dari provider dan nama modelnya secara konservatif. Koreksi di sini kalau model baru belum dikenal."}
+        </p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {([
+            ["image", "Gambar"],
+            ["file", "File"],
+            ["voice", "Voice"],
+          ] as const).map(([id, label]) => (
+            <div key={id}>
+              <label htmlFor={`employee-capability-${id}`} className="text-[12.5px] font-extrabold">
+                {label}
+              </label>
+              <select
+                id={`employee-capability-${id}`}
+                aria-label={`Koreksi kemampuan ${label.toLowerCase()} karyawan`}
+                value={capabilityOverride[id] === null ? "otomatis" : capabilityOverride[id] ? "bisa" : "tidak"}
+                onChange={(event) => setCapabilityOverride((current) => ({
+                  ...current,
+                  [id]: event.target.value === "otomatis" ? null : event.target.value === "bisa",
+                }))}
+                className={`${INPUT_CLASS} mt-1.5`}
+              >
+                <option value="otomatis">Otomatis</option>
+                <option value="bisa">Bisa</option>
+                <option value="tidak">Tidak bisa</option>
+              </select>
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-[12px] font-semibold leading-snug text-[var(--dim)]">
+          Gambar hanya dikirim kalau kemampuan gambar menyala. Dokumen diekstrak menjadi teks lokal. Balasan voice diputar dengan suara perangkat dan hanya ditawarkan untuk model yang ditandai bisa voice.
+        </p>
+      </Field>
 
       <label htmlFor="employee-workspace" className="mt-4 block text-[13px] font-extrabold text-[var(--ink)]">
         Folder kerja <span className="normal-case">(boleh kosong)</span>

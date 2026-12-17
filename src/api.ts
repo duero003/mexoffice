@@ -100,6 +100,12 @@ export type EmployeeCharacter =
   | { type: "library"; id: string }
   | { type: "upload"; imageDataUrl: string };
 
+export interface CapabilityOverride {
+  image: boolean | null;
+  file: boolean | null;
+  voice: boolean | null;
+}
+
 export interface Employee {
   id: string;
   name: string;
@@ -116,6 +122,7 @@ export interface Employee {
   skillIds: string[];
   /** MCP tool keys installed directly; skills can add more. */
   mcpTools: string[];
+  capabilityOverride: CapabilityOverride;
   createdAt: string;
   updatedAt: string;
 }
@@ -131,6 +138,7 @@ export interface EmployeeInput {
   workspace: string;
   skillIds: string[];
   mcpTools: string[];
+  capabilityOverride: CapabilityOverride;
 }
 
 export interface Note {
@@ -155,9 +163,12 @@ export interface OfficeTask {
   depth: number;
   chain: string[];
   delegatedBy: string | null;
-  source: "pemilik" | "delegasi" | "rapat";
+  source: "pemilik" | "delegasi" | "rapat" | "chat";
   meetingId: number | null;
   playerName?: string;
+  chatConversationId: string | null;
+  chatMessageId: number | null;
+  chatAttachmentIds: string[];
 }
 
 export interface Meeting {
@@ -192,6 +203,115 @@ export interface HarnessStatus {
   permissionMode: PermissionMode;
 }
 
+export interface ChatGroup {
+  id: string;
+  name: string;
+  kind: "grup" | "ruangan";
+  roomId: string | null;
+  roomName: string;
+  memberIds: string[];
+  autoReply: { enabled: boolean; maxResponders: number; cooldownSeconds: number };
+  memory: string;
+  lastAutoReplyAt: Record<string, string>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ChatGroupInput = Pick<ChatGroup, "name" | "kind" | "roomId" | "memberIds" | "autoReply">;
+
+export interface ChatMessage {
+  id: number;
+  conversationId: string;
+  authorType: "bos" | "karyawan" | "sistem";
+  employeeId: string | null;
+  text: string;
+  attachmentIds: string[];
+  mentionIds: string[];
+  taskId: number | null;
+  kind: "pesan" | "tugas" | "hasil-tugas" | "status";
+  voice: boolean;
+  transferToIds: string[];
+  sourceMessageId: number | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface ChatFile {
+  id: string;
+  conversationId: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: "gambar" | "dokumen" | "voice" | "berkas";
+  recipientIds: string[];
+  uploaderType: "bos" | "karyawan";
+  employeeId: string | null;
+  extractionNote: string;
+  transcript: string;
+  hasExtractedText: boolean;
+  createdAt: string;
+}
+
+export interface ChatQueueJob {
+  id: string;
+  conversationId: string;
+  messageId: number;
+  employeeId: string;
+  reason: "langsung" | "mention" | "relevan";
+  voice: boolean;
+  status: "antrean" | "dikerjakan";
+  createdAt: string;
+}
+
+export interface OfficeNotification {
+  id: number;
+  type: "pesan" | "tugas-selesai" | "tugas-gagal";
+  title: string;
+  body: string;
+  taskId: number | null;
+  conversationId: string | null;
+  messageId: number | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface ChatSettings {
+  browser: { messages: boolean; tasks: boolean; approvals: boolean };
+  transcriptionCommand: string;
+}
+
+export interface ChatStatus {
+  state: "online" | "sibuk" | "tidak-tersambung";
+  label: string;
+  queuedChat: number;
+  queuedTasks: number;
+  taskId: number | null;
+}
+
+export interface ModelCapabilities {
+  image: boolean;
+  file: boolean;
+  voice: boolean;
+  detected: { image: boolean; file: boolean; voice: boolean };
+  override: CapabilityOverride;
+  brainId: BrainId;
+  brainLabel: string;
+  model: string;
+  note: string;
+}
+
+export interface ChatData {
+  groups: ChatGroup[];
+  messages: ChatMessage[];
+  files: ChatFile[];
+  queue: ChatQueueJob[];
+  notifications: OfficeNotification[];
+  settings: ChatSettings;
+  statuses: Record<string, ChatStatus>;
+  capabilities: Record<string, ModelCapabilities>;
+  rooms: Array<{ id: string; name: string }>;
+}
+
 export interface OfficeData {
   profile: OfficeProfile | null;
   employees: Employee[];
@@ -203,6 +323,7 @@ export interface OfficeData {
   mcpServers: McpServer[];
   approvals: Approval[];
   harness: HarnessStatus;
+  chat: ChatData;
 }
 
 export interface BrainConfigView {
@@ -312,6 +433,49 @@ export const api = {
     activity: string;
     room: string;
   }) => request<{ reply: string }>("/api/chat", json("POST", args)),
+
+  addChatGroup: (input: ChatGroupInput) =>
+    request<{ group: ChatGroup }>("/api/chat/groups", json("POST", input)),
+
+  updateChatGroup: (id: string, input: ChatGroupInput) =>
+    request<{ group: ChatGroup }>(`/api/chat/groups/${encodeURIComponent(id)}`, json("PUT", input)),
+
+  deleteChatGroup: (id: string) =>
+    request<{ ok: boolean }>(`/api/chat/groups/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  sendChatMessage: (args: {
+    conversationId: string;
+    text: string;
+    playerName: string;
+    files: Array<{ name: string; dataBase64: string }>;
+    mode: "pesan" | "tugas";
+    taskEmployeeId: string;
+    voiceReply: boolean;
+  }) =>
+    request<{
+      message: ChatMessage;
+      task: OfficeTask | null;
+      queued: ChatQueueJob[];
+      notice: string;
+    }>("/api/chat/messages", json("POST", args)),
+
+  readConversation: (conversationId: string) =>
+    request<{ ok: boolean }>(
+      `/api/chat/conversations/${encodeURIComponent(conversationId)}/read`,
+      json("POST", {}),
+    ),
+
+  transferChatMessage: (id: number, employeeId: string, playerName: string) =>
+    request<{ message: ChatMessage; notice: string; conversationId: string }>(
+      `/api/chat/messages/${id}/transfer`,
+      json("POST", { employeeId, playerName }),
+    ),
+
+  saveChatSettings: (settings: ChatSettings) =>
+    request<{ settings: ChatSettings }>("/api/chat/settings", json("PUT", settings)),
+
+  readNotifications: (types: OfficeNotification["type"][]) =>
+    request<{ ok: boolean }>("/api/notifications/read", json("POST", { types })),
 
   assignTask: (args: { npcId: string; brief: string; playerName: string }) =>
     request<{ task: OfficeTask }>("/api/tasks", json("POST", args)),

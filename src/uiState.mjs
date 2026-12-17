@@ -21,6 +21,7 @@
 
 /** Every panel the shell can open, one at a time. */
 export const PANEL_IDS = [
+  "chat",
   "tim",
   "tugas",
   "rapat",
@@ -111,11 +112,11 @@ export function isCleanViewKey(event) {
 
 /**
  * The menus that replace the office area (v0.3.7, the owner's split):
- * Tim, Delegasi, Harness, and Pengaturan are management and long
- * forms, so they get the whole office area as a page. The employee
+ * Chat, Tim, Delegasi, Harness, and Pengaturan need a whole work
+ * surface, so they get the office area as a page. The employee
  * editor is not a menu, but it is Tim's own long form and follows Tim.
  */
-export const PAGE_MENU_IDS = ["tim", "delegasi", "harness", "pengaturan"];
+export const PAGE_MENU_IDS = ["chat", "tim", "delegasi", "harness", "pengaturan"];
 
 /**
  * The menus that float over the office: Skill & MCP, Tugas, Rapat,

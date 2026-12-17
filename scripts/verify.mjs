@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3.8 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.9 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -59,7 +59,13 @@
 // rel dan bilah atas tepat setengah ukurannya, lapisan sidebar
 // konsentris, latar gelap hanya ada di area kantor, celah shell
 // hilang saat sidebar sembunyi, dan tangga radius anti-slop tetap
-// 16/20/24px di luar kapsul navigasi.
+// 16/20/24px di luar kapsul navigasi. v0.3.9 menjalankan chat langsung
+// dan grup ujung ke ujung dengan mock: mention wajib, penyahut relevan
+// yang dibatasi maksimum dan cooldown, grup ruangan beranggota tetap,
+// status dan antrean, belum dibaca, berkas dan gambar dengan aturan
+// kemampuan, dokumen lokal, voice note lewat perintah lokal mock,
+// tugas dari chat beserta berkas hasilnya, dan kapsul atas overlay
+// tanpa bidang persegi di belakangnya dari CSS bundle.
 // Akun, CLI, dan server MCP
 // pihak ketiga tetap harus dites dari kantor.
 
@@ -121,6 +127,20 @@ function scenario(prompt, who) {
     });
   }
   if (prompt.includes("sedang rapat tim")) return `Dari sisi saya (${who}), rencananya masuk akal dan bisa dimulai.`;
+  const employee = prompt.match(/Kamu adalah ([^,]+),/)?.[1] || who;
+  if (prompt.includes("Tulis balasanmu sekarang")) {
+    const markers = [...prompt.matchAll(/CHAT-[A-Z0-9-]+/g)].map((match) => match[0]);
+    const chatMarker = markers[markers.length - 1] || "CHAT-TANPA-PENANDA";
+    if (chatMarker === "CHAT-BERKAS") {
+      return [
+        `Balasan ${employee} untuk ${chatMarker}.`,
+        "```mexoffice-file",
+        JSON.stringify({ name: "balasan-chat.md", content: "Isi berkas balasan chat 44.\n" }),
+        "```",
+      ].join("\n");
+    }
+    return `Balasan ${employee} untuk ${chatMarker} lewat ${who}.`;
+  }
   const marker = prompt.match(/Tugas dari [^\n]*:\n\n([A-Z0-9-]+)/)?.[1];
   const toolBlock = (tool, args) =>
     "```mexoffice-tool\n" + JSON.stringify({ tool, args, reason: "tes" }) + "\n```";
@@ -181,11 +201,13 @@ function scenario(prompt, who) {
     "TES-MCP-TULIS": { tool: "mcp:catatan-lokal:catat_baru", args: { text: "catatan tes" }, reason: "tes" },
     "TES-MCP-HAPUS": { tool: "mcp:catatan-lokal:hapus_semua", args: {}, reason: "tes" },
     "TES-MCP-HTTP": { tool: "mcp:catatan-http:cek_http", args: { topik: "kantor" }, reason: "tes" },
+    "TES-CHAT-TUGAS": { tool: "write_file", args: { path: "chat-hasil.md", content: "hasil kerja dari chat 88\n" }, reason: "tes chat" },
+    "TES-CHAT-BERBAHAYA": { tool: "delete_file", args: { path: "hasil.md" }, reason: "tes chat" },
   };
   if (marker && tools[marker]) {
     return "```mexoffice-tool\n" + JSON.stringify(tools[marker]) + "\n```";
   }
-  if (prompt.includes("APA-KATA-SANDI")) {
+  if (/"content"\s*:\s*"APA-KATA-SANDI"/.test(prompt)) {
     return prompt.includes("melati-7") ? "Memori terbaca: melati-7" : "Memori tidak ada.";
   }
   return `OK dari ${who}`;
@@ -237,6 +259,9 @@ const mock = createServer(async (request, response) => {
     }
     return send(200, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "metode tidak dikenal" } });
   }
+  if (/Tugas dari [^"\\]*:\\n\\nTES-GAGAL-CHAT/.test(JSON.stringify(body))) {
+    return send(500, { error: { message: "mock provider gagal" } });
+  }
   if (JSON.stringify(body).includes("TES-LAMBAT")) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
@@ -281,6 +306,16 @@ for (const name of ["claude", "codex", "opencode"]) {
   ].join("\n"));
   await chmod(file, 0o755);
 }
+const transcriptionCommand = path.join(binDir, "transcribe-lokal");
+await writeFile(transcriptionCommand, [
+  "#!/usr/bin/env node",
+  'const { statSync } = require("node:fs");',
+  'if (!process.argv[2] || !statSync(process.argv[2]).size) process.exit(2);',
+  'console.log("CHAT-VOICE transkrip lokal 55");',
+  "",
+].join("\n"));
+await chmod(transcriptionCommand, 0o755);
+
 // Server MCP stdio sungguhan: program lokal kecil yang bicara JSON-RPC
 // MCP di stdin/stdout, mencatat tiap alat yang benar-benar dipanggil.
 const mcpScript = path.join(binDir, "mcp-catatan.mjs");
@@ -402,9 +437,9 @@ function brainDrafts() {
     agentId: "", automationDir: "", apiKey: "",
   });
   return {
-    openai: http("openai"),
+    openai: { ...http("openai"), model: "gpt-4o-mini" },
     anthropic: http("anthropic"),
-    gemini: { ...http("gemini"), baseUrl: `${mockBase}/gemini/v1beta` },
+    gemini: { ...http("gemini"), model: "gemini-mock", baseUrl: `${mockBase}/gemini/v1beta` },
     openrouter: http("openrouter"),
     custom: http("custom"),
     "claude-code": cli("claude"),
@@ -421,9 +456,9 @@ function brainDrafts() {
 }
 
 try {
-  console.log("mexoffice v0.3.8: verifikasi dari data kosong");
+  console.log("mexoffice v0.3.9: verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.8", health.version === "0.3.8");
+  check("server jalan, versi 0.3.9", health.version === "0.3.9");
 
   // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
   const automatic = visualProfile("otomatis");
@@ -514,8 +549,8 @@ try {
     sidebarAfterAction("sembunyi", "tampilkan") === "penuh" &&
     sidebarAfterAction("rel", "tidak-dikenal") === "rel");
   // Pembagian menu v0.3.7: fungsi yang sama persis dengan bundle.
-  check("Tim, Delegasi, Harness, Pengaturan menggantikan area kantor",
-    PAGE_MENU_IDS.join(",") === "tim,delegasi,harness,pengaturan" &&
+  check("Chat, Tim, Delegasi, Harness, Pengaturan menggantikan area kantor",
+    PAGE_MENU_IDS.join(",") === "chat,tim,delegasi,harness,pengaturan" &&
     PAGE_MENU_IDS.every((id) => panelSurface(id) === "halaman") &&
     panelSurface("karyawan") === "halaman");
   check("Skill & MCP, Tugas, Rapat, Papan melayang di atas kantor",
@@ -572,6 +607,10 @@ try {
   check("kantor awal kosong", state.employees.length === 0 && state.tasks.length === 0 &&
     state.meetings.length === 0 && state.notes.length === 0 && !state.officeMemory);
   check("belum ada kartu izin", state.approvals.length === 0);
+  check("chat awal kosong, ruangan grup tersedia",
+    state.chat.groups.length === 0 && state.chat.messages.length === 0 &&
+    state.chat.files.length === 0 && state.chat.queue.length === 0 &&
+    state.chat.notifications.length === 0 && state.chat.rooms.length === 15);
   check("belum ada server MCP, skill contoh generik tersedia",
     state.mcpServers.length === 0 && state.skills.length === 4 && state.skills.every((skill) => skill.example));
 
@@ -886,6 +925,370 @@ try {
   check("hasil tindak lanjut rapat masuk memori kantor",
     state.officeMemory.includes("Tindak lanjut rapat oleh Ayu"));
 
+  // Chat + grup v0.3.9. Otak tetap mock lokal, tetapi server, antrean,
+  // berkas, ekstraksi, transkripsi lokal, tugas, dan izinnya sungguhan.
+  const chatState = () => api("GET", "/api/office");
+  const sendChat = (conversationId, text, extra = {}) => api("POST", "/api/chat/messages", {
+    conversationId, text, mode: "pesan", taskEmployeeId: null, voiceReply: false, files: [], ...extra,
+  });
+  const waitChat = (label, predicate, timeout = 15000) => waitFor(label, async () => {
+    const current = await chatState();
+    return predicate(current) || null;
+  }, timeout);
+  const waitReply = (conversationId, marker, employeeId = null) => waitChat(
+    `balasan ${marker}`,
+    (current) => current.chat.messages.find((message) =>
+      message.conversationId === conversationId && message.authorType === "karyawan" &&
+      (!employeeId || message.employeeId === employeeId) && message.text.includes(marker)),
+  );
+  const apiFailure = async (method, route, body) => {
+    try { await api(method, route, body); return ""; } catch (error) { return error.message; }
+  };
+  const upload = (name, bytes) => ({ name, dataBase64: Buffer.from(bytes).toString("base64") });
+  const crc32 = (bytes) => {
+    let crc = 0xffffffff;
+    for (const byte of bytes) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const storedDocx = (text) => {
+    const name = Buffer.from("word/document.xml");
+    const data = Buffer.from(`<?xml version="1.0"?><w:document xmlns:w="urn:x"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc32(data), 14); local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22); local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc32(data), 16); central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24); central.writeUInt16LE(name.length, 28);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
+    end.writeUInt32LE(central.length + name.length, 12);
+    end.writeUInt32LE(local.length + name.length + data.length, 16);
+    return Buffer.concat([local, name, data, central, name, end]);
+  };
+  const textPdf = (text) => Buffer.from(
+    `%PDF-1.4\n1 0 obj\n<< /Length 44 >>\nstream\nBT (${text}) Tj ET\nendstream\nendobj\n%%EOF\n`,
+  );
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const wav = Buffer.alloc(44);
+  wav.write("RIFF", 0); wav.writeUInt32LE(36, 4); wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34); wav.write("data", 36);
+
+  const d = (await api("POST", "/api/employees", {
+    name: "Dedi", role: "Operator", jobdesk: "Memantau antrean operasional.",
+    character: { type: "library", id: "character-4" }, harnessId: "generic",
+    permissionMode: "bebas", memory: "", workspace: "", skillIds: [], mcpTools: [],
+    capabilityOverride: { image: null, file: null, voice: null },
+  })).employee;
+  const saveChatEmployee = async (id, extra) => {
+    const current = (await chatState()).employees.find((employee) => employee.id === id);
+    return api("PUT", `/api/employees/${id}`, {
+      name: current.name, role: current.role, jobdesk: current.jobdesk,
+      character: current.character, harnessId: current.harnessId,
+      permissionMode: current.permissionMode, memory: current.memory,
+      workspace: current.workspace, skillIds: current.skillIds, mcpTools: current.mcpTools,
+      capabilityOverride: current.capabilityOverride, ...extra,
+    });
+  };
+  await saveChatEmployee(a.id, {
+    role: "Penulis naskah", jobdesk: "Menulis naskah hook cerita dan judul.",
+    capabilityOverride: { image: null, file: null, voice: true },
+  });
+  await saveChatEmployee(b.id, {
+    role: "Desainer visual", jobdesk: "Membuat thumbnail visual warna dan komposisi.",
+  });
+  await saveChatEmployee(c.id, {
+    role: "Akuntan keuangan", jobdesk: "Mengurus anggaran keuangan invoice dan kas.",
+  });
+  state = await chatState();
+  check("kemampuan model terdeteksi dan bisa dikoreksi manual",
+    state.chat.capabilities[a.id].detected.image === true &&
+    state.chat.capabilities[a.id].detected.voice === false &&
+    state.chat.capabilities[a.id].voice === true &&
+    state.chat.capabilities[b.id].image === false &&
+    state.chat.capabilities[c.id].image === true && state.chat.capabilities[c.id].voice === true,
+    JSON.stringify(state.chat.capabilities));
+  check("status online mengikuti otak yang tersambung",
+    [a.id, b.id, c.id, d.id].every((id) => state.chat.statuses[id].state === "online"),
+    JSON.stringify(state.chat.statuses));
+
+  await api("POST", `/api/chat/conversations/${encodeURIComponent(`direct:${a.id}`)}/read`, {});
+  const direct = await sendChat(`direct:${a.id}`, "CHAT-LANGSUNG halo Ayu");
+  check("chat langsung tersimpan dan membangunkan karyawannya",
+    direct.message.authorType === "bos" && direct.queued.length === 1 && direct.queued[0].employeeId === a.id);
+  const directReply = await waitReply(`direct:${a.id}`, "CHAT-LANGSUNG", a.id);
+  state = await chatState();
+  check("balasan langsung belum dibaca, berlabel notifikasi, dan masuk memori",
+    directReply.readAt === null &&
+    state.chat.notifications.some((item) => item.type === "pesan" && item.messageId === directReply.id && !item.readAt) &&
+    state.officeMemory.includes("CHAT-LANGSUNG") &&
+    state.employees.find((employee) => employee.id === a.id).memory.includes("CHAT-LANGSUNG"));
+  await api("POST", `/api/chat/conversations/${encodeURIComponent(`direct:${a.id}`)}/read`, {});
+  state = await chatState();
+  check("membuka percakapan menandai pesan dan notifikasinya terbaca",
+    state.chat.messages.find((message) => message.id === directReply.id).readAt &&
+    state.chat.notifications.find((item) => item.messageId === directReply.id).readAt);
+
+  let chatGroup = (await api("POST", "/api/chat/groups", {
+    name: "Tim produksi", kind: "grup", roomId: null, memberIds: [a.id, b.id, c.id],
+    autoReply: { enabled: true, maxResponders: 2, cooldownSeconds: 600 },
+  })).group;
+  const mentioned = await sendChat(chatGroup.id, "@Cici CHAT-MENTION jawab sendiri ya");
+  check("@mention wajib menjawab dan tidak membangunkan yang lain",
+    mentioned.queued.length === 1 && mentioned.queued[0].employeeId === c.id &&
+    mentioned.queued[0].reason === "mention", JSON.stringify(mentioned));
+  await waitReply(chatGroup.id, "CHAT-MENTION", c.id);
+  state = await chatState();
+  check("jawaban karyawan tidak memicu obrolan sesama karyawan",
+    state.chat.queue.length === 0 &&
+    state.chat.messages.filter((message) => message.authorType === "karyawan" && message.text.includes("CHAT-MENTION")).length === 1);
+
+  const relevantText = "naskah hook thumbnail visual anggaran keuangan";
+  const relevant = await sendChat(chatGroup.id, `${relevantText} CHAT-RELEVAN`);
+  check("penyahut relevan dibatasi maksimum per pesan",
+    relevant.queued.length === 2 &&
+    relevant.queued.map((job) => job.employeeId).join(",") === `${a.id},${b.id}` &&
+    relevant.queued.every((job) => job.reason === "relevan"), JSON.stringify(relevant.queued));
+  await waitReply(chatGroup.id, "CHAT-RELEVAN", a.id);
+  await waitReply(chatGroup.id, "CHAT-RELEVAN", b.id);
+  const cooled = await sendChat(chatGroup.id, `${relevantText} CHAT-RELEVAN-DUA`);
+  check("cooldown menahan penyahut yang baru bicara",
+    cooled.queued.length === 1 && cooled.queued[0].employeeId === c.id, JSON.stringify(cooled.queued));
+  await waitReply(chatGroup.id, "CHAT-RELEVAN-DUA", c.id);
+  const allCooled = await sendChat(chatGroup.id, `${relevantText} CHAT-RELEVAN-TIGA`);
+  check("semua cooldown berarti tidak ada token yang dibakar",
+    allCooled.queued.length === 0 && allCooled.notice.includes("cooldown"), JSON.stringify(allCooled));
+
+  chatGroup = (await api("PUT", `/api/chat/groups/${chatGroup.id}`, {
+    name: chatGroup.name, kind: "grup", roomId: null, memberIds: [a.id, b.id, c.id],
+    autoReply: { enabled: false, maxResponders: 2, cooldownSeconds: 600 },
+  })).group;
+  const autoOff = await sendChat(chatGroup.id, "naskah hook CHAT-MATI");
+  check("sahutan otomatis bisa dimatikan per grup",
+    autoOff.queued.length === 0 && autoOff.notice.includes("@nama"));
+  const everyone = await sendChat(chatGroup.id, "@semua CHAT-SEMUA");
+  check("@semua membangunkan semua anggota tetap",
+    everyone.queued.length === 3 && everyone.queued.every((job) => job.reason === "mention"));
+  await waitReply(chatGroup.id, "CHAT-SEMUA", a.id);
+  await waitReply(chatGroup.id, "CHAT-SEMUA", b.id);
+  await waitReply(chatGroup.id, "CHAT-SEMUA", c.id);
+  state = await chatState();
+  check("riwayat grup menjadi memori grup dan kantor",
+    state.chat.groups.find((group) => group.id === chatGroup.id).memory.includes("CHAT-SEMUA") &&
+    state.officeMemory.includes("CHAT-SEMUA"));
+  chatGroup = (await api("PUT", `/api/chat/groups/${chatGroup.id}`, {
+    name: "Tim produksi inti", kind: "grup", roomId: null, memberIds: [a.id, b.id],
+    autoReply: { enabled: true, maxResponders: 1, cooldownSeconds: 30 },
+  })).group;
+  check("grup bisa diedit dan anggotanya dikurangi",
+    chatGroup.name === "Tim produksi inti" && chatGroup.memberIds.join(",") === `${a.id},${b.id}`);
+  chatGroup = (await api("PUT", `/api/chat/groups/${chatGroup.id}`, {
+    name: chatGroup.name, kind: "grup", roomId: null, memberIds: [a.id, b.id, c.id],
+    autoReply: chatGroup.autoReply,
+  })).group;
+  check("anggota grup bisa ditambah lagi", chatGroup.memberIds.length === 3);
+
+  let roomGroup = (await api("POST", "/api/chat/groups", {
+    name: "Grup Lab Robotik", kind: "ruangan", roomId: "robotik", memberIds: [b.id, c.id],
+    autoReply: { enabled: true, maxResponders: 2, cooldownSeconds: 60 },
+  })).group;
+  check("grup ruangan menyimpan ruangan dan anggota tetap pilihan bos",
+    roomGroup.roomId === "robotik" && roomGroup.roomName === "Lab Robotik" &&
+    roomGroup.memberIds.join(",") === `${b.id},${c.id}`);
+  roomGroup = (await api("PUT", `/api/chat/groups/${roomGroup.id}`, {
+    name: roomGroup.name, kind: "ruangan", roomId: "robotik", memberIds: [b.id],
+    autoReply: roomGroup.autoReply,
+  })).group;
+  check("anggota grup ruangan tetap sampai bos mengubahnya", roomGroup.memberIds.join(",") === b.id);
+
+  const temporary = (await api("POST", "/api/chat/groups", {
+    name: "Sementara", kind: "grup", roomId: null, memberIds: [a.id],
+    autoReply: { enabled: false, maxResponders: 0, cooldownSeconds: 0 },
+  })).group;
+  await sendChat(temporary.id, "CHAT-HAPUS");
+  await api("DELETE", `/api/chat/groups/${temporary.id}`);
+  state = await chatState();
+  check("menghapus grup ikut menghapus riwayat grup itu",
+    !state.chat.groups.some((group) => group.id === temporary.id) &&
+    !state.chat.messages.some((message) => message.conversationId === temporary.id));
+
+  const slowChatTask = (await giveTask(c.id, "TES-LAMBAT-CHAT pekerjaan panjang")).task;
+  state = await chatState();
+  check("status sibuk menyebut tugas yang sedang dikerjakan",
+    state.chat.statuses[c.id].state === "sibuk" &&
+    state.chat.statuses[c.id].label.includes("TES-LAMBAT-CHAT"), JSON.stringify(state.chat.statuses[c.id]));
+  const busyChat = await sendChat(`direct:${c.id}`, "CHAT-ANTRE jawab setelah tugas");
+  check("karyawan sibuk tetap bisa dikirimi dan jawabannya antre",
+    busyChat.queued[0].status === "antrean" && busyChat.notice.includes("antrean"), JSON.stringify(busyChat));
+  await waitTask(slowChatTask.id);
+  await waitReply(`direct:${c.id}`, "CHAT-ANTRE", c.id);
+  check("antrean chat jalan sendiri setelah tugas selesai", true);
+
+  const disconnectedBrains = brainDrafts();
+  disconnectedBrains.generic.model = "";
+  await api("PUT", "/api/settings/harness", {
+    mainHarness: "openai", permissionMode: "tanya-semua", brains: disconnectedBrains,
+  });
+  state = await chatState();
+  check("otak belum lengkap tampil tidak tersambung",
+    state.chat.statuses[d.id].state === "tidak-tersambung", JSON.stringify(state.chat.statuses[d.id]));
+  const offlineChat = await sendChat(`direct:${d.id}`, "CHAT-TERPUTUS tunggu otak");
+  check("pesan ke otak terputus tersimpan di antrean",
+    offlineChat.queued[0].status === "antrean" && offlineChat.notice.includes("tidak tersambung"));
+  await api("PUT", "/api/settings/harness", {
+    mainHarness: "openai", permissionMode: "tanya-semua", brains: brainDrafts(),
+  });
+  await waitReply(`direct:${d.id}`, "CHAT-TERPUTUS", d.id);
+  check("menyambungkan otak menjalankan antrean chat", true);
+
+  const seenBeforeImage = seen.length;
+  await sendChat(`direct:${a.id}`, "CHAT-GAMBAR lihat ini", { files: [upload("contoh.png", png)] });
+  await waitReply(`direct:${a.id}`, "CHAT-GAMBAR", a.id);
+  check("gambar benar-benar dikirim ke model vision",
+    seen.slice(seenBeforeImage).some((item) => JSON.stringify(item.body).includes("image_url") &&
+      JSON.stringify(item.body).includes("data:image/png;base64,")));
+  await sendChat(`direct:${b.id}`, "CHAT-GAMBAR-TOLAK lihat ini", { files: [upload("tolak.png", png)] });
+  const refusal = await waitChat("penolakan gambar", (current) =>
+    current.chat.messages.find((message) => message.employeeId === b.id && message.transferToIds.length));
+  check("model tanpa vision jujur dan menawarkan rekan yang mampu",
+    refusal.text.includes("tidak ditandai bisa melihat gambar") && refusal.text.includes("tidak akan mengarang") &&
+    refusal.transferToIds.includes(a.id), JSON.stringify(refusal));
+  const transferred = await api("POST", `/api/chat/messages/${refusal.id}/transfer`, { employeeId: a.id });
+  check("alihan membawa pesan dan gambar asli ke rekan vision",
+    transferred.conversationId === `direct:${a.id}` && transferred.message.attachmentIds.length === 1);
+  await waitReply(`direct:${a.id}`, "CHAT-GAMBAR-TOLAK", a.id);
+
+  const seenBeforeDocs = seen.length;
+  const docs = await sendChat(`direct:${a.id}`, "CHAT-DOKUMEN baca tiga berkas", {
+    files: [
+      upload("bahan.txt", "DOKUMEN-AYU-91"),
+      upload("bahan.docx", storedDocx("DOCX-LOKAL-62")),
+      upload("bahan.pdf", textPdf("PDF-LOKAL-73")),
+    ],
+  });
+  await waitReply(`direct:${a.id}`, "CHAT-DOKUMEN", a.id);
+  const docRequest = seen.slice(seenBeforeDocs).map((item) => JSON.stringify(item.body)).join("\n");
+  state = await chatState();
+  check("TXT, DOCX, dan PDF diekstrak lokal lalu teksnya sampai ke karyawan",
+    ["DOKUMEN-AYU-91", "DOCX-LOKAL-62", "PDF-LOKAL-73"].every((text) => docRequest.includes(text)) &&
+    docs.message.attachmentIds.every((id) => state.chat.files.find((file) => file.id === id).hasExtractedText));
+  const scanned = await sendChat(`direct:${a.id}`, "CHAT-PDF-PINDAI", {
+    files: [upload("pindai.pdf", "%PDF-1.4\n%%EOF\n")],
+  });
+  await waitReply(`direct:${a.id}`, "CHAT-PDF-PINDAI", a.id);
+  state = await chatState();
+  check("PDF tanpa teks tidak dikarang isinya",
+    state.chat.files.find((file) => file.id === scanned.message.attachmentIds[0]).extractionNote.includes("tidak dikarang"));
+  const seenBeforePrivacy = seen.length;
+  await sendChat(`direct:${c.id}`, "CHAT-PRIVASI halo");
+  await waitReply(`direct:${c.id}`, "CHAT-PRIVASI", c.id);
+  check("karyawan lain tidak menerima isi berkas yang bukan untuknya",
+    !seen.slice(seenBeforePrivacy).some((item) => JSON.stringify(item.body).includes("DOKUMEN-AYU-91")));
+  check("jenis berkas chat dibatasi",
+    (await apiFailure("POST", "/api/chat/messages", {
+      conversationId: `direct:${a.id}`, text: "x", mode: "pesan", files: [upload("jahat.exe", "MZ")],
+    })).includes("belum didukung"));
+  check("jumlah berkas chat dibatasi",
+    (await apiFailure("POST", "/api/chat/messages", {
+      conversationId: `direct:${a.id}`, text: "x", mode: "pesan",
+      files: [1, 2, 3, 4].map((n) => upload(`${n}.txt`, "x")),
+    })).includes("Maksimal 3"));
+  check("ukuran satu berkas chat dibatasi",
+    (await apiFailure("POST", "/api/chat/messages", {
+      conversationId: `direct:${a.id}`, text: "x", mode: "pesan",
+      files: [upload("besar.txt", Buffer.alloc(8_000_001, 97))],
+    })).includes("8 MB"));
+  check("total berkas satu pesan dibatasi",
+    (await apiFailure("POST", "/api/chat/messages", {
+      conversationId: `direct:${a.id}`, text: "x", mode: "pesan",
+      files: [upload("a.txt", Buffer.alloc(6_100_000, 97)), upload("b.txt", Buffer.alloc(6_100_000, 98))],
+    })).includes("12 MB"));
+
+  const voiceWithoutCommand = await sendChat(`direct:${c.id}`, "", {
+    files: [upload("voice-note.wav", wav)],
+  });
+  check("voice tanpa perintah lokal tersimpan jujur tanpa membangunkan karyawan",
+    voiceWithoutCommand.queued.length === 0 && voiceWithoutCommand.notice.includes("belum diatur"));
+  await api("PUT", "/api/chat/settings", {
+    browser: { messages: true, tasks: false, approvals: true },
+    transcriptionCommand,
+  });
+  state = await chatState();
+  check("notifikasi browser tersimpan per jenis",
+    state.chat.settings.browser.messages === true && state.chat.settings.browser.tasks === false &&
+    state.chat.settings.browser.approvals === true);
+  const voice = await sendChat(`direct:${c.id}`, "", { files: [upload("voice-note.wav", wav)] });
+  await waitReply(`direct:${c.id}`, "CHAT-VOICE", c.id);
+  state = await chatState();
+  check("voice note ditranskrip perintah lokal dan masuk ke karyawan",
+    state.chat.files.find((file) => file.id === voice.message.attachmentIds[0]).transcript.includes("transkrip lokal 55"));
+  await sendChat(`direct:${c.id}`, "CHAT-SUARA balas voice", { voiceReply: true });
+  const voiceReply = await waitReply(`direct:${c.id}`, "CHAT-SUARA", c.id);
+  check("balasan voice hanya ditandai untuk model yang mampu", voiceReply.voice === true);
+
+  await sendChat(`direct:${a.id}`, "CHAT-BERKAS buatkan berkas");
+  const fileReply = await waitReply(`direct:${a.id}`, "CHAT-BERKAS", a.id);
+  state = await chatState();
+  const replyFile = state.chat.files.find((file) => file.id === fileReply.attachmentIds[0]);
+  const replyDownload = await fetch(`${base}/api/chat/files/${replyFile.id}?download=1`);
+  check("karyawan bisa membalas berkas yang bisa diunduh",
+    replyFile.name === "balasan-chat.md" && replyDownload.ok &&
+    (await replyDownload.text()).includes("berkas balasan chat 44") &&
+    replyDownload.headers.get("content-disposition").includes("attachment"));
+
+  const chatTask = await sendChat(`direct:${a.id}`, "TES-CHAT-TUGAS buat hasil", {
+    mode: "tugas", taskEmployeeId: a.id,
+  });
+  const chatTaskDone = await waitTask(chatTask.task.id);
+  const taskMessage = await waitChat("hasil tugas chat", (current) =>
+    current.chat.messages.find((message) => message.taskId === chatTask.task.id && message.kind === "hasil-tugas"));
+  state = await chatState();
+  const taskFile = state.chat.files.find((file) => taskMessage.attachmentIds.includes(file.id) && file.name === "chat-hasil.md");
+  check("tugas dari chat melaporkan hasil dan berkas berubah ke chat yang sama",
+    chatTaskDone.status === "selesai" && taskMessage.conversationId === `direct:${a.id}` && Boolean(taskFile) &&
+    (await (await fetch(`${base}/api/chat/files/${taskFile.id}?download=1`)).text()).includes("hasil kerja dari chat 88"));
+  check("tugas selesai membuat notifikasi tugas",
+    state.chat.notifications.some((item) => item.type === "tugas-selesai" && item.taskId === chatTask.task.id));
+
+  const dangerousChat = await sendChat(`direct:${a.id}`, "TES-CHAT-BERBAHAYA hapus hasil", {
+    mode: "tugas", taskEmployeeId: a.id,
+  });
+  card = await waitCard();
+  check("kartu izin berbahaya dari chat menunggu pemilik",
+    card.level === "kritis" && card.employeeName === "Ayu", JSON.stringify(card));
+  await api("POST", `/api/approvals/${card.id}`, { approved: false });
+  await waitTask(dangerousChat.task.id);
+  check("izin berbahaya yang ditolak tidak menghapus berkas",
+    (await readFile(path.join(dataDir, "workspace", a.id, "hasil.md"), "utf8")).includes("isi dari karyawan"));
+
+  const failedChat = await sendChat(`direct:${d.id}`, "TES-GAGAL-CHAT kerjakan", {
+    mode: "tugas", taskEmployeeId: d.id,
+  });
+  const failedTask = await waitTask(failedChat.task.id);
+  state = await chatState();
+  check("kegagalan tugas chat dilaporkan jujur dan dinotifikasi",
+    failedTask.status === "gagal" &&
+    state.chat.messages.some((message) => message.taskId === failedChat.task.id && message.text.includes("belum berhasil")) &&
+    state.chat.notifications.some((item) => item.type === "tugas-gagal" && item.taskId === failedChat.task.id));
+
+  await saveChatEmployee(d.id, {
+    harnessId: "openbot", capabilityOverride: { image: true, file: null, voice: null },
+  });
+  state = await chatState();
+  check("OpenBot teks tidak dipaksa menerima gambar oleh koreksi manual",
+    state.chat.capabilities[d.id].image === false &&
+    state.chat.capabilities[d.id].note.includes("hanya menerima teks"));
+  check("kunci provider tetap tidak bocor sesudah chat", !JSON.stringify(state).includes(SECRET));
+
   // Rekam tur sudah tidak ada; navigasi v0.3.2 dan penjaga visual ada.
   const bundle = await readFile(path.join(ROOT, "public", "app.js"), "utf8");
   const appSource = await readFile(path.join(ROOT, "src", "App.tsx"), "utf8");
@@ -899,11 +1302,11 @@ try {
   check("satu navigasi utama berisi semua menu di bundle",
     ["Navigasi utama", "Kantor", "Tim", "Tugas", "Rapat", "Papan catatan",
       "Harness", "Skill & MCP", "Delegasi", "Pengaturan", "Karakter & kantor",
-      "Menu lain", "v0.3.8", "Pasang skill ke karyawan",
+      "Menu lain", "Chat", "v0.3.9", "Pasang skill ke karyawan",
       "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)));
   check("menu didefinisikan sekali, sidebar dan bilah bawah memakainya",
     appSource.split('aria-label="Navigasi utama"').length - 1 === 2 &&
-    ["kantor", "tim", "tugas", "rapat", "papan", "harness", "kemampuan",
+    ["kantor", "chat", "tim", "tugas", "rapat", "papan", "harness", "kemampuan",
       "delegasi", "pengaturan"].every((id) => appSource.includes(`  ${id}: { label:`)) &&
     appSource.includes("NAV_SECTIONS.map") &&
     appSource.includes("MOBILE_PRIMARY_ITEMS.map(bottomItem)") &&
@@ -913,18 +1316,17 @@ try {
     appSource.includes('sidebarMode === "rel" ? "w-[100px]" : "w-[236px] lg:w-[272px]"') &&
     appSource.includes("ui-sidebar flex h-full flex-col overflow-hidden") &&
     appSource.includes("ui-mobile-capsule ui-shadow-card") &&
-    appSource.includes('const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "tim", "tugas", "rapat"]') &&
-    appSource.includes('const MOBILE_MENU_ITEMS: NavId[] = ["papan", "harness", "kemampuan", "delegasi", "pengaturan"]') &&
+    appSource.includes('const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "chat", "tugas", "rapat"]') &&
+    appSource.includes('const MOBILE_MENU_ITEMS: NavId[] = ["tim", "papan", "harness", "kemampuan", "delegasi", "pengaturan"]') &&
     appSource.includes("pb-safe-offset-2 md:hidden"));
   check("tidak ada tombol fitur melayang tersebar di panggung kantor",
     !appSource.includes("Fitur harness dan visual") &&
     !appSource.includes("Buka Skill karyawan") &&
     !appSource.includes("Buka pengaturan kualitas visual") &&
-    !appSource.includes("top-[68px]") && !appSource.includes("top-[76px]") &&
     !appSource.includes("top-1/2 z-20 flex -translate-y-1/2") &&
     !appSource.includes('pointer-events-none absolute inset-x-0 top-0 z-20'));
   check("bilah atas satu baris tipis: nama kantor, harness, visual, jam",
-    appSource.includes("ui-top-capsule relative z-30 flex shrink-0 items-center gap-2 px-4 lg:px-6") &&
+    appSource.includes("ui-top-capsule flex items-center gap-2 px-4 lg:px-6") &&
     !appSource.includes("min-h-[76px]") &&
     appSource.includes("{profile.officeName}") &&
     appSource.includes("Harness belum diatur") &&
@@ -934,7 +1336,7 @@ try {
     appSource.includes('className="absolute inset-0 z-40" role="dialog"') &&
     appSource.includes('className="absolute inset-0 z-40" role="region"') &&
     appSource.includes("panel-in") && appSource.includes("page-in") &&
-    appSource.includes("ui-panel absolute inset-x-2 bottom-2 top-16 flex flex-col overflow-hidden") &&
+    appSource.includes("ui-panel absolute inset-x-2 bottom-2 top-[68px] flex flex-col overflow-hidden") &&
     appSource.includes("sm:w-[min(540px,calc(100%-24px))]") &&
     appSource.includes("ui-page absolute inset-0 flex flex-col overflow-hidden") &&
     appSource.includes('section="skill"') && appSource.includes('section="mcp"') &&
@@ -945,7 +1347,7 @@ try {
       appSource.indexOf('panel === "pengaturan"') &&
     appSource.includes("Tugas berbahaya — selalu minta izin"));
   check("semua panel satu tombol Tutup berlabel dan area luar yang bisa diketuk",
-    appSource.split("onClose={closePanel}").length - 1 === 9 &&
+    appSource.split("onClose={closePanel}").length - 1 === 10 &&
     appSource.includes('const closePanel = () => setPanel(null);') &&
     !appSource.includes('onClose={() => setPanel("tim")}') &&
     appSource.includes('aria-label="Tutup panel" onClick={onClose}') &&
@@ -953,7 +1355,7 @@ try {
     ["Tutup panel", "Lihat kantor bersih", "Tampilkan UI lagi", "Bersih"]
       .every((text) => bundle.includes(text)));
   check("panel melayang HP menyisakan jalur kantor dan tombol jempol di bawah",
-    appSource.includes("ui-panel absolute inset-x-2 bottom-2 top-16") &&
+    appSource.includes("ui-panel absolute inset-x-2 bottom-2 top-[68px]") &&
     appSource.includes("sm:w-[min(540px,calc(100%-24px))]") &&
     appSource.includes("min-h-[54px] w-full") &&
     appSource.includes("pb-safe-offset-3 sm:hidden"));
@@ -966,7 +1368,7 @@ try {
     !appSource.includes("chrome-top-out"));
   check("mode bersih: bilah atas tetap, tombol tampilkan UI di dalamnya, kartu izin di atas",
     appSource.indexOf('aria-label="Tampilkan UI lagi"') >
-      appSource.indexOf("ui-top-capsule relative z-30") &&
+      appSource.indexOf("ui-top-capsule flex items-center") &&
     appSource.indexOf('aria-label="Tampilkan UI lagi"') <
       appSource.indexOf("{/* The office itself") &&
     appSource.indexOf("<ApprovalCards approvals=") > appSource.indexOf("Tampilkan UI lagi") &&
@@ -974,7 +1376,7 @@ try {
     appSource.includes("z-[80]"));
   check("kolom chat bawah sudah tidak ada, emote satu tombol kecil, obrolan tetap",
     !appSource.includes("Bilang sesuatu") && !bundle.includes("Bilang sesuatu") &&
-    !appSource.includes("sendChat") && !appSource.includes("composerPresence") &&
+    appSource.includes("api.sendChatMessage") && !appSource.includes("composerPresence") &&
     appSource.includes('aria-label="Emote"') &&
     appSource.includes("absolute bottom-3 right-3 z-20") &&
     appSource.includes("Tanya ${shownDialogue.npc.name}") &&
@@ -1079,7 +1481,7 @@ try {
     appSource.includes("setRenderPaused(officePausedForUi(panel, Boolean(menuPresence.value)))") &&
     !themeSource.includes("backdrop-filter") && !themeSource.includes("filter:"));
   check("HP: panel melayang dan halaman penuh meluncur, target sentuh tetap besar",
-    appSource.includes("ui-panel absolute inset-x-2 bottom-2 top-16") &&
+    appSource.includes("ui-panel absolute inset-x-2 bottom-2 top-[68px]") &&
     appSource.includes("ui-page absolute inset-0") && appSource.includes("min-h-[58px]") &&
     appSource.includes("min-h-[54px] w-full") && appSource.includes("chrome-bottom-in") &&
     themeSource.includes("min-height: 2rem;"));
@@ -1109,13 +1511,13 @@ try {
     !/lime|#d9f36f|#62d7e8|#4caf7d|#c2543a|#20282f|#26313a/i.test(appSource));
   check("sidebar referensi: logo, menu berurutan, pil aktif hitam, status nyata",
     appSource.includes(">mexoffice</span>") &&
-    appSource.includes('"kantor", "tim", "tugas", "rapat", "papan",') &&
+    appSource.includes('"kantor", "chat", "tim", "tugas", "rapat", "papan",') &&
     appSource.includes('"harness", "kemampuan", "delegasi", "pengaturan"') &&
     appSource.includes("motion-pill absolute inset-0 rounded-full bg-[var(--ink)]") &&
     appSource.includes('aria-label="Status harness dan chat"') &&
     appSource.includes("lagi mengetik") &&
     appSource.includes("Chat siap di kantor") &&
-    appSource.includes("kantor harness · ") && appSource.includes("v0.3.8"));
+    appSource.includes("kantor harness · ") && appSource.includes("v0.3.9"));
   check("kantor tanpa bingkai panggung, mengisi ruang sampai tepi layar",
     !appSource.includes("ui-stage") && !themeSource.includes(".ui-stage") &&
     appSource.includes('className="design-shell flex h-dvh w-full overflow-hidden"') &&
@@ -1165,7 +1567,7 @@ try {
     appSource.includes('navBadgePill(id, "absolute -right-1 -top-1")') &&
     appSource.split('aria-label="Navigasi utama"').length - 1 === 2);
   check("bilah atas setengah kapsul satu baris, kantor dapat ruang sisanya",
-    appSource.includes("ui-top-capsule relative z-30 flex shrink-0 items-center gap-2 px-4 lg:px-6") &&
+    appSource.includes("ui-top-capsule flex items-center gap-2 px-4 lg:px-6") &&
     themeSource.includes("height: var(--top-capsule-height);") &&
     appSource.includes("text-[17px] font-extrabold") &&
     !appSource.includes("sm:text-[28px]") &&
@@ -1174,7 +1576,7 @@ try {
   check("bilah atas tidak pernah disembunyikan, tombol sidebar ada di dalamnya",
     appSource.split('uiHidden ? "hidden"').length - 1 === 2 &&
     appSource.indexOf('aria-label="Tampilkan sidebar"') >
-      appSource.indexOf("ui-top-capsule relative z-30") &&
+      appSource.indexOf("ui-top-capsule flex items-center") &&
     appSource.indexOf('aria-label="Tampilkan sidebar"') <
       appSource.indexOf("{/* The office itself") &&
     !themeSource.includes("chrome-top-out"));
@@ -1210,13 +1612,13 @@ try {
     !stylesBundle.includes(".ui-stage") &&
     appSource.includes('className="design-shell flex h-dvh w-full overflow-hidden"') &&
     appSource.includes("ui-capsule-back hidden shrink-0 md:block") &&
-    appSource.includes("ui-top-capsule relative z-30") &&
-    appSource.includes('!uiHidden && sidebarMode !== "sembunyi" ? "md:ml-3" : ""') &&
+    appSource.includes("ui-top-capsule flex items-center") &&
+    appSource.includes('!uiHidden && sidebarMode !== "sembunyi" ? "ui-top-capsule-separate" : ""') &&
     appSource.includes("relative min-h-0 flex-1 overflow-hidden bg-[#333333]"));
   check("tidak ada latar gelap atau bayangan yang bocor di sudut kapsul",
     appSource.split("bg-[#333333]").length - 1 === 1 &&
-    appSource.indexOf("bg-[#333333]") > appSource.indexOf("ui-top-capsule relative z-30") &&
-    appSource.includes('className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]"') &&
+    appSource.indexOf("bg-[#333333]") > appSource.indexOf("ui-top-capsule flex items-center") &&
+    appSource.includes('className="ui-office-column flex min-w-0 flex-1 flex-col"') &&
     themeSource.includes(".design-shell {\n  background: var(--bg);") &&
     !topCapsuleRule.includes("box-shadow") &&
     !themeSource.includes("0 14px 36px rgba(17, 17, 17, 0.14)"));
@@ -1245,17 +1647,17 @@ try {
     themeSource.includes("height: var(--top-capsule-height);") &&
     stylesBundle.includes("--top-capsule-height:56px") &&
     stylesBundle.includes("--top-capsule-radius:calc(var(--top-capsule-height)/2)") &&
-    stylesBundle.includes(".ui-top-capsule{border-radius:0 0 var(--top-capsule-radius)var(--top-capsule-radius);height:var(--top-capsule-height);background:#fff;border-bottom:1px solid #11111114}") &&
+    stylesBundle.includes(".ui-top-capsule{position:absolute;top:0;right:0;left:var(--top-capsule-left,0px);z-index:70;border-radius:0 0 var(--top-capsule-radius)var(--top-capsule-radius);height:var(--top-capsule-height);background:#fff;border-bottom:1px solid #11111114}") &&
     bundle.includes("ui-top-capsule") && bundle.includes("ui-capsule-back"));
   check("sidebar sembunyi: celah hilang, bilah atas memanjang bersih ke kiri",
     appSource.includes('{sidebarMode !== "sembunyi" && (') &&
-    appSource.includes('className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]"') &&
-    appSource.includes('!uiHidden && sidebarMode !== "sembunyi" ? "md:ml-3" : ""') &&
+    appSource.includes('className="ui-office-column flex min-w-0 flex-1 flex-col"') &&
+    appSource.includes('!uiHidden && sidebarMode !== "sembunyi" ? "ui-top-capsule-separate" : ""') &&
     appSource.indexOf('{sidebarMode !== "sembunyi" && (') <
-      appSource.indexOf('className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]"') &&
-    appSource.indexOf('className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]"') <
-      appSource.indexOf("ui-top-capsule relative z-30") &&
-    appSource.indexOf("ui-top-capsule relative z-30") <
+      appSource.indexOf('className="ui-office-column flex min-w-0 flex-1 flex-col"') &&
+    appSource.indexOf('className="ui-office-column flex min-w-0 flex-1 flex-col"') <
+      appSource.indexOf("ui-top-capsule flex items-center") &&
+    appSource.indexOf("ui-top-capsule flex items-center") <
       appSource.indexOf('aria-label="Tampilkan sidebar"') &&
     !themeSource.includes("chrome-top-out"));
   // Anti-slop pada shell dan halaman yang terlihat: kapsul adalah
@@ -1304,10 +1706,10 @@ try {
     appSource.includes("[@media(min-height:840px)]:h-11") &&
     appSource.includes('navBadgePill(id, "absolute -right-1 -top-1")'));
   check("tiap menu membawa id-nya, permukaannya dari modul yang sama",
-    ["tim", "tugas", "delegasi", "rapat", "papan", "karyawan", "harness",
+    ["chat", "tim", "tugas", "delegasi", "rapat", "papan", "karyawan", "harness",
       "kemampuan", "pengaturan"].every((id) => appSource.includes(`panelId="${id}"`)) &&
     appSource.includes('if (panelSurface(panelId) === "halaman")') &&
-    appSource.split("<Sheet").length - 1 === 9);
+    appSource.split("<Sheet").length - 1 === 10);
   check("halaman penuh buram tanpa scrim, bisa kembali ke kantor",
     themeSource.includes(".ui-page {") && stylesBundle.includes(".ui-page{background:var(--panel)}") &&
     appSource.includes("ui-page absolute inset-0 flex flex-col overflow-hidden") &&
@@ -1317,7 +1719,7 @@ try {
   check("panel melayang tidak meredupkan kantor di layar lebar, bisa ditutup",
     appSource.includes("bg-black/10 sm:bg-transparent") &&
     appSource.includes('aria-label="Tutup panel" onClick={onClose}') &&
-    appSource.includes("sm:right-3 sm:top-3") &&
+    appSource.includes("sm:right-3 sm:top-[68px]") &&
     appSource.includes("setRenderPaused(officePausedForUi(panel, Boolean(menuPresence.value)))"));
   check("HP: bilah bawah kapsul sejati, halaman dan panel di area kantor",
     appSource.includes("ui-mobile-capsule ui-shadow-card mx-2 mb-2 mt-2 flex shrink-0 items-stretch gap-1") &&
@@ -1325,24 +1727,76 @@ try {
     themeSource.includes("border-radius: 999px;") &&
     stylesBundle.includes(".ui-mobile-capsule{background:#fff;border:1px solid #11111112;border-radius:999px}") &&
     appSource.split("motion-indicator absolute inset-0 rounded-full bg-[var(--ink)]").length - 1 === 2 &&
-    appSource.includes("ui-panel absolute inset-x-2 bottom-2 top-16") &&
+    appSource.includes("ui-panel absolute inset-x-2 bottom-2 top-[68px]") &&
     appSource.includes("pb-safe-offset-2 md:hidden") &&
     appSource.indexOf("<ApprovalCards approvals=") > appSource.indexOf('panel === "pengaturan"') &&
     appSource.includes("z-[80]"));
+
+  check("kapsul atas overlay bersih tanpa bidang persegi di belakangnya",
+    themeSource.includes(".ui-office-column {\n  position: relative;\n  background: transparent;") &&
+    topCapsuleRule.includes("position: absolute;") &&
+    topCapsuleRule.includes("top: 0;") && topCapsuleRule.includes("right: 0;") &&
+    topCapsuleRule.includes("left: var(--top-capsule-left, 0px);") &&
+    topCapsuleRule.includes("z-index: 70;") && !topCapsuleRule.includes("box-shadow") &&
+    stylesBundle.includes(".ui-office-column{position:relative;background:0 0}") &&
+    stylesBundle.includes(".ui-top-capsule-separate{--top-capsule-left:12px}") &&
+    appSource.includes('className="ui-office-column flex min-w-0 flex-1 flex-col"') &&
+    !appSource.includes("ui-top-capsule relative") &&
+    !appSource.includes("ui-top-capsule flex shrink-0") &&
+    appSource.includes("relative min-h-0 flex-1 overflow-hidden bg-[#333333]") &&
+    appSource.includes("ui-page absolute inset-0 flex flex-col overflow-hidden") &&
+    appSource.includes("pt-[76px]") && appSource.includes("sm:pt-[84px]"));
+  check("layar Chat lengkap ada di source dan bundle",
+    ["Chat dan grup", "Grup baru", "Grup ruangan", "Maksimum penyahut", "Cooldown, detik",
+      "Chat & notifikasi", "Kemampuan model di chat", "Teks saja", "Putar suara perangkat",
+      "Lihat papan tugas", "Balasan voice"].every((text) => bundle.includes(text)) &&
+    appSource.includes('<Sheet panelId="chat" title="Chat" onClose={closePanel} wide>') &&
+    appSource.includes("function ChatBoard") && appSource.includes("function ChatGroupEditor") &&
+    appSource.includes("function ChatSettingsPanel") && appSource.includes("MediaRecorder") &&
+    appSource.includes("speechSynthesis") && appSource.includes("Notification.requestPermission") &&
+    appSource.includes("belum dibaca") && appSource.includes("Istirahat:"));
+  check("jawaban chat memunculkan gelembung dan dialog kantor memakai riwayat yang sama",
+    appSource.includes("seenChatMessageRef") &&
+    appSource.includes("gameRef.current?.npcSay(") &&
+    appSource.split("api.sendChatMessage").length - 1 === 2 &&
+    appSource.includes("conversationId: `direct:${vars.npc.id}`"));
+
+  await saveChatEmployee(d.id, { harnessId: "generic" });
+  const restartBrains = brainDrafts();
+  restartBrains.generic.model = "";
+  await api("PUT", "/api/settings/harness", {
+    mainHarness: "openai", permissionMode: "tanya-semua", brains: restartBrains,
+  });
+  const restartChat = await sendChat(`direct:${d.id}`, "CHAT-RESTART-ANTRE");
+  check("antrean chat disiapkan sebelum restart", restartChat.queued[0].status === "antrean");
 
   // Restart: data dan memori terbaca lagi.
   await stopOffice();
   await startOffice();
   state = await api("GET", "/api/office");
   check("setelah restart karyawan dan memori terbaca lagi",
-    state.employees.length === 3 && state.officeMemory.includes("melati-7"));
+    state.employees.length === 4 && state.officeMemory.includes("melati-7"));
   check("setelah restart MCP, skill, dan pohon tugas terbaca lagi",
     state.mcpServers.length === 2 && state.skills.length === 5 &&
     state.tasks.some((t) => t.parentTaskId && t.depth === 2) &&
     !JSON.stringify(state).includes(MCP_SECRET));
   check("harness utama tetap", state.harness.mainHarness === "openai");
+  check("setelah restart grup, riwayat, berkas, notifikasi, dan pengaturan chat terbaca lagi",
+    state.chat.groups.some((group) => group.id === chatGroup.id) &&
+    state.chat.groups.some((group) => group.id === roomGroup.id && group.roomId === "robotik") &&
+    state.chat.messages.some((message) => message.text.includes("CHAT-LANGSUNG")) &&
+    state.chat.files.some((file) => file.name === "chat-hasil.md") &&
+    state.chat.notifications.length > 0 &&
+    state.chat.settings.browser.tasks === false &&
+    state.chat.settings.transcriptionCommand === transcriptionCommand &&
+    state.chat.queue.some((job) => job.employeeId === d.id && job.status === "antrean"));
+  await api("PUT", "/api/settings/harness", {
+    mainHarness: "openai", permissionMode: "tanya-semua", brains: brainDrafts(),
+  });
+  await waitReply(`direct:${d.id}`, "CHAT-RESTART-ANTRE", d.id);
+  check("antrean chat yang terputus restart lanjut setelah otak tersambung", true);
 
-  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, dan MCP HTTP mock; batas visual, bahasa gerak, dan token desain monokrom diuji dari modul dan bundle — jalur mexoffice-nya yang dibuktikan.`);
+  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, MCP HTTP, dan transkripsi lokal mock; chat dan berkas lokal sungguhan; batas visual, bahasa gerak, dan token desain monokrom diuji dari modul dan bundle — jalur mexoffice-nya yang dibuktikan.`);
 } finally {
   await stopOffice();
   mock.close();

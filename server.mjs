@@ -5,8 +5,9 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import { inflateRawSync, inflateSync } from "node:zlib";
 
-// mexoffice v0.3.8: kantor harness lokal.
+// mexoffice v0.3.9: kantor harness lokal.
 //
 // Satu server lokal tanpa dependency runtime. Ia menyimpan kantor, memori,
 // dan pengaturan harness di folder data/ milik pengguna, lalu menjalankan
@@ -37,11 +38,24 @@ import { spawn } from "node:child_process";
 // dengan antrean, pohon tugas, dan batas kedalaman / jumlah / lingkaran.
 // Delegasi tidak pernah mengelak kartu izin: aksi berbahaya di sub-tugas
 // tetap berhenti dan menunggu pemilik kantor.
+//
+// v0.3.9 menambah chat langsung dan grup. Hanya pesan pemilik yang
+// membangunkan karyawan: mention wajib menjawab, penyahut relevan
+// dibatasi jumlah dan cooldown-nya, dan karyawan tidak mengobrol
+// sesama mereka tanpa pemilik. Berkas chat tinggal di folder data
+// lokal; dokumen diekstrak di server ini, voice note hanya ditranskrip
+// oleh perintah lokal yang dipilih pemilik, dan gambar hanya dikirim
+// ke otak yang memang ditandai bisa melihatnya.
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
-const MAX_BODY_BYTES = 6_000_000;
+const MAX_BODY_BYTES = 18_000_000;
 const MAX_IMAGE_DATA_URL = 4_000_000;
+const MAX_CHAT_GROUPS = 40;
+const MAX_CHAT_FILE_BYTES = 8_000_000;
+const MAX_CHAT_UPLOAD_BYTES = 12_000_000;
+const MAX_CHAT_FILES_PER_MESSAGE = 3;
+const MAX_EXTRACTED_TEXT = 60_000;
 const MAX_EMPLOYEES = 8;
 const MAX_TOOL_STEPS = 12;
 const MAX_MEMORY = 12_000;
@@ -86,6 +100,7 @@ const DATA_DIR = process.env.MEXOFFICE_DATA_DIR
   : path.join(ROOT, "data");
 const DATA_FILE = path.join(DATA_DIR, "office.json");
 const CONFIG_FILE = path.join(DATA_DIR, "config.json");
+const CHAT_FILES_DIR = path.join(DATA_DIR, "chat-files");
 
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
   throw new Error(`PORT tidak valid: ${process.env.PORT}`);
@@ -160,6 +175,16 @@ const PRAYER_CITIES = new Set([
   "jakarta", "bandung", "semarang", "yogyakarta", "surabaya",
   "medan", "denpasar", "makassar", "balikpapan", "jayapura",
 ]);
+/** Ruangan yang boleh punya grup tetap; namanya sama dengan denah kantor. */
+const CHAT_ROOMS = new Map([
+  ["atrium", "Atrium"], ["kerja", "Area kerja"], ["lab", "Lab"],
+  ["robotik", "Lab Robotik"], ["meeting", "Ruang meeting"],
+  ["kreatif", "Kreatif & kopi"], ["kontrol", "Ruang kontrol"],
+  ["server", "Server"], ["studio", "Studio ungu"],
+  ["lounge", "Meeting & lounge"], ["rapat", "Ruang rapat"],
+  ["ibadah", "Tempat ibadah"], ["gym", "Gym"],
+  ["kolam-renang", "Kolam renang"], ["rooftop", "Taman rooftop"],
+]);
 
 /**
  * Skill contoh generik yang aman: hanya instruksi dan alat kantor biasa,
@@ -224,7 +249,19 @@ const emptyData = () => ({
   /** Skill buatan pemilik kantor; skill contoh ada di EXAMPLE_SKILLS. */
   skills: [],
   officeMemory: "",
-  counters: { note: 1, task: 1, meeting: 1 },
+  /** Grup buatan pemilik; chat langsung diturunkan dari karyawan. */
+  chatGroups: [],
+  chatMessages: [],
+  /** Metadata berkas chat; byte-nya ada di data/chat-files. */
+  chatFiles: [],
+  /** Jawaban yang menunggu karyawan bebas atau otaknya tersambung. */
+  chatQueue: [],
+  notifications: [],
+  chatSettings: {
+    browser: { messages: true, tasks: true, approvals: true },
+    transcriptionCommand: "",
+  },
+  counters: { note: 1, task: 1, meeting: 1, chatMessage: 1, notification: 1 },
 });
 
 const emptyBrain = () => ({
@@ -278,6 +315,12 @@ function normalizeData(raw) {
       ...employee,
       skillIds: Array.isArray(employee.skillIds) ? employee.skillIds.filter((id) => typeof id === "string") : [],
       mcpTools: Array.isArray(employee.mcpTools) ? employee.mcpTools.filter((id) => typeof id === "string") : [],
+      capabilityOverride: {
+        image: null, file: null, voice: null,
+        ...(employee.capabilityOverride && typeof employee.capabilityOverride === "object"
+          ? employee.capabilityOverride
+          : {}),
+      },
     }));
   data.notes = Array.isArray(data.notes) ? data.notes : [];
   // Tugas v0.2 adalah akar pohonnya sendiri: tanpa induk, tingkat 0.
@@ -285,7 +328,11 @@ function normalizeData(raw) {
     parentTaskId: null, rootTaskId: task?.id ?? null, depth: 0,
     chain: task?.npcId ? [task.npcId] : [], delegatedBy: null,
     source: "pemilik", meetingId: null, playerName: "Pemilik",
+    chatConversationId: null, chatMessageId: null, chatAttachmentIds: [],
     ...task,
+    chatAttachmentIds: Array.isArray(task?.chatAttachmentIds)
+      ? task.chatAttachmentIds.filter((id) => typeof id === "string")
+      : [],
   }));
   data.meetings = Array.isArray(data.meetings) ? data.meetings : [];
   data.skills = (Array.isArray(data.skills) ? data.skills : [])
@@ -297,9 +344,66 @@ function normalizeData(raw) {
       example: false,
     }));
   data.officeMemory = typeof data.officeMemory === "string" ? data.officeMemory : "";
-  data.counters = { note: 1, task: 1, meeting: 1, ...(data.counters || {}) };
+  data.chatGroups = (Array.isArray(data.chatGroups) ? data.chatGroups : [])
+    .filter((group) => group && typeof group.id === "string")
+    .slice(0, MAX_CHAT_GROUPS)
+    .map((group) => ({
+      name: "Grup", kind: "grup", roomId: null, roomName: "", memory: "",
+      lastAutoReplyAt: {}, createdAt: "", updatedAt: "",
+      ...group,
+      memberIds: Array.isArray(group.memberIds)
+        ? group.memberIds.filter((id) => typeof id === "string")
+        : [],
+      autoReply: {
+        enabled: true, maxResponders: 2, cooldownSeconds: 120,
+        ...(group.autoReply && typeof group.autoReply === "object" ? group.autoReply : {}),
+      },
+      lastAutoReplyAt:
+        group.lastAutoReplyAt && typeof group.lastAutoReplyAt === "object"
+          ? group.lastAutoReplyAt
+          : {},
+    }));
+  data.chatMessages = (Array.isArray(data.chatMessages) ? data.chatMessages : [])
+    .filter((message) => message && Number.isInteger(message.id))
+    .map((message) => ({
+      employeeId: null, text: "", attachmentIds: [], mentionIds: [],
+      taskId: null, kind: "pesan", voice: false, transferToIds: [],
+      sourceMessageId: null, readAt: null, ...message,
+      attachmentIds: Array.isArray(message.attachmentIds) ? message.attachmentIds : [],
+      mentionIds: Array.isArray(message.mentionIds) ? message.mentionIds : [],
+      transferToIds: Array.isArray(message.transferToIds) ? message.transferToIds : [],
+    }));
+  data.chatFiles = (Array.isArray(data.chatFiles) ? data.chatFiles : [])
+    .filter((file) => file && typeof file.id === "string" && typeof file.storedName === "string")
+    .map((file) => ({
+      extractedText: "", extractionNote: "", transcript: "", ...file,
+      recipientIds: Array.isArray(file.recipientIds) ? file.recipientIds : [],
+    }));
+  data.chatQueue = (Array.isArray(data.chatQueue) ? data.chatQueue : [])
+    .filter((job) => job && typeof job.id === "string")
+    .map((job) => ({ ...job, status: "antrean" }));
+  data.notifications = (Array.isArray(data.notifications) ? data.notifications : [])
+    .filter((item) => item && Number.isInteger(item.id));
+  const savedChatSettings =
+    data.chatSettings && typeof data.chatSettings === "object" ? data.chatSettings : {};
+  data.chatSettings = {
+    browser: {
+      messages: savedChatSettings.browser?.messages !== false,
+      tasks: savedChatSettings.browser?.tasks !== false,
+      approvals: savedChatSettings.browser?.approvals !== false,
+    },
+    transcriptionCommand:
+      typeof savedChatSettings.transcriptionCommand === "string"
+        ? savedChatSettings.transcriptionCommand
+        : "",
+  };
+  data.counters = {
+    note: 1, task: 1, meeting: 1, chatMessage: 1, notification: 1,
+    ...(data.counters || {}),
+  };
   for (const [kind, rows] of [
     ["note", data.notes], ["task", data.tasks], ["meeting", data.meetings],
+    ["chatMessage", data.chatMessages], ["notification", data.notifications],
   ]) {
     const highest = rows.reduce((max, row) => Math.max(max, Number(row?.id) || 0), 0);
     data.counters[kind] = Math.max(Number(data.counters[kind]) || 1, highest + 1);
@@ -463,6 +567,14 @@ function validateEmployee(raw) {
   if (permissionMode !== null && !PERMISSION_MODES.has(permissionMode)) {
     throw new HttpError(400, "Mode izin karyawan tidak dikenal.");
   }
+  const override = isObject(raw.capabilityOverride) ? raw.capabilityOverride : {};
+  const capabilityOverride = {};
+  for (const key of ["image", "file", "voice"]) {
+    if (![null, undefined, true, false].includes(override[key])) {
+      throw new HttpError(400, "Koreksi kemampuan model tidak dikenal.");
+    }
+    capabilityOverride[key] = override[key] ?? null;
+  }
   return {
     name: cleanString(raw.name, "Nama karyawan", { min: 1, max: 40 }),
     role: cleanString(raw.role ?? "", "Jabatan", { max: 60 }) || "Karyawan",
@@ -479,6 +591,7 @@ function validateEmployee(raw) {
     // dibuang, bukan membuat editornya macet.
     skillIds: cleanIdList(raw.skillIds, new Set(allSkills().map((skill) => skill.id))),
     mcpTools: cleanIdList(raw.mcpTools, new Set(mcpCatalog().map((tool) => tool.key))),
+    capabilityOverride,
   };
 }
 
@@ -607,6 +720,64 @@ function brainIdFor(employee) {
     : config.mainHarness;
 }
 
+/** Hasil panggilan otak terakhir di proses ini, untuk status chat yang jujur. */
+const brainHealth = new Map();
+
+/**
+ * Kemampuan yang bisa dikenali dari provider dan nama model. Ini
+ * sengaja konservatif: model yang tidak dikenal tidak dianggap bisa
+ * melihat gambar hanya karena provider-nya punya model vision lain.
+ * Teks dokumen diekstrak lokal sebelum dikirim, jadi semua jalur teks
+ * bisa menerima file kecuali pemilik mengoreksinya. Voice berarti
+ * modelnya dikenal sebagai model audio; suara balasannya dimainkan
+ * perangkat pemilik, bukan diklaim sebagai audio dari provider.
+ */
+function detectedCapabilities(brain) {
+  const model = String(brain.model || "").toLowerCase();
+  const visionModel =
+    /(gpt-4o|gpt-4\.1|gpt-5|chatgpt-4o|(^|[/_-])o[34]([/_-]|$)|claude-(3|4)|claude-(sonnet|opus|haiku)-[4-9]|gemini|vision|(^|[/_-])vl([/_-]|$)|qwen[^/]*vl|pixtral|mistral-small-3|llama-3\.2[^/]*vision)/.test(model);
+  let image = false;
+  if (brain.id === "gemini") image = Boolean(model) && !model.includes("embedding");
+  else if (["openai", "anthropic", "openrouter", "custom", "generic", "hermes", "openclaw"].includes(brain.id)) {
+    image = visionModel;
+  }
+  const voice =
+    brain.id === "gemini"
+      ? Boolean(model) && !model.includes("embedding")
+      : /(audio|realtime|gemini)/.test(model) &&
+        ["openai", "openrouter", "custom", "generic", "hermes", "openclaw"].includes(brain.id);
+  return { image, file: true, voice };
+}
+
+function capabilitiesFor(employee) {
+  const brain = effectiveBrain(brainIdFor(employee));
+  const detected = detectedCapabilities(brain);
+  const override = {
+    image: null, file: null, voice: null, ...(employee.capabilityOverride || {}),
+  };
+  const effective = {
+    image: override.image ?? detected.image,
+    file: override.file ?? detected.file,
+    voice: override.voice ?? detected.voice,
+  };
+  // Local scripts API OpenBot menerima teks. Koreksi manual tidak bisa
+  // mengubah transport itu jadi pengirim gambar.
+  if (brain.kind === "openbot") effective.image = false;
+  return {
+    ...effective,
+    detected,
+    override,
+    brainId: brain.id,
+    brainLabel: brain.label,
+    model: brain.kind === "cli" ? brain.model || brain.command : brain.kind === "openbot" ? brain.agentId : brain.model,
+    note: brain.kind === "openbot"
+      ? "OpenBot Local scripts hanya menerima teks; dokumen tetap bisa masuk sebagai teks lokal."
+      : brain.kind === "cli"
+        ? "Gambar CLI hanya menyala kalau kamu mengoreksinya manual dan CLI itu boleh membaca path berkas lokalnya."
+        : "Dikenali dari provider dan nama model, bisa kamu koreksi di editor karyawan.",
+  };
+}
+
 function workspaceRootDir() {
   return config.workspaceRoot
     ? path.resolve(ROOT, config.workspaceRoot)
@@ -659,7 +830,41 @@ function textFromContent(content) {
     .join("");
 }
 
-async function callHttpBrain(brain, { system, messages, maxTokens, signal }) {
+/** Gambar chat menempel pada pesan pemilik pertama, dalam format provider-nya. */
+function messagesWithImages(messages, images, format) {
+  if (!images.length) return messages;
+  let attached = false;
+  return messages.map((message) => {
+    if (attached || message.role !== "user") return message;
+    attached = true;
+    if (format === "anthropic") {
+      return {
+        ...message,
+        content: [
+          ...images.map((image) => ({
+            type: "image",
+            source: { type: "base64", media_type: image.mime, data: image.base64 },
+          })),
+          { type: "text", text: message.content },
+        ],
+      };
+    }
+    if (format === "gemini") return { ...message, images };
+    return {
+      ...message,
+      content: [
+        { type: "text", text: message.content },
+        ...images.map((image) => ({
+          type: "image_url",
+          image_url: { url: `data:${image.mime};base64,${image.base64}` },
+        })),
+      ],
+    };
+  });
+}
+
+async function callHttpBrain(brain, { system, messages, maxTokens, signal, images = [] }) {
+  messages = messagesWithImages(messages, images, brain.format);
   if (brain.format === "anthropic") {
     const endpoint = brain.baseUrl.endsWith("/messages")
       ? brain.baseUrl
@@ -690,7 +895,12 @@ async function callHttpBrain(brain, { system, messages, maxTokens, signal }) {
         systemInstruction: { parts: [{ text: system }] },
         contents: messages.map((message) => ({
           role: message.role === "assistant" ? "model" : "user",
-          parts: [{ text: message.content }],
+          parts: [
+            ...(message.images || []).map((image) => ({
+              inlineData: { mimeType: image.mime, data: image.base64 },
+            })),
+            { text: message.content },
+          ],
         })),
         generationConfig: { maxOutputTokens: maxTokens },
       }),
@@ -718,10 +928,17 @@ async function callHttpBrain(brain, { system, messages, maxTokens, signal }) {
 }
 
 /** One flat prompt for brains that take text, not a message array. */
-function flattenPrompt(system, messages) {
+function flattenPrompt(system, messages, images = []) {
   return [
     system,
     "",
+    ...(images.length
+      ? [
+          "Gambar yang dikirim pemilik khusus untuk pesan ini ada di path lokal berikut. Hanya buka berkas ini, dan katakan jujur kalau CLI-mu tidak bisa membacanya:",
+          ...images.map((image) => `- ${image.name}: ${image.path}`),
+          "",
+        ]
+      : []),
     ...messages.map((message) =>
       message.role === "assistant" ? `Jawabanmu sebelumnya:\n${message.content}` : message.content,
     ),
@@ -785,11 +1002,11 @@ function cliArgs(brain) {
   return ["run", "--agent", "plan", ...(brain.model ? ["-m", brain.model] : [])];
 }
 
-async function callCliBrain(brain, { system, messages, timeoutMs, cwd }) {
+async function callCliBrain(brain, { system, messages, timeoutMs, cwd, images = [] }) {
   await mkdir(cwd, { recursive: true });
   const result = await runProcess(brain.command, cliArgs(brain), {
     cwd,
-    input: flattenPrompt(system, messages),
+    input: flattenPrompt(system, messages, images),
     timeoutMs,
   });
   if (result.error?.code === "ENOENT") {
@@ -870,25 +1087,35 @@ async function callOpenBot(brain, { system, messages, timeoutMs }) {
 /** Ask one brain, whichever kind it is. Returns plain text. */
 async function callBrain({
   brainId, draft = {}, system, messages,
-  maxTokens = 1600, timeoutMs = 120_000, cwd = ROOT,
+  maxTokens = 1600, timeoutMs = 120_000, cwd = ROOT, images = [],
 }) {
   const brain = requireBrain(brainId, draft);
   let answer = "";
   try {
+    if (images.length && brain.kind === "openbot") {
+      throw new HttpError(400, "OpenBot Local scripts hanya menerima teks, jadi gambarnya tidak dikirim.");
+    }
     if (brain.kind === "cli") {
-      answer = await callCliBrain(brain, { system, messages, timeoutMs, cwd });
+      answer = await callCliBrain(brain, { system, messages, timeoutMs, cwd, images });
     } else if (brain.kind === "openbot") {
       answer = await callOpenBot(brain, { system, messages, timeoutMs });
     } else {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        answer = await callHttpBrain(brain, { system, messages, maxTokens, signal: controller.signal });
+        answer = await callHttpBrain(brain, {
+          system, messages, maxTokens, signal: controller.signal, images,
+        });
       } finally {
         clearTimeout(timer);
       }
     }
   } catch (error) {
+    brainHealth.set(brain.id, {
+      ok: false,
+      at: new Date().toISOString(),
+      message: error instanceof Error ? error.message : "Tidak menjawab.",
+    });
     if (error instanceof HttpError) throw error;
     if (error?.name === "AbortError") {
       throw new HttpError(504, `${brain.label} terlalu lama menjawab. Coba lagi sebentar ya.`);
@@ -896,7 +1123,13 @@ async function callBrain({
     throw new HttpError(502, `Tidak bisa menghubungi ${brain.label}. Cek apakah ia jalan, internet, dan pengaturannya. ${redact(error?.message || "", brain.apiKey)}`.trim());
   }
   const cleaned = String(answer || "").trim();
-  if (!cleaned) throw new HttpError(502, `${brain.label} menjawab kosong. Cek pengaturannya lalu coba lagi.`);
+  if (!cleaned) {
+    brainHealth.set(brain.id, {
+      ok: false, at: new Date().toISOString(), message: `${brain.label} menjawab kosong.`,
+    });
+    throw new HttpError(502, `${brain.label} menjawab kosong. Cek pengaturannya lalu coba lagi.`);
+  }
+  brainHealth.set(brain.id, { ok: true, at: new Date().toISOString(), message: "" });
   return cleaned;
 }
 
@@ -1345,7 +1578,7 @@ function mcpErrorText(error) {
 const MCP_INITIALIZE = {
   protocolVersion: MCP_PROTOCOL_VERSION,
   capabilities: {},
-  clientInfo: { name: "mexoffice", version: "0.3.8" },
+  clientInfo: { name: "mexoffice", version: "0.3.9" },
 };
 
 /**
@@ -1800,6 +2033,8 @@ async function pumpTasks() {
       for (const task of queued) {
         if (runningEmployees.has(task.npcId)) continue;
         if (data.tasks.some((candidate) => candidate.npcId === task.npcId && candidate.status === "dikerjakan")) continue;
+        const taskEmployee = data.employees.find((employee) => employee.id === task.npcId);
+        if (taskEmployee && brainMissing(effectiveBrain(brainIdFor(taskEmployee)))) continue;
         if (!data.employees.some((employee) => employee.id === task.npcId)) {
           await mutateData((current) => {
             const row = current.tasks.find((candidate) => candidate.id === task.id);
@@ -1838,7 +2073,7 @@ async function executeTask(taskId) {
   } finally {
     if (task) runningEmployees.delete(task.npcId);
     notifyTaskDone(taskId);
-    void pumpTasks();
+    void pumpTasks().then(() => pumpChatQueue());
   }
 }
 
@@ -1932,7 +2167,7 @@ async function delegateFrom(parent, employee, request) {
 }
 
 /** Save one task's ending and the memories it belongs in. */
-async function finishTask(task, employee, status, result, memoryText) {
+async function finishTask(task, employee, status, result, memoryText, outputFiles = []) {
   await mutateData((current) => {
     const row = current.tasks.find((candidate) => candidate.id === task.id);
     if (!row || row.status !== "dikerjakan") return;
@@ -1968,6 +2203,40 @@ async function finishTask(task, employee, status, result, memoryText) {
         `[${today}] Tindak lanjut rapat oleh ${employee.name}: ${briefShort} → ${firstLine.slice(0, 200)}`,
       );
     }
+    if (!task.parentTaskId) {
+      addNotification(current, {
+        type: status === "selesai" ? "tugas-selesai" : "tugas-gagal",
+        title: status === "selesai" ? `Tugas ${employee.name} selesai` : `Tugas ${employee.name} belum berhasil`,
+        body: briefShort,
+        taskId: task.id,
+        conversationId: task.chatConversationId || null,
+      });
+    }
+    if (task.chatConversationId && conversationMembers(current, task.chatConversationId)) {
+      for (const file of outputFiles) {
+        if (!current.chatFiles.some((candidate) => candidate.id === file.id)) {
+          current.chatFiles.push(file);
+        }
+      }
+      addChatMessage(current, {
+        conversationId: task.chatConversationId,
+        authorType: "karyawan",
+        employeeId: employee.id,
+        kind: "hasil-tugas",
+        taskId: task.id,
+        text: [
+          status === "selesai"
+            ? `Tugas #${task.id} selesai.`
+            : `Tugas #${task.id} belum berhasil.`,
+          "",
+          String(result).slice(0, 60_000),
+          ...(outputFiles.length
+            ? ["", `Berkas hasil kerja yang berubah di tugas ini: ${outputFiles.map((file) => file.name).join(", ")}.`]
+            : []),
+        ].join("\n"),
+        attachmentIds: outputFiles.map((file) => file.id),
+      });
+    }
   });
 }
 
@@ -1979,6 +2248,15 @@ async function runTask(task, employee) {
   const delegator = task.delegatedBy
     ? data.employees.find((candidate) => candidate.id === task.delegatedBy)
     : null;
+  const chatFiles = (task.chatAttachmentIds || [])
+    .map((id) => data.chatFiles.find((file) => file.id === id))
+    .filter((file) => file && file.recipientIds.includes(employee.id));
+  const images = capabilitiesFor(employee).image
+    ? await imagePayloads(chatFiles.filter((file) => file.kind === "gambar"))
+    : [];
+  const beforeFiles = task.chatConversationId
+    ? await workspaceSnapshot(workspaceFor(employee))
+    : null;
   const system = [
     employeeSystem(employee, playerName),
     "",
@@ -1986,7 +2264,9 @@ async function runTask(task, employee) {
     "",
     task.parentTaskId
       ? `Ini sub-tugas delegasi tingkat ${task.depth} dari ${delegator?.name || "rekanmu"}. Kerjakan bagian ini saja sampai selesai; hasilmu kembali ke dia untuk dirangkum jadi hasil akhir, dan juga tersimpan di papan tugas.`
-      : "Kamu sedang mengerjakan tugas dari papan tugas.",
+      : task.chatConversationId
+        ? "Kamu sedang mengerjakan tugas yang dikirim dari chat. Hasil akhir dan berkas kerja yang benar-benar berubah akan dilaporkan balik ke chat yang sama."
+        : "Kamu sedang mengerjakan tugas dari papan tugas.",
     "Simpan hasil lengkap yang siap dipakai, bukan janji. Tulis teks polos yang rapi dibaca di HP. Ikuti bahasa yang diminta di tugas; kalau tidak disebut, pakai Bahasa Indonesia. Kalau kamu menulis file, sebutkan path-nya di hasil akhir.",
   ].join("\n");
   const origin = task.parentTaskId
@@ -1994,13 +2274,16 @@ async function runTask(task, employee) {
     : task.source === "rapat"
       ? `Tugas dari rapat tim (dijalankan ${playerName})`
       : `Tugas dari ${playerName}`;
-  const messages = [{ role: "user", content: `${origin}:\n\n${brief}` }];
+  const messages = [{
+    role: "user",
+    content: [`${origin}:\n\n${brief}`, attachmentPrompt(chatFiles, images)].filter(Boolean).join("\n\n"),
+  }];
   const actions = [];
   try {
     let result = "";
     for (let step = 0; step <= MAX_TOOL_STEPS; step++) {
       const answer = await callBrain({
-        brainId, system, messages,
+        brainId, system, messages, images,
         maxTokens: 4000, timeoutMs: 300_000, cwd: workspaceFor(employee),
       });
       const request = parseToolRequest(answer);
@@ -2014,7 +2297,7 @@ async function runTask(task, employee) {
           { role: "user", content: "Batas langkah alat sudah habis. Tulis hasil akhir sekarang dengan apa yang sudah kamu punya, tanpa alat atau delegasi lagi." },
         );
         result = await callBrain({
-          brainId, system, messages,
+          brainId, system, messages, images,
           maxTokens: 4000, timeoutMs: 300_000, cwd: workspaceFor(employee),
         });
         break;
@@ -2069,11 +2352,18 @@ async function runTask(task, employee) {
     const full = actions.length
       ? `${result}\n\n— Aksi alat dan delegasi di tugas ini:\n${actions.join("\n")}`
       : result;
-    await finishTask(task, employee, "selesai", full, result);
+    const outputFiles = beforeFiles
+      ? await collectTaskOutputFiles(task, employee, beforeFiles)
+      : [];
+    await finishTask(task, employee, "selesai", full, result, outputFiles);
   } catch (error) {
+    const outputFiles = beforeFiles
+      ? await collectTaskOutputFiles(task, employee, beforeFiles).catch(() => [])
+      : [];
     await finishTask(
       task, employee, "gagal",
       error instanceof Error ? error.message : "Harness-nya gagal menjawab.",
+      undefined, outputFiles,
     ).catch(() => undefined);
   }
 }
@@ -2205,6 +2495,1050 @@ async function holdMeeting(topic, playerName) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Chat langsung, grup, berkas, dan notifikasi                         */
+/*                                                                     */
+/* Hanya pesan pemilik yang membuat pekerjaan chat. Jawaban karyawan   */
+/* tidak pernah membangunkan rekan lain, jadi tidak ada obrolan        */
+/* sesama karyawan tanpa pemilik dan tidak ada lingkaran token.        */
+/* Delegasi tugas tetap jalur terpisah dengan batas dan kartu izinnya. */
+/* ------------------------------------------------------------------ */
+
+const directConversationId = (employeeId) => `direct:${employeeId}`;
+
+function conversationMembers(current, conversationId) {
+  if (typeof conversationId !== "string") return null;
+  if (conversationId.startsWith("direct:")) {
+    const id = conversationId.slice("direct:".length);
+    return current.employees.some((employee) => employee.id === id) ? [id] : null;
+  }
+  const group = current.chatGroups.find((candidate) => candidate.id === conversationId);
+  if (!group) return null;
+  return group.memberIds.filter((id) =>
+    current.employees.some((employee) => employee.id === id));
+}
+
+function conversationLabel(current, conversationId) {
+  if (conversationId.startsWith("direct:")) {
+    const employee = current.employees.find(
+      (candidate) => candidate.id === conversationId.slice("direct:".length),
+    );
+    return employee ? `Chat dengan ${employee.name}` : "Chat langsung";
+  }
+  return current.chatGroups.find((group) => group.id === conversationId)?.name || "Grup chat";
+}
+
+function addNotification(current, fields) {
+  const item = {
+    id: current.counters.notification++,
+    taskId: null,
+    conversationId: null,
+    messageId: null,
+    readAt: null,
+    createdAt: new Date().toISOString(),
+    ...fields,
+  };
+  current.notifications.push(item);
+  current.notifications = current.notifications.slice(-300);
+  return item;
+}
+
+/**
+ * Riwayatnya sendiri tetap utuh di chatMessages. Baris pendek ini
+ * membuat isi pentingnya ikut terbaca saat karyawan mengerjakan tugas
+ * atau rapat, tanpa menyalin seluruh transkrip ke setiap prompt.
+ */
+function rememberChat(current, message) {
+  if (!["pesan", "tugas", "hasil-tugas"].includes(message.kind)) return;
+  const text = String(message.text || "").replace(/\s+/g, " ").trim().slice(0, 220);
+  if (!text) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const author = message.authorType === "bos"
+    ? current.profile?.displayName || "Pemilik"
+    : current.employees.find((employee) => employee.id === message.employeeId)?.name || "Karyawan";
+  const line = `[${today}] ${conversationLabel(current, message.conversationId)}: ${author}: ${text}`;
+  current.officeMemory = appendMemory(current.officeMemory, line);
+  const group = current.chatGroups.find((candidate) => candidate.id === message.conversationId);
+  if (group) group.memory = appendMemory(group.memory, line);
+  const memberIds = conversationMembers(current, message.conversationId) || [];
+  const rememberedBy = message.authorType === "karyawan"
+    ? [...new Set([message.employeeId, ...memberIds].filter(Boolean))]
+    : memberIds;
+  for (const id of rememberedBy) {
+    const employee = current.employees.find((candidate) => candidate.id === id);
+    if (employee) employee.memory = appendMemory(employee.memory, line);
+  }
+}
+
+function addChatMessage(current, fields) {
+  const message = {
+    id: current.counters.chatMessage++,
+    employeeId: null,
+    text: "",
+    attachmentIds: [],
+    mentionIds: [],
+    taskId: null,
+    kind: "pesan",
+    voice: false,
+    transferToIds: [],
+    sourceMessageId: null,
+    readAt: fields.authorType === "bos" ? new Date().toISOString() : null,
+    createdAt: new Date().toISOString(),
+    ...fields,
+  };
+  current.chatMessages.push(message);
+  rememberChat(current, message);
+  if (message.authorType !== "bos" && message.kind !== "hasil-tugas") {
+    const employee = current.employees.find((candidate) => candidate.id === message.employeeId);
+    addNotification(current, {
+      type: "pesan",
+      title: employee ? `Pesan dari ${employee.name}` : "Pesan baru di kantor",
+      body: String(message.text || "").replace(/\s+/g, " ").slice(0, 180),
+      conversationId: message.conversationId,
+      messageId: message.id,
+    });
+  }
+  return message;
+}
+
+function chatStatusFor(employee) {
+  const brain = effectiveBrain(brainIdFor(employee));
+  const missing = brainMissing(brain);
+  const runningTask = data.tasks.find(
+    (task) => task.npcId === employee.id && task.status === "dikerjakan",
+  );
+  const runningChat = data.chatQueue.find(
+    (job) => job.employeeId === employee.id && job.status === "dikerjakan",
+  );
+  const queuedChat = data.chatQueue.filter(
+    (job) => job.employeeId === employee.id && job.status === "antrean",
+  ).length;
+  const queuedTasks = data.tasks.filter(
+    (task) => task.npcId === employee.id && task.status === "antrean",
+  ).length;
+  const base = { queuedChat, queuedTasks, taskId: runningTask?.id ?? null };
+  if (runningTask) {
+    return {
+      ...base,
+      state: "sibuk",
+      label: `Sibuk: ${String(runningTask.brief).replace(/\s+/g, " ").slice(0, 90)}`,
+    };
+  }
+  if (runningChat) return { ...base, state: "sibuk", label: "Sibuk menjawab chat" };
+  if (missing) {
+    return {
+      ...base,
+      state: "tidak-tersambung",
+      label: `Otak tidak tersambung: ${missing} belum diisi`,
+    };
+  }
+  const health = brainHealth.get(brain.id);
+  if (health && !health.ok) {
+    return {
+      ...base,
+      state: "tidak-tersambung",
+      label: `Otak tidak tersambung: ${health.message}`,
+    };
+  }
+  return { ...base, state: "online", label: "Online" };
+}
+
+function chatFileView(file) {
+  const { extractedText, storedName, ...view } = file;
+  return { ...view, hasExtractedText: Boolean(extractedText) };
+}
+
+function chatView() {
+  return {
+    groups: data.chatGroups,
+    messages: [...data.chatMessages].sort((a, b) => a.id - b.id).slice(-1500),
+    files: data.chatFiles.map(chatFileView),
+    queue: data.chatQueue,
+    notifications: [...data.notifications].sort((a, b) => b.id - a.id).slice(0, 100),
+    settings: data.chatSettings,
+    statuses: Object.fromEntries(data.employees.map((employee) => [employee.id, chatStatusFor(employee)])),
+    capabilities: Object.fromEntries(
+      data.employees.map((employee) => [employee.id, capabilitiesFor(employee)]),
+    ),
+    rooms: [...CHAT_ROOMS].map(([id, name]) => ({ id, name })),
+  };
+}
+
+function validateChatGroup(raw) {
+  if (!isObject(raw)) throw new HttpError(400, "Data grup tidak valid.");
+  const kind = raw.kind === "ruangan" ? "ruangan" : raw.kind === "grup" ? "grup" : "";
+  if (!kind) throw new HttpError(400, "Jenis grup tidak dikenal.");
+  const roomId = kind === "ruangan" ? cleanString(raw.roomId, "Ruangan", { min: 1, max: 60 }) : null;
+  if (roomId && !CHAT_ROOMS.has(roomId)) throw new HttpError(400, "Ruangan grup tidak dikenal.");
+  const memberIds = cleanIdList(raw.memberIds, new Set(data.employees.map((employee) => employee.id)));
+  if (!memberIds.length) throw new HttpError(400, "Pilih minimal satu anggota grup.");
+  const auto = isObject(raw.autoReply) ? raw.autoReply : {};
+  const maxResponders = Number(auto.maxResponders ?? 2);
+  const cooldownSeconds = Number(auto.cooldownSeconds ?? 120);
+  if (!Number.isInteger(maxResponders) || maxResponders < 0 || maxResponders > 4) {
+    throw new HttpError(400, "Maksimum penyahut harus 0 sampai 4 orang.");
+  }
+  if (!Number.isInteger(cooldownSeconds) || cooldownSeconds < 0 || cooldownSeconds > 3600) {
+    throw new HttpError(400, "Cooldown penyahut harus 0 sampai 3.600 detik.");
+  }
+  return {
+    name: cleanString(raw.name, "Nama grup", { min: 1, max: 80 }),
+    kind,
+    roomId,
+    roomName: roomId ? CHAT_ROOMS.get(roomId) : "",
+    memberIds,
+    autoReply: {
+      enabled: auto.enabled !== false,
+      maxResponders,
+      cooldownSeconds,
+    },
+  };
+}
+
+const CHAT_FILE_TYPES = {
+  ".png": { kind: "gambar", mime: "image/png" },
+  ".jpg": { kind: "gambar", mime: "image/jpeg" },
+  ".jpeg": { kind: "gambar", mime: "image/jpeg" },
+  ".webp": { kind: "gambar", mime: "image/webp" },
+  ".gif": { kind: "gambar", mime: "image/gif" },
+  ".txt": { kind: "dokumen", mime: "text/plain" },
+  ".md": { kind: "dokumen", mime: "text/markdown" },
+  ".csv": { kind: "dokumen", mime: "text/csv" },
+  ".json": { kind: "dokumen", mime: "application/json" },
+  ".pdf": { kind: "dokumen", mime: "application/pdf" },
+  ".docx": {
+    kind: "dokumen",
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  },
+  ".webm": { kind: "voice", mime: "audio/webm" },
+  ".ogg": { kind: "voice", mime: "audio/ogg" },
+  ".mp3": { kind: "voice", mime: "audio/mpeg" },
+  ".wav": { kind: "voice", mime: "audio/wav" },
+  ".m4a": { kind: "voice", mime: "audio/mp4" },
+};
+
+function safeChatFileName(value) {
+  const name = path.basename(cleanString(value, "Nama berkas", { min: 1, max: 180 }))
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-")
+    .trim();
+  if (!name || name === "." || name === "..") throw new HttpError(400, "Nama berkas tidak valid.");
+  return name.slice(0, 160);
+}
+
+function chatFileMagicOk(extension, bytes) {
+  const starts = (...magic) => magic.every((byte, index) => bytes[index] === byte);
+  const text = (from, length) => bytes.subarray(from, from + length).toString("latin1");
+  if (extension === ".png") return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+  if ([".jpg", ".jpeg"].includes(extension)) return starts(0xff, 0xd8, 0xff);
+  if (extension === ".gif") return text(0, 4) === "GIF8";
+  if (extension === ".webp") return text(0, 4) === "RIFF" && text(8, 4) === "WEBP";
+  if (extension === ".pdf") return text(0, 5) === "%PDF-";
+  if (extension === ".docx") return starts(0x50, 0x4b, 0x03, 0x04);
+  if (extension === ".wav") return text(0, 4) === "RIFF" && text(8, 4) === "WAVE";
+  if (extension === ".ogg") return text(0, 4) === "OggS";
+  if (extension === ".webm") return starts(0x1a, 0x45, 0xdf, 0xa3);
+  if (extension === ".mp3") return text(0, 3) === "ID3" || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0);
+  if (extension === ".m4a") return text(4, 4) === "ftyp";
+  return !bytes.includes(0);
+}
+
+function decodeXmlText(value) {
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(Number.parseInt(code, 16)))
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replaceAll("&lt;", "<").replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"').replaceAll("&apos;", "'").replaceAll("&amp;", "&");
+}
+
+/** Satu entri ZIP, cukup untuk word/document.xml di DOCX tanpa dependency. */
+function zipEntry(bytes, wanted) {
+  let eocd = -1;
+  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 65_557); at--) {
+    if (bytes.readUInt32LE(at) === 0x06054b50) { eocd = at; break; }
+  }
+  if (eocd < 0) throw new Error("ZIP-nya tidak lengkap");
+  const count = bytes.readUInt16LE(eocd + 10);
+  let at = bytes.readUInt32LE(eocd + 16);
+  for (let index = 0; index < count; index++) {
+    if (bytes.readUInt32LE(at) !== 0x02014b50) break;
+    const method = bytes.readUInt16LE(at + 10);
+    const compressedSize = bytes.readUInt32LE(at + 20);
+    const nameLength = bytes.readUInt16LE(at + 28);
+    const extraLength = bytes.readUInt16LE(at + 30);
+    const commentLength = bytes.readUInt16LE(at + 32);
+    const localAt = bytes.readUInt32LE(at + 42);
+    const name = bytes.subarray(at + 46, at + 46 + nameLength).toString("utf8");
+    if (name === wanted) {
+      if (bytes.readUInt32LE(localAt) !== 0x04034b50) throw new Error("Entri ZIP rusak");
+      const localName = bytes.readUInt16LE(localAt + 26);
+      const localExtra = bytes.readUInt16LE(localAt + 28);
+      const start = localAt + 30 + localName + localExtra;
+      const compressed = bytes.subarray(start, start + compressedSize);
+      if (method === 0) return compressed;
+      if (method === 8) return inflateRawSync(compressed);
+      throw new Error("Kompresi DOCX tidak didukung");
+    }
+    at += 46 + nameLength + extraLength + commentLength;
+  }
+  throw new Error("Isi dokumen DOCX tidak ketemu");
+}
+
+function docxText(bytes) {
+  const xml = zipEntry(bytes, "word/document.xml").toString("utf8");
+  return decodeXmlText(
+    xml
+      .replace(/<w:tab\b[^>]*\/>/g, "\t")
+      .replace(/<w:br\b[^>]*\/>/g, "\n")
+      .replace(/<\/w:p>/g, "\n")
+      .replace(/<[^>]+>/g, ""),
+  ).replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function pdfLiteral(value) {
+  let result = "";
+  for (let at = 0; at < value.length; at++) {
+    if (value[at] !== "\\") { result += value[at]; continue; }
+    const next = value[++at] || "";
+    if (/[0-7]/.test(next)) {
+      let octal = next;
+      while (octal.length < 3 && /[0-7]/.test(value[at + 1] || "")) octal += value[++at];
+      result += String.fromCharCode(Number.parseInt(octal, 8));
+    } else {
+      result += { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f" }[next] ?? next;
+    }
+  }
+  return result;
+}
+
+function pdfHex(value) {
+  const clean = value.replace(/\s+/g, "");
+  const bytes = Buffer.from(clean.length % 2 ? `${clean}0` : clean, "hex");
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    let result = "";
+    for (let at = 2; at + 1 < bytes.length; at += 2) {
+      result += String.fromCharCode(bytes.readUInt16BE(at));
+    }
+    return result;
+  }
+  return bytes.toString("latin1").replaceAll("\u0000", "");
+}
+
+/**
+ * Teks PDF yang memang tersimpan sebagai teks. PDF hasil pindai tidak
+ * dikarang isinya: ekstraksinya kosong dan catatannya mengatakan itu.
+ */
+function pdfText(bytes) {
+  const source = bytes.toString("latin1");
+  const pieces = [];
+  for (const match of source.matchAll(/stream\r?\n/g)) {
+    const start = match.index + match[0].length;
+    const end = source.indexOf("endstream", start);
+    if (end < 0) continue;
+    let stream = bytes.subarray(start, end);
+    try { stream = inflateSync(stream); } catch { /* stream polos */ }
+    const content = stream.toString("latin1");
+    if (!/\b(?:Tj|TJ)\b/.test(content)) continue;
+    for (const token of content.matchAll(/\((?:\\.|[^\\)])*\)\s*Tj|\[([\s\S]*?)\]\s*TJ|<([0-9a-fA-F\s]+)>\s*Tj|\bT\*|\bT[dD]\b/g)) {
+      if (/T\*|T[dD]/.test(token[0]) && !token[0].includes("Tj") && !token[0].includes("TJ")) {
+        pieces.push("\n");
+      } else if (token[1] !== undefined) {
+        for (const part of token[1].matchAll(/\(((?:\\.|[^\\)])*)\)|<([0-9a-fA-F\s]+)>/g)) {
+          pieces.push(part[1] !== undefined ? pdfLiteral(part[1]) : pdfHex(part[2] || ""));
+        }
+        pieces.push(" ");
+      } else if (token[2] !== undefined) {
+        pieces.push(pdfHex(token[2]), " ");
+      } else {
+        const literal = token[0].match(/^\(((?:\\.|[^\\)])*)\)/)?.[1] || "";
+        pieces.push(pdfLiteral(literal), " ");
+      }
+    }
+    pieces.push("\n");
+  }
+  return pieces.join("").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function extractDocument(extension, bytes) {
+  try {
+    const text = [".txt", ".md", ".csv", ".json"].includes(extension)
+      ? bytes.toString("utf8").replaceAll("\u0000", "").trim()
+      : extension === ".docx"
+        ? docxText(bytes)
+        : extension === ".pdf"
+          ? pdfText(bytes)
+          : "";
+    return {
+      extractedText: text.slice(0, MAX_EXTRACTED_TEXT),
+      extractionNote: text
+        ? text.length > MAX_EXTRACTED_TEXT
+          ? `Teks diekstrak lokal; ${MAX_EXTRACTED_TEXT.toLocaleString("id-ID")} karakter pertama yang dikirim ke karyawan.`
+          : "Teks diekstrak lokal di komputer ini."
+        : extension === ".pdf"
+          ? "PDF ini tidak menyimpan teks yang bisa diekstrak, mungkin hasil pindai. Isinya tidak dikarang."
+          : "Dokumennya kosong setelah diekstrak lokal.",
+    };
+  } catch (error) {
+    return {
+      extractedText: "",
+      extractionNote: `Dokumen belum bisa diekstrak lokal: ${error instanceof Error ? error.message : "format tidak terbaca"}.`,
+    };
+  }
+}
+
+/**
+ * Voice note hanya pergi ke perintah lokal yang ditulis pemilik di
+ * Pengaturan. Kontraknya kecil dan jelas: satu executable menerima
+ * path berkas sebagai argumen pertama dan mencetak transkrip ke stdout.
+ * Tanpa perintah itu mexoffice tidak mengirim audio ke layanan mana pun.
+ */
+async function transcribeVoice(filePath) {
+  const command = String(data.chatSettings.transcriptionCommand || "").trim();
+  if (!command) {
+    return {
+      transcript: "",
+      extractionNote: "Voice note tersimpan lokal, tapi perintah transkripsi lokal belum diatur di Pengaturan.",
+    };
+  }
+  const result = await runProcess(command, [filePath], { cwd: DATA_DIR, timeoutMs: 300_000 });
+  if (result.error?.code === "ENOENT") {
+    return { transcript: "", extractionNote: `Perintah transkripsi lokal "${command}" tidak ketemu.` };
+  }
+  if (result.timedOut) return { transcript: "", extractionNote: "Transkripsi lokal terlalu lama dan dihentikan." };
+  if (result.code !== 0) {
+    return {
+      transcript: "",
+      extractionNote: `Transkripsi lokal gagal: ${redact(result.stderr || result.stdout, "") || `kode ${result.code}`}`,
+    };
+  }
+  const transcript = result.stdout.trim().slice(0, MAX_EXTRACTED_TEXT);
+  return {
+    transcript,
+    extractionNote: transcript
+      ? "Ditranskrip oleh perintah lokal pilihanmu."
+      : "Perintah transkripsi lokal tidak mengembalikan teks.",
+  };
+}
+
+async function saveChatBytes({ conversationId, name, bytes, recipientIds, uploaderType, employeeId = null }) {
+  const extension = path.extname(name).toLowerCase();
+  const type = CHAT_FILE_TYPES[extension];
+  if (!type) throw new HttpError(400, `Jenis berkas ${extension || "tanpa ekstensi"} belum didukung di chat.`);
+  if (!bytes.length) throw new HttpError(400, `Berkas ${name} kosong.`);
+  if (bytes.length > MAX_CHAT_FILE_BYTES) {
+    throw new HttpError(413, `Berkas ${name} terlalu besar. Maksimal 8 MB per berkas.`);
+  }
+  if (!chatFileMagicOk(extension, bytes)) {
+    throw new HttpError(400, `Isi ${name} tidak cocok dengan jenis berkasnya.`);
+  }
+  const id = randomUUID();
+  const storedName = `${id}${extension}`;
+  await mkdir(CHAT_FILES_DIR, { recursive: true });
+  const filePath = path.join(CHAT_FILES_DIR, storedName);
+  await writeFile(filePath, bytes, { mode: 0o600 });
+  const extracted = type.kind === "dokumen"
+    ? extractDocument(extension, bytes)
+    : { extractedText: "", extractionNote: "" };
+  const voice = type.kind === "voice" && uploaderType === "bos"
+    ? await transcribeVoice(filePath)
+    : { transcript: "", extractionNote: "" };
+  return {
+    id,
+    conversationId,
+    name,
+    mime: type.mime,
+    size: bytes.length,
+    kind: type.kind,
+    storedName,
+    recipientIds: [...new Set(recipientIds)],
+    uploaderType,
+    employeeId,
+    extractedText: extracted.extractedText,
+    extractionNote: voice.extractionNote || extracted.extractionNote,
+    transcript: voice.transcript,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+async function saveChatUploads(raw, conversationId, recipientIds) {
+  const uploads = Array.isArray(raw) ? raw : [];
+  if (uploads.length > MAX_CHAT_FILES_PER_MESSAGE) {
+    throw new HttpError(400, `Maksimal ${MAX_CHAT_FILES_PER_MESSAGE} berkas per pesan.`);
+  }
+  const prepared = uploads.map((upload) => {
+    if (!isObject(upload) || typeof upload.dataBase64 !== "string") {
+      throw new HttpError(400, "Berkas chat tidak valid.");
+    }
+    const clean = upload.dataBase64.replace(/^data:[^,]*,/, "").replace(/\s+/g, "");
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) throw new HttpError(400, "Data berkas chat rusak.");
+    return { name: safeChatFileName(upload.name), bytes: Buffer.from(clean, "base64") };
+  });
+  if (prepared.reduce((total, file) => total + file.bytes.length, 0) > MAX_CHAT_UPLOAD_BYTES) {
+    throw new HttpError(413, "Total berkas satu pesan maksimal 12 MB.");
+  }
+  const files = [];
+  for (const file of prepared) {
+    files.push(await saveChatBytes({
+      conversationId, ...file, recipientIds, uploaderType: "bos",
+    }));
+  }
+  return files;
+}
+
+function attachmentPrompt(files, images = [], limit = 24_000) {
+  if (!files.length) return "";
+  const imageIds = new Set(images.map((image) => image.id));
+  return [
+    "Berkas yang dikirim khusus untukmu di pesan ini:",
+    ...files.map((file) => {
+      if (file.kind === "gambar") {
+        return imageIds.has(file.id)
+          ? `- Gambar ${file.name}: terlampir sebagai gambar sungguhan.`
+          : `- Gambar ${file.name}: tidak dikirim ke otakmu karena kemampuan gambar tidak menyala. Jangan mengarang isinya.`;
+      }
+      if (file.kind === "voice") {
+        return file.transcript
+          ? `- Voice note ${file.name}, transkrip lokal:\n${file.transcript.slice(0, limit)}`
+          : `- Voice note ${file.name}: ${file.extractionNote || "belum ada transkrip."}`;
+      }
+      return file.extractedText
+        ? `- Dokumen ${file.name}, teks hasil ekstraksi lokal:\n${file.extractedText.slice(0, limit)}`
+        : `- Dokumen ${file.name}: ${file.extractionNote || "teksnya tidak tersedia."}`;
+    }),
+  ].join("\n\n");
+}
+
+async function imagePayloads(files) {
+  const images = [];
+  for (const file of files) {
+    const filePath = path.join(CHAT_FILES_DIR, path.basename(file.storedName));
+    const bytes = await readFile(filePath).catch(() => null);
+    if (bytes) {
+      images.push({
+        id: file.id, name: file.name, mime: file.mime,
+        base64: bytes.toString("base64"), path: filePath,
+      });
+    }
+  }
+  return images;
+}
+
+const TASK_OUTPUT_TYPES = {
+  ...CHAT_FILE_TYPES,
+  ".html": { kind: "berkas", mime: "text/html" },
+  ".css": { kind: "berkas", mime: "text/css" },
+  ".js": { kind: "berkas", mime: "text/javascript" },
+  ".mjs": { kind: "berkas", mime: "text/javascript" },
+  ".ts": { kind: "berkas", mime: "text/plain" },
+  ".tsx": { kind: "berkas", mime: "text/plain" },
+  ".py": { kind: "berkas", mime: "text/x-python" },
+  ".svg": { kind: "gambar", mime: "image/svg+xml" },
+  ".zip": { kind: "berkas", mime: "application/zip" },
+};
+
+async function workspaceSnapshot(root) {
+  const found = new Map();
+  async function walk(dir, prefix = "") {
+    if (found.size >= 600) return;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if ([".git", "node_modules"].includes(entry.name)) continue;
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full, relative);
+      else if (entry.isFile()) {
+        const info = await stat(full).catch(() => null);
+        if (info) found.set(relative, `${info.size}:${info.mtimeMs}`);
+      }
+      if (found.size >= 600) return;
+    }
+  }
+  await mkdir(root, { recursive: true }).catch(() => undefined);
+  await walk(root);
+  return found;
+}
+
+/**
+ * Berkas hasil tugas bukan tebakan dari teks jawaban: hanya berkas di
+ * folder kerja karyawan yang baru atau berubah selama tugas itu, lalu
+ * disalin ke penyimpanan chat supaya unduhannya tidak berubah diam-diam.
+ */
+async function collectTaskOutputFiles(task, employee, before) {
+  const root = workspaceFor(employee);
+  const after = await workspaceSnapshot(root);
+  const changed = [...after]
+    .filter(([relative, mark]) => before.get(relative) !== mark)
+    .map(([relative]) => relative)
+    .filter((relative) => TASK_OUTPUT_TYPES[path.extname(relative).toLowerCase()])
+    .slice(0, 5);
+  const files = [];
+  let total = 0;
+  for (const relative of changed) {
+    const bytes = await readFile(path.join(root, relative)).catch(() => null);
+    if (!bytes?.length || bytes.length > MAX_CHAT_FILE_BYTES || total + bytes.length > MAX_CHAT_UPLOAD_BYTES) continue;
+    total += bytes.length;
+    const extension = path.extname(relative).toLowerCase();
+    const type = TASK_OUTPUT_TYPES[extension];
+    const id = randomUUID();
+    const storedName = `${id}${extension}`;
+    await mkdir(CHAT_FILES_DIR, { recursive: true });
+    await writeFile(path.join(CHAT_FILES_DIR, storedName), bytes, { mode: 0o600 });
+    files.push({
+      id,
+      conversationId: task.chatConversationId,
+      name: safeChatFileName(path.basename(relative)),
+      mime: type.mime,
+      size: bytes.length,
+      kind: type.kind,
+      storedName,
+      recipientIds: [employee.id],
+      uploaderType: "karyawan",
+      employeeId: employee.id,
+      extractedText: "",
+      extractionNote: `Berkas kerja ${relative} yang berubah selama tugas #${task.id}.`,
+      transcript: "",
+      createdAt: new Date().toISOString(),
+    });
+  }
+  return files;
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function mentionIdsIn(text, members) {
+  if (/@semua(?![\p{L}\p{N}_-])/iu.test(text)) return members.map((employee) => employee.id);
+  return [...members]
+    .sort((a, b) => b.name.length - a.name.length)
+    .filter((employee) =>
+      new RegExp(`@${escapeRegExp(employee.name)}(?![\\p{L}\\p{N}_-])`, "iu").test(text))
+    .map((employee) => employee.id);
+}
+
+const CHAT_STOPWORDS = new Set([
+  "yang", "dan", "atau", "untuk", "dengan", "dari", "ini", "itu", "aku", "kamu",
+  "saya", "tolong", "bisa", "ada", "tidak", "nggak", "dong", "ya", "di", "ke",
+  "the", "and", "for", "with", "this", "that", "please", "can", "you",
+]);
+
+function chatTokens(value) {
+  return new Set(
+    String(value || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+      .match(/[\p{L}\p{N}]{3,}/gu)?.filter((word) => !CHAT_STOPWORDS.has(word)) || [],
+  );
+}
+
+function relevanceScore(text, employee) {
+  const wanted = chatTokens(text);
+  if (!wanted.size) return 0;
+  const fields = [
+    [employee.role, 3],
+    [employee.jobdesk, 2],
+    [skillsFor(employee).map((skill) => `${skill.name} ${skill.description}`).join(" "), 2],
+  ];
+  return fields.reduce((score, [value, weight]) => {
+    const tokens = chatTokens(value);
+    return score + [...wanted].filter((word) => tokens.has(word)).length * weight;
+  }, 0);
+}
+
+function selectChatResponders(conversationId, text) {
+  const memberIds = conversationMembers(data, conversationId) || [];
+  const members = memberIds
+    .map((id) => data.employees.find((employee) => employee.id === id))
+    .filter(Boolean);
+  if (conversationId.startsWith("direct:")) {
+    return {
+      mentionIds: [],
+      jobs: members.map((employee) => ({ employeeId: employee.id, reason: "langsung" })),
+      notice: "",
+    };
+  }
+  const group = data.chatGroups.find((candidate) => candidate.id === conversationId);
+  const mentionIds = mentionIdsIn(text, members);
+  const jobs = mentionIds.map((employeeId) => ({ employeeId, reason: "mention" }));
+  if (!group?.autoReply.enabled || !group.autoReply.maxResponders) {
+    return {
+      mentionIds,
+      jobs,
+      notice: jobs.length ? "" : "Penyahut otomatis grup ini mati. Sebut @nama supaya karyawan wajib menjawab.",
+    };
+  }
+  const now = Date.now();
+  let relevanceText = text.replace(/@semua(?![\p{L}\p{N}_-])/giu, " ");
+  for (const member of members) {
+    relevanceText = relevanceText.replace(
+      new RegExp(`@${escapeRegExp(member.name)}(?![\\p{L}\\p{N}_-])`, "giu"),
+      " ",
+    );
+  }
+  const relevant = members
+    .filter((employee) => !mentionIds.includes(employee.id))
+    .map((employee, index) => ({ employee, index, score: relevanceScore(relevanceText, employee) }))
+    .filter(({ employee, score }) => {
+      if (!score) return false;
+      const last = Date.parse(group.lastAutoReplyAt[employee.id] || "");
+      return !Number.isFinite(last) || now - last >= group.autoReply.cooldownSeconds * 1000;
+    })
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, group.autoReply.maxResponders);
+  jobs.push(...relevant.map(({ employee }) => ({ employeeId: employee.id, reason: "relevan" })));
+  return {
+    mentionIds,
+    jobs,
+    notice: jobs.length
+      ? ""
+      : "Belum ada yang relevan atau penyahutnya masih cooldown. Sebut @nama kalau satu orang wajib menjawab.",
+  };
+}
+
+function capableColleagues(conversationId, employee, need) {
+  const memberIds = conversationMembers(data, conversationId) || [];
+  const ordered = [
+    ...data.employees.filter((candidate) => memberIds.includes(candidate.id)),
+    ...data.employees.filter((candidate) => !memberIds.includes(candidate.id)),
+  ];
+  return ordered
+    .filter((candidate) => candidate.id !== employee.id && capabilitiesFor(candidate)[need])
+    .slice(0, 3);
+}
+
+function capabilityRefusal(conversationId, employee, files) {
+  const capabilities = capabilitiesFor(employee);
+  const need = files.some((file) => file.kind === "gambar") && !capabilities.image
+    ? "image"
+    : files.some((file) => file.kind === "dokumen") && !capabilities.file
+      ? "file"
+      : "";
+  if (!need) return null;
+  const colleagues = capableColleagues(conversationId, employee, need);
+  return {
+    transferToIds: colleagues.map((candidate) => candidate.id),
+    text: [
+      need === "image"
+        ? `Otakku (${capabilities.brainLabel}${capabilities.model ? `, ${capabilities.model}` : ""}) tidak ditandai bisa melihat gambar, jadi gambarnya tidak dikirim ke aku dan aku tidak akan mengarang isinya.`
+        : `Otakku (${capabilities.brainLabel}${capabilities.model ? `, ${capabilities.model}` : ""}) ditandai tidak menerima file, jadi dokumennya tidak kubaca.`,
+      colleagues.length
+        ? `Yang bisa menerimanya: ${colleagues.map((candidate) => candidate.name).join(", ")}. Pakai tombol alihkan di bawah kalau mau.`
+        : "Belum ada rekan yang ditandai bisa menerimanya. Koreksi kemampuan model di editor karyawan kalau deteksinya salah.",
+    ].join(" "),
+  };
+}
+
+function chatHistoryPrompt(conversationId, employee, throughId, playerName) {
+  return data.chatMessages
+    .filter((message) => message.conversationId === conversationId && message.id <= throughId)
+    .sort((a, b) => a.id - b.id)
+    .slice(-30)
+    .map((message) => {
+      const author = message.authorType === "bos"
+        ? playerName
+        : message.authorType === "sistem"
+          ? "Kantor"
+          : data.employees.find((candidate) => candidate.id === message.employeeId)?.name || "Karyawan lama";
+      const files = message.id === throughId
+        ? []
+        : message.attachmentIds
+            .map((id) => data.chatFiles.find((file) => file.id === id))
+            .filter((file) => file && file.recipientIds.includes(employee.id));
+      return [
+        `${author}: ${message.text || "(berkas)"}`,
+        ...(files.length ? [attachmentPrompt(files, [], 3000)] : []),
+      ].join("\n");
+    })
+    .join("\n\n");
+}
+
+async function employeeReplyFile(answer, conversationId, employee) {
+  const match = answer.match(/```mexoffice-file\s*([\s\S]*?)```/);
+  if (!match) return { text: answer, files: [] };
+  const text = answer.replace(match[0], "").trim();
+  try {
+    const raw = JSON.parse(match[1]);
+    const name = safeChatFileName(raw.name);
+    if (![".txt", ".md", ".csv", ".json"].includes(path.extname(name).toLowerCase())) {
+      throw new Error("berkas chat karyawan harus TXT, MD, CSV, atau JSON");
+    }
+    if (typeof raw.content !== "string" || !raw.content.trim() || raw.content.length > 500_000) {
+      throw new Error("isi berkasnya kosong atau terlalu panjang");
+    }
+    const file = await saveChatBytes({
+      conversationId,
+      name,
+      bytes: Buffer.from(raw.content, "utf8"),
+      recipientIds: [employee.id],
+      uploaderType: "karyawan",
+      employeeId: employee.id,
+    });
+    return { text: text || `Berkas ${name} sudah kubuat.`, files: [file] };
+  } catch (error) {
+    return {
+      text: `${text}\n\nBerkas balasannya belum bisa disimpan: ${error instanceof Error ? error.message : "format tidak valid"}.`.trim(),
+      files: [],
+    };
+  }
+}
+
+async function executeChatJob(jobId) {
+  const job = data.chatQueue.find((candidate) => candidate.id === jobId);
+  const employee = data.employees.find((candidate) => candidate.id === job?.employeeId);
+  const message = data.chatMessages.find((candidate) => candidate.id === job?.messageId);
+  try {
+    if (!job || !employee || !message || !conversationMembers(data, job.conversationId)) {
+      await mutateData((current) => {
+        current.chatQueue = current.chatQueue.filter((candidate) => candidate.id !== jobId);
+      });
+      return;
+    }
+    const files = message.attachmentIds
+      .map((id) => data.chatFiles.find((file) => file.id === id))
+      .filter((file) => file && file.recipientIds.includes(employee.id));
+    const refusal = capabilityRefusal(job.conversationId, employee, files);
+    if (refusal) {
+      await mutateData((current) => {
+        current.chatQueue = current.chatQueue.filter((candidate) => candidate.id !== jobId);
+        addChatMessage(current, {
+          conversationId: job.conversationId,
+          authorType: "karyawan",
+          employeeId: employee.id,
+          text: refusal.text,
+          transferToIds: refusal.transferToIds,
+          sourceMessageId: message.id,
+        });
+      });
+      return;
+    }
+    const capabilities = capabilitiesFor(employee);
+    const images = capabilities.image
+      ? await imagePayloads(files.filter((file) => file.kind === "gambar"))
+      : [];
+    const group = data.chatGroups.find((candidate) => candidate.id === job.conversationId);
+    const playerName = job.playerName || data.profile?.displayName || "Pemilik";
+    const system = [
+      employeeSystem(employee, playerName),
+      group?.memory?.trim() ? `\nMemori grup ${group.name}:\n${group.memory.trim()}` : "",
+      "",
+      group
+        ? `Kamu ada di grup ${group.name}${group.roomName ? ` untuk ${group.roomName}` : ""}. Anggota tetapnya: ${(conversationMembers(data, group.id) || []).map((id) => data.employees.find((candidate) => candidate.id === id)?.name).filter(Boolean).join(", ")}.`
+        : "Ini chat langsung dengan pemilik kantor.",
+      job.reason === "mention"
+        ? "Pemilik menyebut @namamu, jadi kamu wajib menjawab pesan terakhirnya."
+        : job.reason === "relevan"
+          ? "Kamu dipilih karena pesan pemilik relevan dengan jobdesk atau skill-mu. Jawab hanya bagian yang memang bidangmu."
+          : "Jawab pesan terakhir pemilik.",
+      "Jangan memulai obrolan dengan rekan lain dan jangan menjawab atas nama mereka. Karyawan di kantor ini tidak chat sesama mereka tanpa pemilik; delegasi hanya terjadi di dalam tugas.",
+      "Chat ini tanpa alat file, terminal, atau MCP. Jangan mengaku sudah membuka berkas lain, mengubah file, atau menjalankan sesuatu. Kalau pekerjaannya perlu alat atau hasil lengkap, minta pemilik mengirimnya sebagai Tugas dari chat ini.",
+      "Kalau pemilik meminta satu berkas teks jadi di chat, kamu boleh menyertakan tepat satu blok ```mexoffice-file dengan JSON {\"name\":\"hasil.md\",\"content\":\"isi lengkap\"}```. Nama harus berakhiran .txt, .md, .csv, atau .json. Jangan pakai blok itu kalau berkas tidak diminta.",
+      "Jawab konkret dan rapi dibaca di HP. Ikuti bahasa pemilik. Jangan mengarang isi berkas, gambar, fakta terkini, angka, atau URL.",
+    ].filter(Boolean).join("\n");
+    const prompt = [
+      "Riwayat percakapan sampai pesan pemilik yang harus kamu jawab:",
+      chatHistoryPrompt(job.conversationId, employee, message.id, playerName),
+      attachmentPrompt(files, images),
+      job.voice && !capabilities.voice
+        ? "Pemilik meminta balasan voice, tapi otakmu tidak ditandai bisa voice. Awali dengan mengatakan itu singkat, lalu jawab dengan teks."
+        : "",
+      "Tulis balasanmu sekarang, hanya sebagai dirimu.",
+    ].filter(Boolean).join("\n\n");
+    const answer = await callBrain({
+      brainId: brainIdFor(employee),
+      system,
+      messages: [{ role: "user", content: prompt }],
+      images,
+      maxTokens: 1800,
+      timeoutMs: 300_000,
+      cwd: workspaceFor(employee),
+    });
+    const reply = await employeeReplyFile(answer, job.conversationId, employee);
+    await mutateData((current) => {
+      current.chatQueue = current.chatQueue.filter((candidate) => candidate.id !== jobId);
+      for (const file of reply.files) current.chatFiles.push(file);
+      addChatMessage(current, {
+        conversationId: job.conversationId,
+        authorType: "karyawan",
+        employeeId: employee.id,
+        text: reply.text.slice(0, 60_000),
+        attachmentIds: reply.files.map((file) => file.id),
+        voice: Boolean(job.voice && capabilities.voice),
+      });
+    });
+  } catch (error) {
+    await mutateData((current) => {
+      current.chatQueue = current.chatQueue.filter((candidate) => candidate.id !== jobId);
+      if (job && employee && conversationMembers(current, job.conversationId)) {
+        addChatMessage(current, {
+          conversationId: job.conversationId,
+          authorType: "sistem",
+          employeeId: employee.id,
+          kind: "status",
+          text: `${employee.name} belum bisa menjawab: ${error instanceof Error ? error.message : "otaknya tidak menjawab."}`,
+        });
+      }
+    }).catch(() => undefined);
+  } finally {
+    if (employee) runningEmployees.delete(employee.id);
+    void pumpTasks().then(() => pumpChatQueue());
+  }
+}
+
+let pumpingChat = false;
+let pumpChatAgain = false;
+
+async function pumpChatQueue() {
+  if (pumpingChat) {
+    pumpChatAgain = true;
+    return;
+  }
+  pumpingChat = true;
+  try {
+    do {
+      pumpChatAgain = false;
+      const queued = [...data.chatQueue]
+        .filter((job) => job.status === "antrean")
+        .sort((a, b) => a.messageId - b.messageId || a.createdAt.localeCompare(b.createdAt));
+      for (const job of queued) {
+        const employee = data.employees.find((candidate) => candidate.id === job.employeeId);
+        if (!employee || runningEmployees.has(employee.id)) continue;
+        if (data.tasks.some((task) => task.npcId === employee.id && task.status === "dikerjakan")) continue;
+        if (brainMissing(effectiveBrain(brainIdFor(employee)))) continue;
+        runningEmployees.add(employee.id);
+        const started = await mutateData((current) => {
+          const row = current.chatQueue.find((candidate) => candidate.id === job.id);
+          if (!row || row.status !== "antrean") return false;
+          row.status = "dikerjakan";
+          return true;
+        });
+        if (!started) {
+          runningEmployees.delete(employee.id);
+          continue;
+        }
+        void executeChatJob(job.id);
+      }
+    } while (pumpChatAgain);
+  } finally {
+    pumpingChat = false;
+  }
+}
+
+async function sendChat({
+  conversationId,
+  text,
+  playerName,
+  uploads = [],
+  existingFiles = [],
+  mode = "pesan",
+  taskEmployeeId = "",
+  voiceReply = false,
+  forcedEmployeeId = "",
+}) {
+  const members = conversationMembers(data, conversationId);
+  if (!members?.length) throw new HttpError(404, "Percakapannya tidak ketemu atau anggotanya sudah tidak ada.");
+  const taskEmployee = mode === "tugas"
+    ? data.employees.find((employee) => employee.id === (taskEmployeeId || members[0]))
+    : null;
+  if (mode === "tugas" && (!taskEmployee || !members.includes(taskEmployee.id))) {
+    throw new HttpError(400, "Pilih karyawan anggota percakapan ini untuk tugasnya.");
+  }
+  const recipientIds = taskEmployee ? [taskEmployee.id] : members;
+  const newFiles = await saveChatUploads(uploads, conversationId, recipientIds);
+  const files = [...existingFiles, ...newFiles];
+  if (!text && !files.length) throw new HttpError(400, "Tulis pesan atau pilih berkas dulu.");
+  const transcript = files.map((file) => file.transcript).filter(Boolean).join("\n");
+  const effectiveText = text || transcript;
+  const voiceWithoutTranscript =
+    files.some((file) => file.kind === "voice" && !file.transcript) && !text;
+  const selection = mode === "pesan" && !voiceWithoutTranscript
+    ? forcedEmployeeId
+      ? {
+          mentionIds: [forcedEmployeeId],
+          jobs: [{ employeeId: forcedEmployeeId, reason: "mention" }],
+          notice: "",
+        }
+      : selectChatResponders(conversationId, effectiveText)
+    : { mentionIds: [], jobs: [], notice: "" };
+  const refusal = taskEmployee && !voiceWithoutTranscript
+    ? capabilityRefusal(conversationId, taskEmployee, files)
+    : null;
+  const waiting = selection.jobs
+    .map((job) => data.employees.find((employee) => employee.id === job.employeeId))
+    .filter(Boolean)
+    .map((employee) => ({ employee, status: chatStatusFor(employee) }))
+    .filter(({ status }) => status.state !== "online");
+  let notice = selection.notice;
+  if (voiceWithoutTranscript) {
+    notice = files.find((file) => file.kind === "voice")?.extractionNote ||
+      "Voice note tersimpan, tapi transkrip lokalnya belum ada.";
+  } else if (waiting.length) {
+    notice = waiting
+      .map(({ employee, status }) => `${employee.name} ${status.label.toLowerCase()}; pesanmu masuk antrean.`)
+      .join(" ");
+  } else if (taskEmployee && chatStatusFor(taskEmployee).state !== "online" && !refusal) {
+    notice = `${taskEmployee.name} ${chatStatusFor(taskEmployee).label.toLowerCase()}; tugasnya masuk antrean.`;
+  }
+
+  const result = await mutateData((current) => {
+    for (const file of newFiles) current.chatFiles.push(file);
+    for (const file of existingFiles) {
+      const row = current.chatFiles.find((candidate) => candidate.id === file.id);
+      if (row) row.recipientIds = [...new Set([...row.recipientIds, ...recipientIds])];
+    }
+    const message = addChatMessage(current, {
+      conversationId,
+      authorType: "bos",
+      text,
+      attachmentIds: files.map((file) => file.id),
+      mentionIds: selection.mentionIds,
+      kind: mode === "tugas" && !refusal && !voiceWithoutTranscript ? "tugas" : "pesan",
+    });
+    let task = null;
+    if (taskEmployee && refusal) {
+      addChatMessage(current, {
+        conversationId,
+        authorType: "karyawan",
+        employeeId: taskEmployee.id,
+        text: refusal.text,
+        transferToIds: refusal.transferToIds,
+        sourceMessageId: message.id,
+      });
+    } else if (taskEmployee && !voiceWithoutTranscript) {
+      task = addTask(current, {
+        npcId: taskEmployee.id,
+        brief: (effectiveText || "Kerjakan berkas yang terlampir di chat.").slice(0, 4000),
+        harnessId: brainIdFor(taskEmployee),
+        playerName,
+        source: "chat",
+        chatConversationId: conversationId,
+        chatMessageId: message.id,
+        chatAttachmentIds: files.map((file) => file.id),
+      });
+      message.taskId = task.id;
+    }
+    const group = current.chatGroups.find((candidate) => candidate.id === conversationId);
+    const queued = selection.jobs.map((job) => {
+      const row = {
+        id: randomUUID(),
+        conversationId,
+        messageId: message.id,
+        employeeId: job.employeeId,
+        reason: job.reason,
+        voice: Boolean(voiceReply),
+        playerName,
+        status: "antrean",
+        createdAt: new Date().toISOString(),
+      };
+      current.chatQueue.push(row);
+      if (group && job.reason === "relevan") {
+        group.lastAutoReplyAt[job.employeeId] = row.createdAt;
+      }
+      return row;
+    });
+    return { message, task, queued };
+  });
+  await pumpTasks();
+  await pumpChatQueue();
+  return { ...result, notice };
+}
+
+/* ------------------------------------------------------------------ */
 /* HTTP lokal                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -2259,7 +3593,7 @@ async function handleApi(request, response, url) {
   const body = method === "POST" || method === "PUT" ? await readBody(request) : {};
 
   if (method === "GET" && pathname === "/api/health") {
-    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.8" });
+    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.9" });
   }
 
   if (method === "GET" && pathname === "/api/office") {
@@ -2274,6 +3608,7 @@ async function handleApi(request, response, url) {
       officeMemory: data.officeMemory,
       approvals: approvalList(),
       harness: harnessStatus(),
+      chat: chatView(),
     });
   }
 
@@ -2333,6 +3668,11 @@ async function handleApi(request, response, url) {
       const before = current.employees.length;
       current.employees = current.employees.filter((employee) => employee.id !== id);
       if (current.employees.length === before) throw new HttpError(404, "Karyawannya tidak ketemu.");
+      for (const group of current.chatGroups) {
+        group.memberIds = group.memberIds.filter((memberId) => memberId !== id);
+        delete group.lastAutoReplyAt[id];
+      }
+      current.chatQueue = current.chatQueue.filter((job) => job.employeeId !== id);
     });
     return sendJson(response, 200, { ok: true });
   }
@@ -2457,6 +3797,171 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, { ok: true });
   }
 
+  if (method === "POST" && pathname === "/api/chat/groups") {
+    const input = validateChatGroup(body);
+    const group = await mutateData((current) => {
+      if (current.chatGroups.length >= MAX_CHAT_GROUPS) {
+        throw new HttpError(400, `Kantor ini menyimpan maksimal ${MAX_CHAT_GROUPS} grup chat.`);
+      }
+      const now = new Date().toISOString();
+      const created = {
+        id: randomUUID(), ...input, memory: "", lastAutoReplyAt: {},
+        createdAt: now, updatedAt: now,
+      };
+      current.chatGroups.push(created);
+      return created;
+    });
+    return sendJson(response, 201, { group });
+  }
+
+  const chatGroupMatch = pathname.match(/^\/api\/chat\/groups\/([^/]+)$/);
+  if (chatGroupMatch && method === "PUT") {
+    const id = decodeURIComponent(chatGroupMatch[1]);
+    const input = validateChatGroup(body);
+    const group = await mutateData((current) => {
+      const existing = current.chatGroups.find((candidate) => candidate.id === id);
+      if (!existing) throw new HttpError(404, "Grup chatnya tidak ketemu.");
+      Object.assign(existing, input, { updatedAt: new Date().toISOString() });
+      current.chatQueue = current.chatQueue.filter(
+        (job) => job.conversationId !== id || input.memberIds.includes(job.employeeId),
+      );
+      return existing;
+    });
+    return sendJson(response, 200, { group });
+  }
+  if (chatGroupMatch && method === "DELETE") {
+    const id = decodeURIComponent(chatGroupMatch[1]);
+    const storedNames = await mutateData((current) => {
+      const before = current.chatGroups.length;
+      current.chatGroups = current.chatGroups.filter((group) => group.id !== id);
+      if (current.chatGroups.length === before) throw new HttpError(404, "Grup chatnya tidak ketemu.");
+      const files = current.chatFiles.filter((file) => file.conversationId === id);
+      current.chatMessages = current.chatMessages.filter((message) => message.conversationId !== id);
+      current.chatFiles = current.chatFiles.filter((file) => file.conversationId !== id);
+      current.chatQueue = current.chatQueue.filter((job) => job.conversationId !== id);
+      current.notifications = current.notifications.filter((item) => item.conversationId !== id);
+      return files.map((file) => file.storedName);
+    });
+    await Promise.all(storedNames.map((name) =>
+      unlink(path.join(CHAT_FILES_DIR, path.basename(name))).catch(() => undefined)));
+    return sendJson(response, 200, { ok: true });
+  }
+
+  if (method === "POST" && pathname === "/api/chat/messages") {
+    const conversationId = cleanString(body.conversationId, "Percakapan", { min: 1, max: 160 });
+    const text = cleanString(body.text ?? "", "Pesan", { max: 4000 });
+    const playerName = cleanString(body.playerName || "Pemilik", "Nama pemilik", { min: 1, max: 40 });
+    const mode = body.mode === "tugas" ? "tugas" : body.mode === "pesan" || !body.mode ? "pesan" : "";
+    if (!mode) throw new HttpError(400, "Mode chat tidak dikenal.");
+    const result = await sendChat({
+      conversationId,
+      text,
+      playerName,
+      uploads: body.files,
+      mode,
+      taskEmployeeId: typeof body.taskEmployeeId === "string" ? body.taskEmployeeId : "",
+      voiceReply: Boolean(body.voiceReply),
+    });
+    return sendJson(response, 201, result);
+  }
+
+  const chatReadMatch = pathname.match(/^\/api\/chat\/conversations\/([^/]+)\/read$/);
+  if (chatReadMatch && method === "POST") {
+    const conversationId = decodeURIComponent(chatReadMatch[1]);
+    await mutateData((current) => {
+      const now = new Date().toISOString();
+      for (const message of current.chatMessages) {
+        if (message.conversationId === conversationId && !message.readAt) message.readAt = now;
+      }
+      for (const item of current.notifications) {
+        if (item.conversationId === conversationId && item.type === "pesan" && !item.readAt) {
+          item.readAt = now;
+        }
+      }
+    });
+    return sendJson(response, 200, { ok: true });
+  }
+
+  const chatTransferMatch = pathname.match(/^\/api\/chat\/messages\/(\d+)\/transfer$/);
+  if (chatTransferMatch && method === "POST") {
+    const refusal = data.chatMessages.find((message) => message.id === Number(chatTransferMatch[1]));
+    if (!refusal) throw new HttpError(404, "Pesannya tidak ketemu.");
+    const source = refusal.sourceMessageId
+      ? data.chatMessages.find((message) => message.id === refusal.sourceMessageId)
+      : refusal;
+    if (!source?.attachmentIds.length) throw new HttpError(400, "Pesan ini tidak punya berkas untuk dialihkan.");
+    const employee = employeeById(cleanString(body.employeeId, "Karyawan", { min: 1, max: 100 }));
+    const playerName = cleanString(body.playerName || "Pemilik", "Nama pemilik", { min: 1, max: 40 });
+    const conversationId = conversationMembers(data, source.conversationId)?.includes(employee.id)
+      ? source.conversationId
+      : directConversationId(employee.id);
+    const existingFiles = source.attachmentIds
+      .map((id) => data.chatFiles.find((file) => file.id === id))
+      .filter(Boolean);
+    const result = await sendChat({
+      conversationId,
+      text: source.text || "Tolong lihat berkas ini.",
+      playerName,
+      existingFiles,
+      forcedEmployeeId: employee.id,
+    });
+    return sendJson(response, 201, { ...result, conversationId });
+  }
+
+  if (method === "PUT" && pathname === "/api/chat/settings") {
+    const browser = isObject(body.browser) ? body.browser : {};
+    const settings = {
+      browser: {
+        messages: browser.messages !== false,
+        tasks: browser.tasks !== false,
+        approvals: browser.approvals !== false,
+      },
+      transcriptionCommand: cleanString(
+        body.transcriptionCommand ?? "",
+        "Perintah transkripsi lokal",
+        { max: 500 },
+      ),
+    };
+    if (/\s/.test(settings.transcriptionCommand)) {
+      throw new HttpError(400, "Perintah transkripsi harus satu executable tanpa argumen. Berkas audio dikirim sebagai argumen pertama.");
+    }
+    await mutateData((current) => { current.chatSettings = settings; });
+    return sendJson(response, 200, { settings });
+  }
+
+  if (method === "POST" && pathname === "/api/notifications/read") {
+    const types = Array.isArray(body.types)
+      ? body.types.filter((type) => ["pesan", "tugas-selesai", "tugas-gagal"].includes(type))
+      : [];
+    await mutateData((current) => {
+      const now = new Date().toISOString();
+      for (const item of current.notifications) {
+        if (!item.readAt && (!types.length || types.includes(item.type))) item.readAt = now;
+      }
+    });
+    return sendJson(response, 200, { ok: true });
+  }
+
+  const chatFileMatch = pathname.match(/^\/api\/chat\/files\/([^/]+)$/);
+  if (chatFileMatch && method === "GET") {
+    const file = data.chatFiles.find((candidate) => candidate.id === decodeURIComponent(chatFileMatch[1]));
+    if (!file) throw new HttpError(404, "Berkas chatnya tidak ketemu.");
+    const bytes = await readFile(path.join(CHAT_FILES_DIR, path.basename(file.storedName)))
+      .catch(() => null);
+    if (!bytes) throw new HttpError(404, "Berkas chatnya sudah tidak ada di folder lokal.");
+    const download = url.searchParams.get("download") === "1";
+    response.writeHead(200, {
+      "Content-Type": file.mime,
+      "Content-Length": bytes.length,
+      "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      "Cache-Control": "private, no-store",
+      "Content-Security-Policy": "sandbox",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    });
+    return response.end(bytes);
+  }
+
   if (method === "POST" && pathname === "/api/chat") {
     const employee = employeeById(cleanString(body.npcId, "Karyawan", { min: 1, max: 100 }));
     const message = cleanString(body.message, "Pesan", { min: 1, max: 1000 });
@@ -2471,7 +3976,21 @@ async function handleApi(request, response, url) {
         content: cleanString(turn.text ?? "", "Riwayat obrolan", { max: 2000 }),
       }))
       .filter((turn) => turn.content);
-    const reply = await callBrain({
+    if (chatStatusFor(employee).state !== "online") {
+      const queued = await sendChat({
+        conversationId: directConversationId(employee.id),
+        text: message,
+        playerName,
+      });
+      return sendJson(response, 202, {
+        reply: queued.notice || "Pesanmu masuk antrean chat.",
+        queued: true,
+      });
+    }
+    runningEmployees.add(employee.id);
+    let reply;
+    try {
+      reply = await callBrain({
       brainId: brainIdFor(employee),
       system: [
         employeeSystem(employee, playerName),
@@ -2481,8 +4000,19 @@ async function handleApi(request, response, url) {
         "Ini obrolan singkat di kantor, tanpa alat. Jawab isi pesannya secara konkret dalam 1-3 kalimat, maksimal sekitar 55 kata, tanpa markdown. Ikuti bahasa pengguna. Kalau dia meminta pekerjaan yang perlu file, terminal, atau hasil lengkap, arahkan untuk mengirimnya lewat tombol Tugas dan memilih namamu — di sana kamu punya alat mexoffice, alat MCP yang dipasangkan ke kamu, dan delegasi ke rekan, semuanya dengan kartu izin.",
       ].filter(Boolean).join("\n"),
       messages: [...history, { role: "user", content: message }],
-      maxTokens: 600, timeoutMs: 180_000, cwd: workspaceFor(employee),
+        maxTokens: 600, timeoutMs: 180_000, cwd: workspaceFor(employee),
+      });
+    } finally {
+      runningEmployees.delete(employee.id);
+    }
+    await mutateData((current) => {
+      const conversationId = directConversationId(employee.id);
+      addChatMessage(current, { conversationId, authorType: "bos", text: message });
+      addChatMessage(current, {
+        conversationId, authorType: "karyawan", employeeId: employee.id, text: reply,
+      });
     });
+    void pumpTasks().then(() => pumpChatQueue());
     return sendJson(response, 200, { reply });
   }
 
@@ -2631,6 +4161,9 @@ async function handleApi(request, response, url) {
         else if (draft.apiKey) saved.apiKey = draft.apiKey;
       }
     });
+    brainHealth.clear();
+    await pumpTasks();
+    await pumpChatQueue();
     return sendJson(response, 200, harnessSettings());
   }
 
@@ -2707,11 +4240,11 @@ const server = createServer(async (request, response) => {
   }
 });
 
-// Tugas yang masih antre sebelum server berhenti lanjut dari antreannya.
-void pumpTasks();
+// Tugas dan chat yang masih antre sebelum server berhenti lanjut lagi.
+void pumpTasks().then(() => pumpChatQueue());
 
 server.listen(PORT, HOST, () => {
-  console.log(`mexoffice v0.3.8: kantor harness jalan di http://${HOST}:${PORT}`);
+  console.log(`mexoffice v0.3.9: kantor harness jalan di http://${HOST}:${PORT}`);
   console.log(`Data lokal: ${DATA_DIR}`);
   console.log("Tekan Ctrl+C untuk berhenti.");
 });
