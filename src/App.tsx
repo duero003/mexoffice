@@ -78,6 +78,7 @@ import {
   arrangeChatConversations,
   chatDayKey,
   chatDeliveryState,
+  chatListStamp,
   chatPhoneSurface,
   cleanViewState,
   escapeUiAction,
@@ -1658,7 +1659,7 @@ export function App() {
               </button>
             </div>
             <p className="ui-wrap-text mt-2 px-1 text-[11.5px] font-semibold text-[var(--dim)]">
-              {profile.officeName} · v0.3.14
+              {profile.officeName} · v0.3.15
             </p>
           </div>
         )}
@@ -3836,53 +3837,72 @@ function useChatWorkspace({
     }
   };
 
+  // One conversation row, the size a chat list keeps it (v0.3.15,
+  // from the owner's circled screenshot): a small avatar, the name
+  // and the last message's stamp on one line, a one-line preview and
+  // the unread badge under it, and a small pin. Brain, connection,
+  // and online status are profile facts, not row furniture, so the
+  // active row is a quiet warm tint instead of a giant card. Direct
+  // chats and groups share the row on desktop and phone alike.
   const conversationRow = (conversation: ChatConversation) => {
     const ownMessages = chat.messages.filter((message) => message.conversationId === conversation.id);
     const unread = ownMessages.filter((message) => message.authorType !== "bos" && !message.readAt).length;
+    const last = ownMessages[ownMessages.length - 1];
+    const preview = conversationPreview(conversation);
     const directNpc = conversation.employee ? npcFor(conversation.employee.id) : undefined;
     const memberNpcs = conversation.memberIds
       .map((id) => npcFor(id))
       .filter((npc): npc is NpcDef => Boolean(npc));
+    const faceNpc = directNpc ?? memberNpcs[0];
     const selected = active?.id === conversation.id && !editor;
     const pinned = pinnedIds.includes(conversation.id);
     return (
       <div
         key={conversation.id}
-        className={`flex min-w-0 items-center gap-1 rounded-[16px] p-1 ${selected ? "bg-[var(--ink)] text-white" : "hover:bg-[var(--surface-soft)]"}`}
+        className={`flex min-w-0 items-center rounded-[12px] ${selected ? "bg-[var(--chip)]" : "hover:bg-[var(--surface-soft)]"}`}
       >
         <button
           type="button"
           aria-current={selected ? "page" : undefined}
           aria-label={`${conversation.title}${unread ? `, ${unread} belum dibaca` : ""}`}
           onClick={() => chooseConversation(conversation.id)}
-          className="flex min-h-[74px] min-w-0 flex-1 items-center gap-3 rounded-[16px] px-2 py-2 text-left active:scale-[0.99]"
+          className="flex min-h-[60px] min-w-0 flex-1 items-center gap-2.5 rounded-[12px] py-2 pl-2 text-left active:scale-[0.99]"
         >
-          {directNpc ? (
-            <Avatar look={directNpc.look} bg={avatarBg(directNpc.id)} className="h-14 w-12 shrink-0 rounded-[16px]" />
-          ) : (
-            <span className="flex w-14 shrink-0 justify-center"><AvatarStack people={memberNpcs} limit={3} /></span>
-          )}
+          <span className="relative h-11 w-[38px] shrink-0">
+            {faceNpc ? (
+              <Avatar look={faceNpc.look} bg={avatarBg(faceNpc.id)} className="h-11 w-[38px] rounded-[14px]" />
+            ) : (
+              <span className="grid h-11 w-[38px] place-items-center rounded-[14px] bg-[var(--chip)] text-[var(--gray-strong)]" aria-hidden="true">
+                <Icon d={ICONS.tim} size={17} />
+              </span>
+            )}
+            {conversation.group && conversation.memberIds.length > 1 && (
+              <span className="absolute -bottom-0.5 -right-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[var(--ink)] px-1 text-[10px] font-extrabold text-white ring-2 ring-white" aria-hidden="true">
+                {conversation.memberIds.length}
+              </span>
+            )}
+          </span>
           <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="ui-wrap-text flex-1 text-[14.5px] font-extrabold">{conversation.title}</span>
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="ui-one-line min-w-0 flex-1 text-[14.5px] font-extrabold" title={conversation.title}>{conversation.title}</span>
+              {last && (
+                <time
+                  dateTime={last.createdAt}
+                  className={`shrink-0 text-[11px] ${unread ? "font-extrabold text-[var(--office-teal)]" : "font-semibold text-[var(--dim)]"}`}
+                >
+                  {chatListStamp(last.createdAt)}
+                </time>
+              )}
+            </span>
+            <span className="mt-0.5 flex min-w-0 items-center gap-2">
+              <span className={`ui-chat-preview flex-1 text-[12.5px] ${unread ? "font-bold text-[var(--ink)]" : "font-semibold text-[var(--gray-strong)]"}`} title={preview}>
+                {preview}
+              </span>
               {unread > 0 && (
-                <span className={`grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-extrabold ${selected ? "bg-white text-[var(--ink)]" : "bg-[var(--ink)] text-white"}`}>
+                <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-[var(--office-teal)] px-1.5 text-[10.5px] font-extrabold text-white">
                   {unread}
                 </span>
               )}
-            </span>
-            <span className={`ui-one-line mt-0.5 text-[11.5px] font-semibold ${selected ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`} title={conversationStatus(conversation)}>
-              {conversationStatus(conversation)}
-            </span>
-            {conversation.employee && (
-              <EmployeeHarnessLine
-                provider={provider}
-                employee={conversation.employee}
-                className={`mt-1 text-[11.5px] font-bold ${selected ? "text-white" : "text-[var(--gray-strong)]"}`}
-              />
-            )}
-            <span className={`ui-chat-preview mt-0.5 text-[12px] font-semibold ${selected ? "text-white" : "text-[var(--gray-strong)]"}`} title={conversationPreview(conversation)}>
-              {conversationPreview(conversation)}
             </span>
           </span>
         </button>
@@ -3892,17 +3912,11 @@ function useChatWorkspace({
           aria-pressed={pinned}
           title={pinned ? `Lepas sematan ${conversation.title}` : `Sematkan ${conversation.title}`}
           onClick={() => changePinned(conversation.id)}
-          className={`grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95 ${
-            pinned
-              ? selected
-                ? "bg-white text-[var(--ink)]"
-                : "bg-[var(--ink)] text-white"
-              : selected
-                ? "text-[#c9c9c9] hover:bg-white/10 hover:text-white"
-                : "text-[var(--dim)] hover:bg-white hover:text-[var(--ink)]"
-          }`}
+          className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-[var(--dim)] hover:text-[var(--ink)] active:scale-95"
         >
-          <Icon d={ICONS.semat} size={16} />
+          <span className={`grid h-6 w-6 place-items-center rounded-full ${pinned ? "bg-[var(--ink)] text-white" : ""}`}>
+            <Icon d={ICONS.semat} size={13} />
+          </span>
         </button>
       </div>
     );
@@ -4182,7 +4196,12 @@ function useChatWorkspace({
   // one header row, the messages, one composer row. Brain, connection,
   // and capabilities live in the profile the header opens; voice reply
   // and file limits live in the attachment menu; a task is one small
-  // toggle beside the column, not half the screen.
+  // toggle beside the column, not half the screen. v0.3.15 fixes where
+  // the bubbles sit, from his next screenshot: the message column is
+  // the whole thread, never a centred measure, so an employee bubble
+  // starts at the left edge and the owner's ends at the right, each
+  // at most about two thirds to three quarters of the thread. Only
+  // the small date and task lines stay in the middle.
   const authorName = (message: ChatMessage) =>
     message.authorType === "bos"
       ? playerName
@@ -4309,7 +4328,7 @@ function useChatWorkspace({
               </button>
             </header>
 
-            <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-[var(--surface-soft)] px-3 py-4 sm:px-5" aria-label={`Riwayat ${active.title}`}>
+            <div ref={scrollRef} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto bg-[var(--surface-soft)] px-3 py-4 sm:px-5" aria-label={`Riwayat ${active.title}`}>
               {!messages.length && (
                 <div className="mx-auto max-w-sm py-10 text-center">
                   <p className="text-[18px] font-extrabold tracking-[-0.03em]">Mulai dari pesanmu.</p>
@@ -4320,7 +4339,7 @@ function useChatWorkspace({
                   </p>
                 </div>
               )}
-              <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
+              <div className="flex w-full flex-col gap-1.5">
                 {messages.map((message, index) => {
                   const own = message.authorType === "bos";
                   const system = message.authorType === "sistem";
@@ -4360,13 +4379,13 @@ function useChatWorkspace({
                         {!own && active.group && senderNpc && (
                           <Avatar look={senderNpc.look} bg={avatarBg(senderNpc.id)} className="mt-0.5 h-9 w-[31px] shrink-0 rounded-[12px]" />
                         )}
-                        <div className={`relative min-w-0 max-w-[86%] rounded-[16px] px-3.5 py-2.5 sm:max-w-[72%] ${own ? "rounded-br-md bg-[var(--ink)] text-white" : "rounded-bl-md bg-white ring-1 ring-[var(--border)]"}`}>
+                        <div className={`relative min-w-0 max-w-[75%] rounded-[16px] px-3.5 py-2.5 sm:max-w-[70%] xl:max-w-[65%] ${own ? "rounded-br-md bg-[var(--ink)] text-white" : "rounded-bl-md bg-white ring-1 ring-[var(--border)]"}`}>
                           <button
                             type="button"
                             onClick={() => startReply(message)}
                             aria-label={`Balas dengan kutipan pesan ${authorName(message)}`}
                             title="Balas dengan kutipan"
-                            className={`pointer-events-none absolute top-0 z-10 grid h-11 w-11 place-items-center rounded-full bg-white text-[var(--gray-strong)] opacity-0 ring-1 ring-[var(--border)] active:scale-95 group-hover:pointer-events-auto group-hover:opacity-100 focus:pointer-events-auto focus:opacity-100 ${own ? "-left-12" : "-right-12"}`}
+                            className={`pointer-events-none absolute top-0 z-10 grid h-11 w-11 place-items-center rounded-full bg-white text-[var(--gray-strong)] opacity-0 ring-1 ring-[var(--border)] active:scale-95 group-hover:pointer-events-auto group-hover:opacity-100 focus:pointer-events-auto focus:opacity-100 ${own ? "-left-11" : "-right-11"}`}
                           >
                             <Icon d={ICONS.balas} size={16} />
                           </button>

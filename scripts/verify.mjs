@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3.14 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.15 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -101,6 +101,13 @@
 // dibaca hanya saat job karyawan dimulai, tugas dari chat tetap
 // beralat, dan source serta bundle membuktikan bilah atas kantor
 // hilang di Chat, kepala ramping, dan komposer satu baris.
+// v0.3.15 mengimpor cap waktu baris percakapan yang persis dipakai
+// bundle (jam hari ini, Kemarin, tanggal pendek, tanpa cap untuk
+// percakapan kosong), lalu membuktikan dari source dan bundle bahwa
+// kolom pesan tidak lagi dikunci di tengah utas lebar, gelembung
+// karyawan rata kiri dan bos rata kanan dengan lebar terbatas, dan
+// baris Langsung serta Grup ringkas dua baris tanpa otak, lencana
+// koneksi, atau status online.
 // Akun, CLI, dan server MCP
 // pihak ketiga tetap harus dites dari kantor.
 
@@ -134,6 +141,7 @@ import {
   arrangeChatConversations,
   chatDayKey,
   chatDeliveryState,
+  chatListStamp,
   chatPhoneSurface,
   cleanViewState,
   escapeUiAction,
@@ -662,9 +670,9 @@ const draftsWithoutKeys = (brains) => Object.fromEntries(
 );
 
 try {
-  console.log("mexoffice v0.3.14: verifikasi dari data kosong");
+  console.log("mexoffice v0.3.15: verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.14", health.version === "0.3.14");
+  check("server jalan, versi 0.3.15", health.version === "0.3.15");
 
   // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
   const automatic = visualProfile("otomatis");
@@ -961,6 +969,15 @@ try {
     chatDeliveryState({ authorType: "sistem" }) === null &&
     chatDayKey("2026-12-18T02:00:00") !== chatDayKey("2026-12-17T23:00:00") &&
     chatDayKey("bukan-tanggal") === "");
+  // Baris ringkas v0.3.15: cap yang sama dengan daftar percakapan.
+  const stampNow = new Date(2026, 11, 18, 9, 0);
+  check("cap baris chat: jam hari ini, Kemarin, tanggal pendek, kosong tanpa pesan",
+    chatListStamp(new Date(2026, 11, 18, 2, 1).toISOString(), stampNow) === "02.01" &&
+    chatListStamp(new Date(2026, 11, 17, 23, 5).toISOString(), stampNow) === "Kemarin" &&
+    chatListStamp(new Date(2026, 11, 12, 8, 0).toISOString(), stampNow) === "12 Des" &&
+    chatListStamp(new Date(2025, 11, 12, 8, 0).toISOString(), stampNow) === "12 Des 2025" &&
+    chatListStamp(new Date(2026, 0, 1, 8, 0).toISOString(), new Date(2026, 0, 2, 9, 0)) === "Kemarin" &&
+    chatListStamp("bukan-tanggal", stampNow) === "");
   check("Esc memunculkan UI lagi, kecuali saat ruangan dizoom",
     escapeUiAction({ uiHidden: true }) === "tampilkan-ui" &&
     escapeUiAction({ uiHidden: true, roomFocused: true }) === null);
@@ -1967,7 +1984,7 @@ try {
   check("satu navigasi enam menu dan tab Kerja serta Alat ada di bundle",
     ["Navigasi utama", "Kantor", "Chat", "Tim", "Kerja", "Alat", "Pengaturan",
       "Tugas", "Rapat", "Papan", "Delegasi", "Harness", "MCP Katalog", "MCP Saya",
-      "Profil dan kantor", "Lainnya", "v0.3.14", "Pasang skill ke karyawan",
+      "Profil dan kantor", "Lainnya", "v0.3.15", "Pasang skill ke karyawan",
       "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)) &&
     !bundle.includes("Skill & MCP"));
   check("enam menu didefinisikan sekali, sidebar rel dan bilah bawah memakainya",
@@ -2218,7 +2235,7 @@ try {
     contrast("#815736", "#eee2d3") >= 4.5);
   check("sidebar Figma: mexoffice, nama ruang, menu, aktivitas asli, profil pemilik",
     appSource.includes(">mexoffice</span>") &&
-    appSource.includes("{profile.officeName} · v0.3.14") &&
+    appSource.includes("{profile.officeName} · v0.3.15") &&
     appSource.includes('{ label: null, items: ["kantor", "chat", "tim", "kerja", "alat"] }') &&
     appSource.includes("motion-pill absolute inset-0 rounded-full bg-[var(--ink)]") &&
     appSource.includes('aria-label="Aktivitas terakhir"') &&
@@ -2478,7 +2495,7 @@ try {
     stylesBundle.includes("grid-template-columns:minmax(0,1fr)") &&
     appSource.includes("grid grid-cols-[minmax(0,1fr)] gap-1") &&
     appSource.includes("overflow-x-hidden overflow-y-auto") &&
-    appSource.includes("ui-chat-preview mt-0.5") &&
+    appSource.includes("ui-chat-preview flex-1") &&
     appSource.includes('.replace(/\\s+/g, " ").trim()') &&
     bundle.includes("ui-chat-preview") && bundle.includes("grid-cols-[minmax(0,1fr)]"));
   check("cari dan semat percakapan bekerja dari data nyata dan tersimpan lokal",
@@ -2513,6 +2530,10 @@ try {
   const threadHeader = threadSource.slice(
     threadSource.indexOf("<header"),
     threadSource.indexOf("</header>"),
+  );
+  const rowSource = appSource.slice(
+    appSource.indexOf("  const conversationRow = (conversation: ChatConversation) => {"),
+    appSource.indexOf("  const listContent = (phone = false) => {"),
   );
   check("kepala utas ramping: avatar kecil, nama, satu status, klik membuka profil",
     threadHeader.includes('className="h-10 w-[34px] shrink-0 rounded-[12px]"') &&
@@ -2559,6 +2580,53 @@ try {
     threadSource.includes("rounded-full bg-white px-3.5 py-1.5") &&
     threadSource.includes("<TypingDots") &&
     !threadSource.includes("karena di-mention"));
+  // Dua lingkaran v0.3.15: gelembung lebar di tengah utas dan baris
+  // daftar yang jadi kartu raksasa.
+  check("gelembung tidak di tengah: karyawan kiri, bos kanan, lebar 65 sampai 75 persen",
+    threadSource.includes('<div className="flex w-full flex-col gap-1.5">') &&
+    !threadSource.includes("max-w-3xl") &&
+    !threadSource.includes("max-w-[86%]") &&
+    threadSource.includes('own ? "justify-end" : "justify-start"') &&
+    threadSource.includes("max-w-[75%] rounded-[16px] px-3.5 py-2.5 sm:max-w-[70%] xl:max-w-[65%]") &&
+    threadSource.includes("overflow-x-hidden overflow-y-auto") &&
+    threadSource.includes('className="text-[11.5px] font-extrabold text-[var(--office-teal)]"') &&
+    threadSource.includes("{employeeName(message.employeeId)}") &&
+    threadSource.includes("mt-1 flex items-center justify-end gap-1.5") &&
+    threadSource.includes("{chatClock(message.createdAt)}") &&
+    threadSource.includes("<ChatTicks message={message} />") &&
+    threadSource.includes("mx-auto my-3 w-fit") &&
+    threadSource.includes("mx-auto my-1 max-w-[92%]") &&
+    ["max-width:75%", "max-width:70%", "max-width:65%"]
+      .every((rule) => stylesBundle.includes(rule)) &&
+    bundle.includes("xl:max-w-[65%]") && !bundle.includes("max-w-3xl"));
+  check("baris percakapan ringkas: avatar kecil, nama, jam, pratinjau, lencana, pin kecil",
+    rowSource.includes("min-h-[60px]") &&
+    rowSource.includes('className="relative h-11 w-[38px] shrink-0"') &&
+    rowSource.includes("ui-one-line min-w-0 flex-1 text-[14.5px] font-extrabold") &&
+    rowSource.includes("title={conversation.title}") &&
+    rowSource.includes("dateTime={last.createdAt}") &&
+    rowSource.includes("{chatListStamp(last.createdAt)}") &&
+    rowSource.includes("ui-chat-preview flex-1 text-[12.5px]") &&
+    rowSource.includes("title={preview}") &&
+    rowSource.includes("h-5 min-w-5") &&
+    rowSource.includes("bg-[var(--office-teal)]") &&
+    rowSource.includes("<Icon d={ICONS.semat} size={13} />") &&
+    rowSource.includes('aria-pressed={pinned}') &&
+    rowSource.includes('selected ? "bg-[var(--chip)]"') &&
+    rowSource.includes("conversation.group && conversation.memberIds.length > 1") &&
+    !rowSource.includes("EmployeeHarnessLine") &&
+    !rowSource.includes("conversationStatus") &&
+    !rowSource.includes("HarnessConnectionPill") &&
+    !rowSource.includes("Online") &&
+    !rowSource.includes("min-h-[74px]") &&
+    !rowSource.includes("h-14 w-12") &&
+    !rowSource.includes('selected ? "bg-[var(--ink)]') &&
+    appSource.includes("{items.map(conversationRow)}") &&
+    appSource.includes('section("Langsung", arranged.direct)') &&
+    appSource.includes('section("Grup", arranged.groups)') &&
+    appSource.includes("{listContent(true)}") &&
+    stylesBundle.includes("min-height:60px") &&
+    bundle.includes("min-h-[60px]"));
   check("centang, kutipan tekan lama, dan tombol balas ada di utas asli",
     ["Terkirim", "Dibaca karyawan", "Balas dengan kutipan", "Membalas ",
       "Batalkan kutipan"].every((text) => bundle.includes(text)) &&
@@ -2636,7 +2704,7 @@ try {
     JSON.stringify(menuWidths) === JSON.stringify([252, 272]) &&
     JSON.stringify(chatWidths) === JSON.stringify([320, 340]) && railWidth === 76 &&
     appSource.includes('className="ui-wrap-text mt-2 px-1 text-[11.5px] font-semibold text-[var(--dim)]"') &&
-    appSource.includes("{profile.officeName} · v0.3.14") &&
+    appSource.includes("{profile.officeName} · v0.3.15") &&
     appSource.includes('className="ui-wrap-text relative flex-1 text-[14.5px] font-bold lg:text-[15px]"') &&
     appSource.includes('className="ui-one-line text-[12.5px] font-bold text-[var(--text)]" title={item.label}') &&
     appSource.includes('className="ui-wrap-text mt-0.5 block text-[11px] font-semibold text-[var(--dim)]"') &&
@@ -2649,12 +2717,12 @@ try {
     appSource.includes('className="ui-wrap-text relative text-center text-[10.5px] font-extrabold">{item.label}</span>') &&
     appSource.includes('className="ui-wrap-text relative text-center text-[10.5px] font-extrabold">Lainnya</span>') &&
     appSource.includes('className="ui-wrap-text flex-1 text-[14px] font-extrabold">{item.label}</span>'));
-  check("sidebar chat dan HP: nama utuh, status dan pesan pratinjau bertitik-titik",
-    appSource.includes('className="ui-wrap-text flex-1 text-[14.5px] font-extrabold">{conversation.title}</span>') &&
-    appSource.includes("ui-one-line mt-0.5 text-[11.5px] font-semibold") &&
-    appSource.includes("title={conversationStatus(conversation)}") &&
-    appSource.includes("ui-chat-preview mt-0.5") &&
-    appSource.includes("title={conversationPreview(conversation)}") &&
+  check("sidebar chat dan HP: nama dan pratinjau satu baris, judul utas tetap utuh",
+    rowSource.includes("ui-one-line min-w-0 flex-1 text-[14.5px] font-extrabold") &&
+    rowSource.includes("title={conversation.title}") &&
+    !rowSource.includes("conversationStatus") &&
+    rowSource.includes("ui-chat-preview flex-1") &&
+    rowSource.includes("title={preview}") &&
     appSource.includes('className="ui-wrap-text block text-[15.5px] font-extrabold tracking-[-0.02em]">{active.title}</span>') &&
     appSource.includes("{profileEmployee.name}</h3>") &&
     appSource.includes('className="ui-one-line max-w-[220px]"') &&
@@ -2684,12 +2752,12 @@ try {
     appSource.includes("{provider.label} · {provider.connection.label} · {connectedBrainCount(provider)}/{BRAIN_OPTIONS.length}") &&
     appSource.includes('aria-label="Menu lainnya"') &&
     bundle.includes("Buka Harness"));
-  check("harness karyawan di dialog, Tim, Tugas, daftar chat, dan profil, bukan kepala utas",
-    appSource.split("<EmployeeHarnessLine").length - 1 === 4 &&
+  check("harness karyawan di dialog, Tim, Tugas, dan profil, bukan baris atau kepala chat",
+    appSource.split("<EmployeeHarnessLine").length - 1 === 3 &&
     appSource.includes("employee={shownDialogueEmployee}") &&
     appSource.includes("<EmployeeHarnessLine provider={provider} employee={employee} />") &&
     appSource.includes("employee={npcRecord}") &&
-    appSource.includes("employee={conversation.employee}") &&
+    !rowSource.includes("EmployeeHarnessLine") &&
     !threadHeader.includes("EmployeeHarnessLine") &&
     appSource.includes("employeeHarness(provider, profileEmployee).status.connection") &&
     appSource.includes("mengikuti harness utama kantor") &&
@@ -2779,7 +2847,7 @@ try {
     settings.brains.generic.connection.state === "terhubung" &&
     settings.brains.generic.connection.source === "panggilan");
 
-  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, MCP HTTP, dan transkripsi lokal mock; status 12 harness dibuktikan dari konfigurasi persis, tes dan panggilan mock, kegagalan, chat, dan restart; chat dan berkas lokal sungguhan; batas visual, bahasa gerak, mode chat sidebar, struktur Figma, token warna lembut, teks sidebar utuh, indikator harness, enam menu gabungan, katalog 22 preset MCP, dan utas chat bersih (bilah atas kantor hilang di Chat, kepala ramping, komposer satu baris, centang server, kutipan, draf) diuji dari modul, source, bundle, mock stdio dan HTTP, serta restart. Jalur mexoffice-nya yang dibuktikan.`);
+  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, MCP HTTP, dan transkripsi lokal mock; status 12 harness dibuktikan dari konfigurasi persis, tes dan panggilan mock, kegagalan, chat, dan restart; chat dan berkas lokal sungguhan; batas visual, bahasa gerak, mode chat sidebar, struktur Figma, token warna lembut, teks sidebar utuh, indikator harness, enam menu gabungan, katalog 22 preset MCP, utas chat bersih (bilah atas kantor hilang di Chat, kepala ramping, komposer satu baris, centang server, kutipan, draf), dan gelembung kiri kanan serta baris percakapan ringkas bercap waktu diuji dari modul, source, bundle, mock stdio dan HTTP, serta restart. Jalur mexoffice-nya yang dibuktikan.`);
 } finally {
   await stopOffice();
   mock.close();

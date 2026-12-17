@@ -31,6 +31,9 @@
 // v0.3.14 adds the clean chat thread's state here too: one draft per
 // conversation, the header's one short status line, delivery ticks
 // from real server state, and the date separator's calendar day.
+// v0.3.15 adds the conversation row's small time stamp, after the
+// owner circled bubbles floating in the middle of a wide thread and
+// list rows grown into cards.
 
 /** Every panel the shell can open, one at a time. */
 export const PANEL_IDS = [
@@ -403,4 +406,31 @@ export function chatDayKey(iso) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+/**
+ * The one small stamp on the right of a conversation row (v0.3.15),
+ * the way a chat list reads: today's last message shows its clock,
+ * yesterday says Kemarin, and anything older shows its short date.
+ * A conversation with no message gets no stamp at all, because there
+ * is no real time to show.
+ */
+export function chatListStamp(iso, now = new Date()) {
+  const date = new Date(iso);
+  const today = new Date(now);
+  if (Number.isNaN(date.getTime()) || Number.isNaN(today.getTime())) return "";
+  if (chatDayKey(date) === chatDayKey(today)) {
+    return new Intl.DateTimeFormat("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  }
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (chatDayKey(date) === chatDayKey(yesterday)) return "Kemarin";
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
+  }).format(date);
 }

@@ -114,3 +114,4 @@ export function chatDeliveryState(
   message: { authorType: string; readByIds?: string[] } | null | undefined,
 ): "terkirim" | "dibaca" | null;
 export function chatDayKey(iso: string): string;
+export function chatListStamp(iso: string, now?: Date): string;
