@@ -2,7 +2,20 @@
 // Everything is drawn on one canvas. The eight library characters are small
 // embedded sprite sheets; a fresh office starts with none of them hired.
 import { CHARACTER_SHEET, WALKING_SHEET } from "./assets";
+import {
+  canvasPixelRatio,
+  createAdaptiveResolution,
+  createFramePacer,
+  normalizeVisualQuality,
+  visualLoopState,
+  visualProfile,
+  type AdaptiveResolution,
+  type FramePacer,
+  type VisualQuality,
+} from "./visualQuality.mjs";
 import { WORSHIP, prayerState, type PrayerCityId, type WorshipKind } from "./worship";
+
+export type { VisualQuality } from "./visualQuality.mjs";
 
 export type { WorshipKind } from "./worship";
 
@@ -1806,16 +1819,21 @@ const ISO_KY = 0.48;
 const WALL_H = 132;
 /**
  * Static art (floors, walls, furniture, screens) is baked once at this
- * many pixels per projected pixel and blitted after that. Two covers a
- * phone at its real resolution (the enlarged camera stays around one
- * projected pixel per CSS pixel, times a device pixel ratio capped at
- * two), so the office is
- * sharp — and a frame is a few dozen blits plus the people, not thousands
- * of paths. An earlier build instead shrank the whole canvas to 0.66x CSS
- * size to save paint: that is exactly what made it buram on a phone, and
- * the paths were still all redrawn every frame, so it stayed heavy too.
+ * many pixels per projected pixel and blitted after that, so a frame is a
+ * few dozen blits plus the people, not thousands of paths. The scale comes
+ * from the visual quality setting: Automatic deliberately keeps the two
+ * building-sized background tiles and every furniture sprite well below
+ * the old always-2x memory load, Light goes lower, and Sharp is there for
+ * a computer whose GPU is happy with it.
  */
-const BAKE_SCALE = 2;
+let BAKE_SCALE = visualProfile("otomatis").bakeScale;
+
+function setBakeScale(scale: number) {
+  if (BAKE_SCALE === scale) return;
+  BAKE_SCALE = scale;
+  windowCache.clear();
+  screenCache.clear();
+}
 /** Projected extent of the whole diorama, for the full-screen camera. */
 const ISO_BOUNDS = { minX: -990, maxX: 2420, minY: -390, maxY: 1260 };
 
@@ -5407,6 +5425,17 @@ export class OfficeGame {
   /** True while the 3D interior is open: the office keeps living, but
    *  nobody paints it, so the phone only ever draws one scene. */
   private interiorActive = false;
+  private visualQuality: VisualQuality = "otomatis";
+  private framePacer: FramePacer = createFramePacer(visualProfile("otomatis").fps);
+  private adaptiveResolution: AdaptiveResolution = createAdaptiveResolution("otomatis");
+  private documentHidden = typeof document !== "undefined" && document.hidden;
+  /** A large sheet covers the office: its loop stops until the sheet closes. */
+  private panelPaused = false;
+  private renderDirty = true;
+  private bakePending = true;
+  private lastRenderAt = 0;
+  private lastActiveRenderAt = 0;
+  private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   /** The lighting on screen right now, easing toward the hour's colours. */
   private lighting: DayLighting = lightingForHour(new Date().getHours() + new Date().getMinutes() / 60);
 
@@ -5416,14 +5445,25 @@ export class OfficeGame {
   };
   npcs: Npc[] = [];
 
-  constructor(canvas: HTMLCanvasElement, profile: OfficeProfile, callbacks: GameCallbacks, employees: NpcDef[] = []) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    profile: OfficeProfile,
+    callbacks: GameCallbacks,
+    employees: NpcDef[] = [],
+    visualQuality: VisualQuality = "otomatis",
+  ) {
     this.canvas = canvas;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) throw new Error("canvas tidak tersedia");
     this.ctx = ctx;
     this.profile = { ...profile };
     setWorshipLayout(profile.worship);
     this.callbacks = callbacks;
+    this.visualQuality = normalizeVisualQuality(visualQuality);
+    const visual = visualProfile(this.visualQuality);
+    this.framePacer = createFramePacer(visual.fps);
+    this.adaptiveResolution = createAdaptiveResolution(this.visualQuality);
+    setBakeScale(visual.bakeScale);
 
     this.npcs = employees.slice(0, MAX_EMPLOYEES).map((def, i) => this.makeNpc(def, i));
     this.cam = iso(this.player.x, this.player.y, -10);
@@ -5436,34 +5476,19 @@ export class OfficeGame {
     canvas.addEventListener("wheel", this.onWheel, { passive: false });
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
-    this.ro = new ResizeObserver(() => this.resize());
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
+    this.ro = new ResizeObserver(() => this.scheduleResize());
     this.ro.observe(canvas);
     this.resize();
     this.last = performance.now();
-    const loop = (now: number) => {
-      if (this.destroyed) return;
-      // Full frame rate: a frame is mostly blits now, and the 30fps cap
-      // an earlier build used is part of what felt unresponsive. Only the
-      // in-between frames of a 120Hz screen are skipped.
-      // (but never hold a frame back when the clock itself is not moving)
-      if (now > this.last && now - this.last < 12) {
-        this.raf = requestAnimationFrame(loop);
-        return;
-      }
-      // a frame timestamp can predate the constructor; a negative dt
-      // would fling the easing camera far away from the office
-      const dt = Math.max(0, Math.min(0.05, (now - this.last) / 1000));
-      this.last = now;
-      this.update(dt);
-      if (!this.interiorActive) this.render();
-      this.raf = requestAnimationFrame(loop);
-    };
-    this.raf = requestAnimationFrame(loop);
+    this.scheduleLoop();
   }
 
   destroy() {
     this.destroyed = true;
-    cancelAnimationFrame(this.raf);
+    this.stopLoop();
+    if (this.resizeTimer) clearTimeout(this.resizeTimer);
+    this.resizeTimer = null;
     this.ro?.disconnect();
     this.canvas.removeEventListener("pointerdown", this.onPointerDown);
     this.canvas.removeEventListener("pointermove", this.onPointerMove);
@@ -5473,11 +5498,146 @@ export class OfficeGame {
     this.canvas.removeEventListener("wheel", this.onWheel);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
+  }
+
+  private onVisibilityChange = () => {
+    this.documentHidden = document.hidden;
+    if (this.documentHidden) {
+      this.stopLoop();
+      this.keys.clear();
+      return;
+    }
+    this.last = performance.now();
+    this.framePacer.reset();
+    this.renderDirty = true;
+    this.scheduleLoop();
+  };
+
+  /** One loop, ever: scheduling while a frame is pending does nothing. */
+  private scheduleLoop() {
+    if (this.destroyed || this.raf) return;
+    const state = visualLoopState({
+      hidden: this.documentHidden,
+      panelPaused: this.panelPaused,
+      interiorActive: this.interiorActive,
+    });
+    if (!state.runLoop) return;
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  private stopLoop() {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+
+  /**
+   * Whether anything on screen is really moving. Blinking, typing, the
+   * player ring and the wall clock are ambient: when nobody walks and the
+   * camera is settled they are repainted at the idle cadence, not at the
+   * full frame rate.
+   */
+  private sceneActive(before: { x: number; y: number; scale: number; focusAlpha: number }): boolean {
+    if (this.keys.size || this.pointerPress || this.pinch || this.meetingActive) return true;
+    if (Math.abs(this.panVelocity.x) > 2 || Math.abs(this.panVelocity.y) > 2) return true;
+    if (
+      Math.abs(this.cam.x - before.x) > 0.05 ||
+      Math.abs(this.cam.y - before.y) > 0.05 ||
+      Math.abs(this.view.scale - before.scale) > 0.0005 ||
+      Math.abs(this.focusAlpha - before.focusAlpha) > 0.002
+    ) return true;
+    return [this.player, ...this.npcs].some(
+      (person) => person.path.length > 0 || Math.abs(person.vel) > 0.5 || person.gait > 0.02,
+    );
+  }
+
+  private frame = (now: number) => {
+    this.raf = 0;
+    if (this.destroyed) return;
+    const state = visualLoopState({
+      hidden: this.documentHidden,
+      panelPaused: this.panelPaused,
+      interiorActive: this.interiorActive,
+    });
+    if (!state.runLoop) return;
+    if (this.framePacer.due(now)) {
+      const started = performance.now();
+      const before = {
+        x: this.cam.x,
+        y: this.cam.y,
+        scale: this.view.scale,
+        focusAlpha: this.focusAlpha,
+      };
+      // A frame timestamp can predate the constructor; a negative dt would
+      // fling the easing camera far away from the office. The ceiling
+      // follows the chosen FPS so Light mode does not run in slow motion.
+      const maxDt = Math.max(0.05, (this.framePacer.interval * 1.8) / 1000);
+      const dt = Math.max(0, Math.min(maxDt, (now - this.last) / 1000));
+      this.last = now;
+      this.update(dt);
+      if (state.renderOffice) {
+        const profile = visualProfile(this.visualQuality);
+        const active = this.renderDirty || this.bakePending || this.sceneActive(before);
+        const idleDue = now - this.lastRenderAt >= 1000 / profile.idleFps;
+        if (active || idleDue) {
+          this.render();
+          this.renderDirty = false;
+          this.lastRenderAt = now;
+          if (active) {
+            const sinceActive = this.lastActiveRenderAt ? now - this.lastActiveRenderAt : 0;
+            this.lastActiveRenderAt = now;
+            const changed = this.adaptiveResolution.observe({
+              workMs: performance.now() - started,
+              // A return from idle is not a slow frame.
+              intervalMs: sinceActive > 0 && sinceActive < 250 ? sinceActive : 0,
+              targetMs: this.framePacer.interval,
+            });
+            if (changed) this.resize(true);
+          }
+        }
+      }
+    }
+    this.scheduleLoop();
+  };
+
+  /** A large panel covers the office, so the office loop stops outright. */
+  setRenderPaused(paused: boolean) {
+    if (this.panelPaused === paused) return;
+    this.panelPaused = paused;
+    if (paused) {
+      this.stopLoop();
+      this.keys.clear();
+      return;
+    }
+    this.last = performance.now();
+    this.framePacer.reset();
+    this.renderDirty = true;
+    this.scheduleLoop();
+  }
+
+  setVisualQuality(quality: VisualQuality) {
+    const next = normalizeVisualQuality(quality);
+    if (next === this.visualQuality) return;
+    this.visualQuality = next;
+    const profile = visualProfile(next);
+    this.framePacer = createFramePacer(profile.fps);
+    this.adaptiveResolution = createAdaptiveResolution(next);
+    setBakeScale(profile.bakeScale);
+    this.bgCache = null;
+    this.skyCache = null;
+    this.spriteCache.clear();
+    this.spriteKey = "";
+    this.bakePending = true;
+    this.renderDirty = true;
+    this.lastActiveRenderAt = 0;
+    this.resize(true);
+    this.scheduleLoop();
   }
 
   setProfile(profile: OfficeProfile) {
     this.profile = { ...profile };
     setWorshipLayout(profile.worship);
+    this.renderDirty = true;
   }
 
   private makeNpc(def: NpcDef, index: number, atHome = true): Npc {
@@ -5529,10 +5689,14 @@ export class OfficeGame {
     if (this.followNpcId && !this.npcs.some((npc) => npc.def.id === this.followNpcId)) {
       this.followNpcId = null;
     }
+    this.renderDirty = true;
   }
 
   /** Force the siang-malam cycle to an hour (debug), or null for real time. */
-  setForcedHour(hour: number | null) { this.forcedHour = hour; }
+  setForcedHour(hour: number | null) {
+    this.forcedHour = hour;
+    this.renderDirty = true;
+  }
 
   /** Zoom the camera into one room; the office keeps living around it. */
   focusRoom(id: string) {
@@ -5600,7 +5764,10 @@ export class OfficeGame {
       this.activePointers.clear();
       this.pinch = null;
       this.panVelocity = { x: 0, y: 0 };
+    } else {
+      this.renderDirty = true;
     }
+    this.scheduleLoop();
   }
 
   /**
@@ -5691,7 +5858,10 @@ export class OfficeGame {
     }
     return date;
   }
-  setNotes(notes: BoardNote[]) { this.notes = notes; }
+  setNotes(notes: BoardNote[]) {
+    this.notes = notes;
+    this.renderDirty = true;
+  }
 
   /**
    * Employees with a real task running: they head back to their own desk
@@ -5699,6 +5869,7 @@ export class OfficeGame {
    */
   setWorking(working: Record<string, string>) {
     this.working = working;
+    this.renderDirty = true;
   }
 
   private sendToWork(npc: Npc) {
@@ -5746,26 +5917,43 @@ export class OfficeGame {
     }
   }
 
-  private resize() {
+  /**
+   * Coalesce a burst of ResizeObserver callbacks into one canvas resize.
+   * Reallocating a full-screen canvas for every intermediate window size
+   * is needless GPU churn; the latest size is read when the timer fires.
+   */
+  private scheduleResize() {
+    if (this.resizeTimer) return;
+    this.resizeTimer = setTimeout(() => {
+      this.resizeTimer = null;
+      this.resize();
+    }, 60);
+  }
+
+  private resize(force = false) {
     const rect = this.canvas.getBoundingClientRect();
     // A momentary zero size during a layout change must not poison the camera.
     if (rect.width < 10 || rect.height < 10) return;
-    // The screen's real pixels, capped at two: past that the extra pixels
-    // are invisible at this art size and only cost paint time.
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.dpr = dpr;
+    const dpr = canvasPixelRatio({
+      quality: this.visualQuality,
+      width: rect.width,
+      height: rect.height,
+      devicePixelRatio: window.devicePixelRatio || 1,
+      adaptiveScale: this.adaptiveResolution.scale,
+    });
     const nextW = Math.max(1, Math.round(rect.width * dpr));
     const nextH = Math.max(1, Math.round(rect.height * dpr));
     // Setting canvas.width wipes the canvas even when nothing changed,
     // and panels opening and closing can poke the ResizeObserver.
-    if (this.canvas.width === nextW && this.canvas.height === nextH &&
+    if (!force && this.canvas.width === nextW && this.canvas.height === nextH &&
         Math.abs(this.view.w - rect.width) < 1 && Math.abs(this.view.h - rect.height) < 1) return;
-    this.canvas.width = nextW;
-    this.canvas.height = nextH;
+    this.dpr = dpr;
+    if (this.canvas.width !== nextW) this.canvas.width = nextW;
+    if (this.canvas.height !== nextH) this.canvas.height = nextH;
     this.view.w = rect.width;
     this.view.h = rect.height;
     this.view.scale = this.displayScale ?? this.baseScale();
-    if (this.camReady) this.render();
+    this.renderDirty = true;
   }
 
   /**
@@ -5773,8 +5961,8 @@ export class OfficeGame {
    * scale keeps people and furniture comfortably readable on a phone or
    * a desktop, and the rest of the building is reached by dragging the
    * camera (or by letting it follow the player). It is still capped
-   * around one projected pixel per CSS pixel, so the twice-baked art
-   * stays sharp without making the phone paint a heavier scene.
+   * around one projected pixel per CSS pixel, so the baked art stays
+   * readable without making the device paint a heavier scene.
    */
   private baseScale(): number {
     const { w, h } = this.view;
@@ -5844,6 +6032,7 @@ export class OfficeGame {
       this.displayScale = targetScale;
       this.view.scale = targetScale;
     }
+    this.renderDirty = true;
   }
 
   /** Keep a camera centre inside the building at a given scale. */
@@ -6093,7 +6282,11 @@ export class OfficeGame {
     if (e.pointerType !== "mouse" || this.meetingActive || this.interiorActive) return;
     const { x: sx, y: sy } = this.screenPoint(e);
     const zone = this.roomHitAtScreen(sx, sy)?.zone ?? null;
-    this.hoveredRoomId = zone?.id ?? null;
+    const hovered = zone?.id ?? null;
+    if (hovered !== this.hoveredRoomId) {
+      this.hoveredRoomId = hovered;
+      this.renderDirty = true;
+    }
     this.canvas.style.cursor = zone || this.npcAt(sx, sy) || this.boardAt(sx, sy) ? "pointer" : "grab";
   };
 
@@ -6141,6 +6334,7 @@ export class OfficeGame {
   };
 
   private onPointerLeave = () => {
+    if (this.hoveredRoomId) this.renderDirty = true;
     this.hoveredRoomId = null;
     if (!this.pointerPress?.dragged) this.canvas.style.cursor = "";
   };
@@ -6287,6 +6481,7 @@ export class OfficeGame {
   say(text: string): { id: string; activity: string } | null {
     this.player.bubbleText = text;
     this.player.bubbleUntil = this.t + 5.5;
+    this.renderDirty = true;
     const near = this.npcs
       .map((n) => ({ n, d: Math.hypot(n.x - this.player.x, n.y - this.player.y) }))
       .filter((x) => x.d < 300)
@@ -6308,6 +6503,7 @@ export class OfficeGame {
     if (!npc.sitting) faceToward(npc, this.player.x, this.player.y);
     npc.bubbleText = "…";
     npc.bubbleUntil = this.t + 45;
+    this.renderDirty = true;
   }
 
   npcSay(id: string, text: string) {
@@ -6318,16 +6514,19 @@ export class OfficeGame {
     npc.bubbleText = text;
     // Long enough to actually read it.
     npc.bubbleUntil = this.t + Math.min(16, 4.5 + text.length / 16);
+    this.renderDirty = true;
   }
 
   clearNpcBubble(id: string) {
     const npc = this.npcs.find((n) => n.def.id === id);
     if (npc) npc.bubbleUntil = 0;
+    this.renderDirty = true;
   }
 
   emote(symbol: string) {
     this.player.bubbleText = symbol;
     this.player.bubbleUntil = this.t + 2.6;
+    this.renderDirty = true;
     const near = this.npcs.find((n) => Math.hypot(n.x - this.player.x, n.y - this.player.y) < 170);
     if (near && (symbol === "👋" || symbol === "🎉" || symbol === "❤️")) {
       this.scheduled.push({
@@ -6694,7 +6893,7 @@ export class OfficeGame {
       (Math.abs(this.canvas.clientWidth - this.view.w) > 1 ||
         Math.abs(this.canvas.clientHeight - this.view.h) > 1)
     ) {
-      this.resize();
+      this.scheduleResize();
     }
     this.t += dt;
     // Siang-malam: ease the displayed lighting toward this hour's colours.
@@ -7033,7 +7232,11 @@ export class OfficeGame {
     }
     // Baking is spread over the first frames a piece is on screen, a few
     // milliseconds at a time, so opening the office never stalls on it.
-    const bakeDeadline = performance.now() + 6;
+    // Until the visible static pieces are baked the scene counts as
+    // active; after that an unchanged office can fall to the idle cadence.
+    this.bakePending = false;
+    const bakeDeadline =
+      performance.now() + (this.visualQuality === "tajam" ? 6 : this.visualQuality === "ringan" ? 3 : 4);
     let baked = 0;
     for (const e of entities) {
       // An unbaked piece can reach this far from its anchor (the bake
@@ -7042,10 +7245,14 @@ export class OfficeGame {
         (e.sx > vx0 - 360 && e.sx < vx1 + 360 && e.sy > vy0 - 190 && e.sy < vy1 + 340);
       if (e.id !== undefined && !e.dyn) {
         let sprite = this.spriteCache.get(e.id);
-        if (sprite === undefined && near && (baked < 2 || performance.now() < bakeDeadline)) {
-          sprite = this.bakeEntity(e);
-          this.spriteCache.set(e.id, sprite);
-          baked++;
+        if (sprite === undefined && near) {
+          if (baked < 2 || performance.now() < bakeDeadline) {
+            sprite = this.bakeEntity(e);
+            this.spriteCache.set(e.id, sprite);
+            baked++;
+          } else {
+            this.bakePending = true;
+          }
         }
         if (sprite) {
           if (sprite.x < vx1 && sprite.x + sprite.w > vx0 && sprite.y < vy1 && sprite.y + sprite.h > vy0) {

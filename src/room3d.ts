@@ -29,6 +29,16 @@ type InteriorPerson,
 type InteriorRoomId,
 type InteriorState,
 } from "./office";
+import {
+  canvasPixelRatio,
+  createAdaptiveResolution,
+  createFramePacer,
+  normalizeVisualQuality,
+  visualProfile,
+  type AdaptiveResolution,
+  type FramePacer,
+  type VisualQuality,
+} from "./visualQuality.mjs";
 import { WORSHIP, formatMinutes, prayerState, type WorshipKind } from "./worship";
 
 type V3 = readonly [number, number, number];
@@ -5075,6 +5085,12 @@ export class RoomInterior {
   private last = 0;
   private destroyed = false;
   private ro: ResizeObserver | null = null;
+  private visualQuality: VisualQuality = "otomatis";
+  private framePacer: FramePacer = createFramePacer(visualProfile("otomatis").fps);
+  private adaptiveResolution: AdaptiveResolution = createAdaptiveResolution("otomatis");
+  private documentHidden = typeof document !== "undefined" && document.hidden;
+  private lastRenderAt = 0;
+  private resizeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -5082,12 +5098,22 @@ export class RoomInterior {
     getState: () => InteriorState | null,
     onPeople: (people: InteriorHudPerson[]) => void,
     context: InteriorContext = { officeName: "Kantor", playerName: "Pemilik", notes: [], worship: "masjid", prayerCity: "jakarta" },
+    visualQuality: VisualQuality = "otomatis",
   ) {
     this.canvas = canvas;
     this.getState = getState;
     this.onPeople = onPeople;
-    const gl2 = canvas.getContext("webgl2", { antialias: true, alpha: false });
-    const gl = (gl2 ?? canvas.getContext("webgl", { antialias: true, alpha: false })) as WebGLRenderingContext | null;
+    this.visualQuality = normalizeVisualQuality(visualQuality);
+    const visual = visualProfile(this.visualQuality);
+    this.framePacer = createFramePacer(visual.fps);
+    this.adaptiveResolution = createAdaptiveResolution(this.visualQuality);
+    const attributes: WebGLContextAttributes = {
+      antialias: visual.antialias,
+      alpha: false,
+      powerPreference: visual.powerPreference,
+    };
+    const gl2 = canvas.getContext("webgl2", attributes);
+    const gl = (gl2 ?? canvas.getContext("webgl", attributes)) as WebGLRenderingContext | null;
     if (!gl) throw new Error("WebGL tidak tersedia di perangkat ini.");
     this.gl = gl;
     this.isGL2 = Boolean(gl2);
@@ -5123,36 +5149,86 @@ export class RoomInterior {
     canvas.addEventListener("pointerup", this.onPointerUp);
     canvas.addEventListener("pointercancel", this.onPointerUp);
     canvas.addEventListener("wheel", this.onWheel, { passive: false });
-    this.ro = new ResizeObserver(() => this.resize());
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
+    this.ro = new ResizeObserver(() => this.scheduleResize());
     this.ro.observe(canvas);
     this.resize();
     this.last = performance.now();
-    const loop = (now: number) => {
-      if (this.destroyed) return;
-      const dt = Math.max(0, Math.min(0.05, (now - this.last) / 1000));
-      this.last = now;
-      try {
-        this.frame(dt, now);
-      } catch {
-        // one bad frame must not freeze the room
-      }
-      this.raf = requestAnimationFrame(loop);
-    };
-    this.raf = requestAnimationFrame(loop);
+    this.scheduleLoop();
   }
 
   destroy() {
     this.destroyed = true;
-    cancelAnimationFrame(this.raf);
+    this.stopLoop();
+    if (this.resizeTimer) clearTimeout(this.resizeTimer);
+    this.resizeTimer = null;
     this.ro?.disconnect();
     this.canvas.removeEventListener("pointerdown", this.onPointerDown);
     this.canvas.removeEventListener("pointermove", this.onPointerMove);
     this.canvas.removeEventListener("pointerup", this.onPointerUp);
     this.canvas.removeEventListener("pointercancel", this.onPointerUp);
     this.canvas.removeEventListener("wheel", this.onWheel);
-    // hand the GPU memory back; the office does not need it
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    // Hand every texture, buffer and the program back before losing the
+    // context; the office underneath does not need any of this GPU memory.
+    for (const texture of this.textures.values()) this.gl.deleteTexture(texture);
+    if (this.peopleTexture) this.gl.deleteTexture(this.peopleTexture);
+    for (const { buffer } of this.staticBuffers.values()) this.gl.deleteBuffer(buffer);
+    for (const buffer of this.dynamicBuffers.values()) this.gl.deleteBuffer(buffer);
+    this.gl.deleteProgram(this.program);
+    this.textures.clear();
+    this.staticBuffers.clear();
+    this.dynamicBuffers.clear();
+    this.peopleTexture = null;
     this.gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
+
+  private onVisibilityChange = () => {
+    this.documentHidden = document.hidden;
+    if (this.documentHidden) {
+      this.stopLoop();
+      return;
+    }
+    this.last = performance.now();
+    this.framePacer.reset();
+    this.scheduleLoop();
+  };
+
+  /** One interior loop, ever, and none at all while the tab is hidden. */
+  private scheduleLoop() {
+    if (this.destroyed || this.documentHidden || this.raf) return;
+    this.raf = requestAnimationFrame(this.loop);
+  }
+
+  private stopLoop() {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+
+  private loop = (now: number) => {
+    this.raf = 0;
+    if (this.destroyed || this.documentHidden) return;
+    if (this.framePacer.due(now)) {
+      const started = performance.now();
+      const maxDt = Math.max(0.05, (this.framePacer.interval * 1.8) / 1000);
+      const dt = Math.max(0, Math.min(maxDt, (now - this.last) / 1000));
+      this.last = now;
+      try {
+        this.frame(dt, now);
+      } catch {
+        // one bad frame must not freeze the room
+      }
+      const sinceRender = this.lastRenderAt ? now - this.lastRenderAt : 0;
+      this.lastRenderAt = now;
+      const changed = this.adaptiveResolution.observe({
+        workMs: performance.now() - started,
+        intervalMs: sinceRender > 0 && sinceRender < 250 ? sinceRender : 0,
+        targetMs: this.framePacer.interval,
+      });
+      if (changed) this.resize();
+    }
+    this.scheduleLoop();
+  };
 
   /** Turn the view; positive degrees look to the right. */
   rotateBy(degrees: number) {
@@ -5173,9 +5249,14 @@ export class RoomInterior {
     this.goal = { ...this.scene.home, yaw };
   }
 
-  private pixelRatio(): number {
-    const actual = window.devicePixelRatio || 1;
-    return Math.min(2, actual);
+  private pixelRatio(width: number, height: number): number {
+    return canvasPixelRatio({
+      quality: this.visualQuality,
+      width,
+      height,
+      devicePixelRatio: window.devicePixelRatio || 1,
+      adaptiveScale: this.adaptiveResolution.scale,
+    });
   }
 
   private makeProgram(): WebGLProgram {
@@ -5216,17 +5297,24 @@ export class RoomInterior {
     return tex;
   }
 
+  private scheduleResize() {
+    if (this.resizeTimer) return;
+    this.resizeTimer = setTimeout(() => {
+      this.resizeTimer = null;
+      this.resize();
+    }, 60);
+  }
+
   private resize() {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    // The screen's real pixels, capped at two, same as the office.
-    const dpr = this.pixelRatio();
+    // The same DPR and total-pixel ceilings as the office, adaptive
+    // step included; a 360° room never gets an unbounded canvas either.
+    const dpr = this.pixelRatio(rect.width, rect.height);
     const w = Math.round(rect.width * dpr);
     const h = Math.round(rect.height * dpr);
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
-    }
+    if (this.canvas.width !== w) this.canvas.width = w;
+    if (this.canvas.height !== h) this.canvas.height = h;
   }
 
   private onPointerDown = (e: PointerEvent) => {
@@ -5405,8 +5493,14 @@ export class RoomInterior {
     const gl = this.gl;
     const state = this.getState();
     if (!state) return;
-    if (this.canvas.clientWidth > 10 && Math.abs(this.canvas.clientWidth * this.pixelRatio() - this.canvas.width) > 3) {
-      this.resize();
+    if (
+      this.canvas.clientWidth > 10 &&
+      Math.abs(
+        this.canvas.clientWidth * this.pixelRatio(this.canvas.clientWidth, this.canvas.clientHeight) -
+          this.canvas.width,
+      ) > 3
+    ) {
+      this.scheduleResize();
     }
     const ease = 1 - Math.exp(-dt * 6.5);
     this.cam.yaw += (this.goal.yaw - this.cam.yaw) * ease;
@@ -5439,9 +5533,13 @@ export class RoomInterior {
       this.hudSignature = signature;
       this.onPeople(people.map((p) => ({ id: p.id, name: p.name, activity: p.activity, isPlayer: p.isPlayer })));
     }
-    // the walk cycle at 30 paints a second is plenty, and keeps the
-    // texture upload off the phone's back
-    if (people.length && (now - this.peopleDrawnAt > 33 || !this.peopleTexture)) {
+    // The walk cycle does not need a texture upload on every frame;
+    // Automatic and Light repaint people at their own lower cadence.
+    if (
+      people.length &&
+      (now - this.peopleDrawnAt >= 1000 / visualProfile(this.visualQuality).peopleFps ||
+        !this.peopleTexture)
+    ) {
       this.peopleDrawnAt = now;
       this.paintPeople(people, eye, right, places);
     }

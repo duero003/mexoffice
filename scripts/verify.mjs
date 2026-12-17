@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.1 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -15,7 +15,11 @@
 // yang bisa memakainya, skill contoh dan skill sendiri, kartu izin
 // MCP, delegasi dua otak berbeda dengan antrean dan pohon tugas,
 // batas delegasi, tindak lanjut rapat jadi tugas, dan memori delegasi.
-// Akun, CLI, dan server MCP pihak ketiga tetap harus dites dari kantor.
+// v0.3.1 juga mengimpor modul kualitas visual yang persis dipakai
+// bundle browser: batas FPS di layar 240 Hz, batas DPR dan total piksel,
+// resolusi adaptif, jeda tab/panel, menu Skill/MCP/Delegasi/Visual, dan
+// interior 360 yang dibuang saat keluar. Akun, CLI, dan server MCP
+// pihak ketiga tetap harus dites dari kantor.
 
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
@@ -23,6 +27,14 @@ import { chmod, mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  canvasPixelRatio,
+  createAdaptiveResolution,
+  createFramePacer,
+  normalizeVisualQuality,
+  visualLoopState,
+  visualProfile,
+} from "../src/visualQuality.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let passed = 0;
@@ -342,9 +354,61 @@ function brainDrafts() {
 }
 
 try {
-  console.log("mexoffice v0.3 — verifikasi dari data kosong");
+  console.log("mexoffice v0.3.1 — verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.0", health.version === "0.3.0");
+  check("server jalan, versi 0.3.1", health.version === "0.3.1");
+
+  // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
+  const automatic = visualProfile("otomatis");
+  check("visual bawaan Otomatis yang aman",
+    normalizeVisualQuality(undefined) === "otomatis" &&
+    normalizeVisualQuality("tidak-dikenal") === "otomatis" &&
+    automatic.fps === 30 && automatic.idleFps === 5 && automatic.maxDpr === 1.5 &&
+    automatic.adaptive && !automatic.antialias && automatic.powerPreference === "low-power");
+  const framesAt240Hz = (quality) => {
+    const pacer = createFramePacer(visualProfile(quality).fps);
+    let frames = 0;
+    for (let i = 0; i < 240; i++) if (pacer.due((i * 1000) / 240)) frames++;
+    return frames;
+  };
+  check("layar 240 Hz tetap dibatasi 30/20/60 FPS",
+    framesAt240Hz("otomatis") === 30 && framesAt240Hz("ringan") === 20 &&
+    framesAt240Hz("tajam") === 60);
+  const missed = createFramePacer(30);
+  check("frame yang terlewat tidak dikejar dalam ledakan render",
+    missed.due(0) && missed.due(1000) && !missed.due(1001));
+  check("DPR dan total piksel canvas dibatasi di semua mode",
+    ["otomatis", "ringan", "tajam"].every((quality) => {
+      const profile = visualProfile(quality);
+      return [[1920, 1080], [3840, 2160], [7680, 4320], [800, 600]].every(([width, height]) => {
+        const ratio = canvasPixelRatio({ quality, width, height, devicePixelRatio: 3 });
+        return ratio <= profile.maxDpr && width * height * ratio * ratio <= profile.maxPixels;
+      });
+    }));
+  const adaptive = createAdaptiveResolution("otomatis");
+  const slowFrame = { workMs: 40, intervalMs: 80, targetMs: 1000 / 30 };
+  for (let i = 0; i < 12; i++) adaptive.observe(slowFrame);
+  const afterWarmup = adaptive.scale;
+  for (let i = 0; i < 8; i++) adaptive.observe(slowFrame);
+  const afterSlowFrames = adaptive.scale;
+  for (let i = 0; i < 45; i++) adaptive.observe(slowFrame);
+  const afterCooldown = adaptive.scale;
+  for (let i = 0; i < 8; i++) adaptive.observe(slowFrame);
+  const fixed = createAdaptiveResolution("ringan");
+  for (let i = 0; i < 100; i++) fixed.observe(slowFrame);
+  check("resolusi Otomatis turun bertahap setelah frame lambat berulang",
+    afterWarmup === 1 && afterSlowFrames === 0.85 && afterCooldown === 0.85 &&
+    adaptive.scale === 0.72 && fixed.scale === 1);
+  check("skala adaptif benar-benar menurunkan resolusi canvas",
+    canvasPixelRatio({ quality: "otomatis", width: 1920, height: 1080, devicePixelRatio: 2, adaptiveScale: adaptive.scale }) <
+    canvasPixelRatio({ quality: "otomatis", width: 1920, height: 1080, devicePixelRatio: 2 }));
+  check("tab sembunyi dan panel besar menghentikan loop kantor",
+    !visualLoopState({ hidden: true }).runLoop &&
+    !visualLoopState({ panelPaused: true }).runLoop &&
+    visualLoopState({}).runLoop && visualLoopState({}).renderOffice);
+  check("interior 360 hidup tanpa menggambar kantor di bawahnya",
+    visualLoopState({ interiorActive: true }).runLoop &&
+    !visualLoopState({ interiorActive: true }).renderOffice);
   let state = await api("GET", "/api/office");
   check("kantor awal kosong", state.employees.length === 0 && state.tasks.length === 0 &&
     state.meetings.length === 0 && state.notes.length === 0 && !state.officeMemory);
@@ -663,13 +727,52 @@ try {
   check("hasil tindak lanjut rapat masuk memori kantor",
     state.officeMemory.includes("Tindak lanjut rapat oleh Ayu"));
 
-  // Rekam tur sudah tidak ada.
+  // Rekam tur sudah tidak ada; menu dan penjaga visual v0.3.1 ada.
   const bundle = await readFile(path.join(ROOT, "public", "app.js"), "utf8");
+  const appSource = await readFile(path.join(ROOT, "src", "App.tsx"), "utf8");
+  const officeSource = await readFile(path.join(ROOT, "src", "office.ts"), "utf8");
+  const roomSource = await readFile(path.join(ROOT, "src", "room3d.ts"), "utf8");
   check("rekam tur tidak ada di bundle", !bundle.includes("Rekam tur") && !bundle.includes("Mulai rekam"));
   check("src/tour.ts sudah dihapus", !(await stat(path.join(ROOT, "src", "tour.ts")).catch(() => null)));
   check("panel skill MCP dan pohon tugas ada di bundle",
     bundle.includes("Server MCP") && bundle.includes("Buat skill sendiri") &&
     bundle.includes("Jalankan semua tindak lanjut") && bundle.includes("sub-tugas tingkat"));
+  check("menu Skill, MCP, Delegasi, dan Visual jelas di bundle",
+    ["Buka Skill karyawan", "Buka server MCP", "Buka Delegasi tugas",
+      "Buka pengaturan kualitas visual", "Pasang skill ke karyawan",
+      "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)));
+  check("delegasi punya panduan, contoh tugas, dan pohon tugas",
+    ["Delegasi antar karyawan", "Pakai contoh tugas delegasi", "Pohon tugas delegasi",
+      "Buka Delegasi"].every((text) => bundle.includes(text)));
+  check("pengaturan visual tiga mode tersimpan lokal",
+    ["Kualitas visual", "Otomatis", "Ringan", "Tajam", "Kalau seluruh layar berkedip",
+      "mexoffice.visualQuality.v1"].every((text) => bundle.includes(text)) &&
+    appSource.includes("localStorage.setItem(VISUAL_QUALITY_STORAGE_KEY, next)"));
+  const harnessPanel = appSource.slice(
+    appSource.indexOf('panel === "harness"'),
+    appSource.indexOf('panel === "skill"'),
+  );
+  check("Skill dan MCP tidak lagi tersembunyi di bawah Harness",
+    harnessPanel.includes("Harness kantor") && !harnessPanel.includes("AbilitiesPanel") &&
+    appSource.includes('section="skill"') && appSource.includes('section="mcp"'));
+  check("kantor dan interior masing-masing hanya punya satu loop rAF",
+    officeSource.split("requestAnimationFrame").length - 1 === 1 &&
+    roomSource.split("requestAnimationFrame").length - 1 === 1);
+  check("render jeda saat tab sembunyi atau panel besar terbuka",
+    officeSource.includes('document.addEventListener("visibilitychange"') &&
+    officeSource.includes("setRenderPaused(paused: boolean)") &&
+    roomSource.includes('document.addEventListener("visibilitychange"') &&
+    appSource.includes("setRenderPaused(Boolean(panel))"));
+  check("kantor diam memakai idle cadence dan lapisan statis yang di-bake",
+    officeSource.includes("profile.idleFps") && officeSource.includes("bakePending") &&
+    officeSource.includes("renderDirty") && officeSource.includes("scheduleResize()"));
+  check("interior 360 hanya dibuat saat masuk dan GPU-nya dibuang saat keluar",
+    appSource.includes("{interiorRoom && (") && appSource.includes("engine?.destroy()") &&
+    roomSource.includes("deleteTexture") && roomSource.includes("deleteBuffer") &&
+    roomSource.includes("deleteProgram") && roomSource.includes("WEBGL_lose_context"));
+  check("tidak ada blur atau shadowBlur berat tiap frame",
+    ![appSource, officeSource, roomSource].some((source) =>
+      source.includes("shadowBlur") || source.includes("backdrop-filter") || source.includes("blur-")));
 
   // Restart: data dan memori terbaca lagi.
   await stopOffice();
@@ -683,7 +786,7 @@ try {
     !JSON.stringify(state).includes(MCP_SECRET));
   check("harness utama tetap", state.harness.mainHarness === "openai");
 
-  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, dan MCP HTTP mock — jalur mexoffice-nya yang dibuktikan.`);
+  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, dan MCP HTTP mock; batas visual diuji dari modul bundle — jalur mexoffice-nya yang dibuktikan.`);
 } finally {
   await stopOffice();
   mock.close();

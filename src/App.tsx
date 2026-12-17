@@ -53,6 +53,11 @@ import {
 } from "./office";
 import { RoomInterior, type InteriorHudPerson } from "./room3d";
 import {
+  VISUAL_QUALITY_STORAGE_KEY,
+  normalizeVisualQuality,
+  type VisualQuality,
+} from "./visualQuality.mjs";
+import {
   PRAYER_CITIES,
   WORSHIP,
   WORSHIP_CHOICES,
@@ -78,7 +83,19 @@ const LIMITS = {
   apiKey: 1000,
 } as const;
 
-type Panel = "tim" | "tugas" | "papan" | "karakter" | "rapat" | "harness" | "karyawan" | null;
+type Panel =
+  | "tim"
+  | "tugas"
+  | "papan"
+  | "karakter"
+  | "rapat"
+  | "harness"
+  | "karyawan"
+  | "skill"
+  | "mcp"
+  | "delegasi"
+  | "visual"
+  | null;
 interface MeetingSession {
   topic: string;
   phase: "kumpul" | "diskusi" | "selesai" | "gagal";
@@ -142,6 +159,10 @@ const ICONS = {
   provider: "M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M2 14h4 M10 8h4 M18 16h4",
   tambah: "M12 5v14 M5 12h14",
   upload: "M12 16V4 M7 9l5-5 5 5 M4 20h16",
+  skill: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7z",
+  mcp: "M9 2v6 M15 2v6 M7 8h10v3a5 5 0 0 1-10 0z M12 16v6",
+  delegasi: "M6 5a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M6 23a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M6 5v14 M18 9c0 5-12 3-12 8",
+  visual: "M3 5h18v12H3z M8 21h8 M12 17v4 M7 13l3-3 2 2 4-5",
 };
 
 const AVATAR_BGS = ["#c3e2ec", "#f6cdbd", "#ecd3e0", "#c4d8ea", "#cfe3c8", "#f2e2b8", "#d3dbe6", "#c9c3de"];
@@ -263,6 +284,16 @@ export function App() {
   const [panel, setPanel] = useState<Panel>(null);
   const [taskFor, setTaskFor] = useState<string>("");
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [employeeEditorFocus, setEmployeeEditorFocus] = useState<"skill" | null>(null);
+  const [visualQuality, setVisualQuality] = useState<VisualQuality>(() => {
+    try {
+      return normalizeVisualQuality(localStorage.getItem(VISUAL_QUALITY_STORAGE_KEY));
+    } catch {
+      return "otomatis";
+    }
+  });
+  const visualQualityRef = useRef(visualQuality);
+  visualQualityRef.current = visualQuality;
   const [deletingEmployeeId, setDeletingEmployeeId] = useState<string | null>(null);
   const [setupHidden, setSetupHidden] = useState(false);
   const npcsRef = useRef<NpcDef[]>([]);
@@ -321,7 +352,22 @@ export function App() {
   const ready = Boolean(office.data);
   const openAddEmployee = () => {
     setEditingEmployee(null);
+    setEmployeeEditorFocus(null);
     setPanel("karyawan");
+  };
+  const openEmployeeSkills = (employee: Employee) => {
+    setEditingEmployee(employee);
+    setEmployeeEditorFocus("skill");
+    setPanel("karyawan");
+  };
+  const changeVisualQuality = (next: VisualQuality) => {
+    setVisualQuality(next);
+    try {
+      localStorage.setItem(VISUAL_QUALITY_STORAGE_KEY, next);
+    } catch {
+      // The setting still applies now if this browser refuses storage.
+    }
+    gameRef.current?.setVisualQuality(next);
   };
 
   // Boot the office once the saved avatar and board are in.
@@ -350,7 +396,7 @@ export function App() {
         if (id) setHintSeen(true);
         if (gameRef.current) setSnap(gameRef.current.snapshot());
       },
-    }, npcsRef.current);
+    }, npcsRef.current, visualQualityRef.current);
     gameRef.current = game;
     setSnap(game.snapshot());
     return () => {
@@ -400,12 +446,12 @@ export function App() {
   }, [tasks, showToast]);
   useEffect(() => {
     const id = setInterval(() => {
-      if (!gameRef.current) return;
+      if (!gameRef.current || document.hidden) return;
       const next = gameRef.current.snapshot();
       // Only re-render the HUD when something actually changed — the
-      // canvas is busy enough without React repainting four times a second.
+      // canvas is busy enough without React repainting on a timer.
       setSnap((before) => (JSON.stringify(before) === JSON.stringify(next) ? before : next));
-    }, 300);
+    }, 500);
     return () => clearInterval(id);
   }, []);
 
@@ -426,7 +472,17 @@ export function App() {
   // Inside a room the office keeps living, but only the 3D scene is drawn.
   useEffect(() => {
     gameRef.current?.setInteriorActive(Boolean(interiorRoom));
-  }, [interiorRoom]);
+  }, [interiorRoom, ready]);
+
+  // A large sheet covers the office, so its canvas loop stops outright
+  // until the sheet closes. Server work and permission cards continue.
+  useEffect(() => {
+    gameRef.current?.setRenderPaused(Boolean(panel));
+  }, [panel, ready]);
+
+  useEffect(() => {
+    gameRef.current?.setVisualQuality(visualQuality);
+  }, [visualQuality, ready]);
 
   const enterRoom = (id: InteriorRoomId) => {
     setHintSeen(true);
@@ -687,10 +743,46 @@ export function App() {
         ))}
       </header>
 
+        {!interiorRoom && (
+          <nav
+            aria-label="Fitur harness dan visual"
+            className="absolute left-1.5 top-[68px] z-20 flex max-w-[calc(100%-72px)] flex-wrap gap-1.5 sm:left-4 sm:top-[76px]"
+          >
+            {([
+              ["skill", "Skill", ICONS.skill, "Buka Skill karyawan", skills.length],
+              ["mcp", "MCP", ICONS.mcp, "Buka server MCP", mcpServers.length],
+              [
+                "delegasi",
+                "Delegasi",
+                ICONS.delegasi,
+                "Buka Delegasi tugas",
+                tasks.filter((t) => t.parentTaskId && (t.status === "dikerjakan" || t.status === "antrean")).length,
+              ],
+              ["visual", "Visual", ICONS.visual, "Buka pengaturan kualitas visual", 0],
+            ] as const).map(([id, labelText, d, ariaLabel, badge]) => (
+              <button
+                key={id}
+                type="button"
+                aria-label={ariaLabel}
+                onClick={() => { setHintSeen(true); setPanel(id); }}
+                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#26313a]/96 px-3 py-2 text-[12.5px] font-bold text-[var(--hud-text)] shadow-lg ring-1 ring-white/10 transition hover:bg-[#2d3a44] active:scale-95"
+              >
+                <span className="text-[#62d7e8]"><Icon d={d} size={15} /></span>
+                {labelText}
+                {badge > 0 && (
+                  <span className="rounded-full bg-[#62d7e8] px-1.5 text-[10.5px] font-bold text-[#14242c]">
+                    {badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+        )}
+
         {setupNeeded && !setupHidden && !dialogue && !panel && !interiorRoom && !session && !focusedZone && !debugOpen && (
           <section
             aria-label="Panduan awal"
-            className="sheet-up absolute left-3 top-[128px] z-20 w-[320px] max-w-[calc(100%-76px)] rounded-3xl bg-[#20282f]/97 p-4 text-[var(--hud-text)] shadow-2xl ring-1 ring-white/10 sm:max-w-[320px]"
+            className="sheet-up absolute left-3 top-[156px] z-20 w-[320px] sm:top-[128px] max-w-[calc(100%-76px)] rounded-3xl bg-[#20282f]/97 p-4 text-[var(--hud-text)] shadow-2xl ring-1 ring-white/10 sm:max-w-[320px]"
           >
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
@@ -743,7 +835,7 @@ export function App() {
         )}
 
         {debugOpen && (
-          <div className="sheet-up absolute left-3 top-[76px] z-40 w-[268px] max-w-[86vw] rounded-3xl bg-[#20282f]/96 p-4 text-[var(--hud-text)] shadow-2xl">
+          <div className="sheet-up absolute left-3 top-[156px] z-40 sm:top-[124px] w-[268px] max-w-[86vw] rounded-3xl bg-[#20282f]/96 p-4 text-[var(--hud-text)] shadow-2xl">
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-bold">Debug siang-malam</p>
               <button
@@ -791,7 +883,7 @@ export function App() {
         )}
 
         {!hintSeen && !(setupNeeded && !setupHidden) && !dialogue && !debugOpen && !focusedZone && (
-          <p className="pointer-events-none absolute left-3 top-[128px] z-10 max-w-[230px] rounded-2xl bg-[#20282f]/94 px-3.5 py-2.5 text-[12.5px] leading-snug text-[#e6f2f4] shadow-lg">
+          <p className="pointer-events-none absolute left-3 top-[156px] z-10 sm:top-[128px] max-w-[230px] rounded-2xl bg-[#20282f]/94 px-3.5 py-2.5 text-[12.5px] leading-snug text-[#e6f2f4] shadow-lg">
             Seret layar buat geser kamera. Cubit atau tombol zoom buat zoom keluar sampai kantor penuh. Ketuk lantai buat jalan; ketuk ruangan yang sama 3 kali cepat buat zoom ke situ, lalu tombol Masuk buat lihat dalamnya 360°.
           </p>
         )}
@@ -857,7 +949,7 @@ export function App() {
         )}
 
         {toast && (
-          <p role="status" className="toast-in pointer-events-none absolute left-1/2 top-[76px] z-30 w-max max-w-[88%] -translate-x-1/2 rounded-2xl bg-[#f2f5f6] px-4 py-2.5 text-center text-sm font-semibold text-[#2b2119] shadow-xl">
+          <p role="status" className="toast-in pointer-events-none absolute left-1/2 top-[156px] z-30 sm:top-[124px] w-max max-w-[88%] -translate-x-1/2 rounded-2xl bg-[#f2f5f6] px-4 py-2.5 text-center text-sm font-semibold text-[#2b2119] shadow-xl">
             {toast}
           </p>
         )}
@@ -1072,6 +1164,7 @@ export function App() {
             prayerCity={profile.prayerCity}
             now={shown}
             deskNames={employees.map((employee) => employee.name)}
+            visualQuality={visualQuality}
             onExit={() => setInteriorRoom(null)}
           />
         )}
@@ -1219,7 +1312,7 @@ export function App() {
                           </div>
                         ) : (
                           <p className="mt-0.5 text-[12px] font-semibold text-[var(--dim)]">
-                            Alat kantor saja. Pasang skill atau alat MCP dari Edit.
+                            Alat kantor saja. Ketuk Skill &amp; alat untuk memasang skill atau alat MCP.
                           </p>
                         )}
                       </div>
@@ -1274,9 +1367,19 @@ export function App() {
                       </button>
                       <button
                         type="button"
+                        aria-label={`Skill dan alat ${npc.name}`}
+                        onClick={() => openEmployeeSkills(employee)}
+                        className="flex items-center gap-1.5 rounded-full bg-[#62d7e8]/30 px-3.5 py-1.5 text-[13px] font-bold text-[var(--text)] active:scale-95"
+                      >
+                        <Icon d={ICONS.skill} size={14} />
+                        Skill &amp; alat
+                      </button>
+                      <button
+                        type="button"
                         aria-label={`Edit ${npc.name}`}
                         onClick={() => {
                           setEditingEmployee(employee);
+                          setEmployeeEditorFocus(null);
                           setPanel("karyawan");
                         }}
                         className="rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[13px] font-bold text-[var(--text)] active:scale-95"
@@ -1314,11 +1417,35 @@ export function App() {
             onChanged={invalidate}
             onAddEmployee={openAddEmployee}
             onOpenProvider={() => setPanel("harness")}
+            onOpenDelegation={() => setPanel("delegasi")}
             onAssigned={(npc) => {
               invalidate();
               setPanel(null);
               gameRef.current?.npcSay(npc.id, "Siap, aku kerjain! 💪");
               showToast(`${npc.name} mulai kerja. Kalau dia butuh izin alat, kartunya muncul di sini.`);
+            }}
+          />
+        </Sheet>
+      )}
+
+      {panel === "delegasi" && (
+        <Sheet title="Delegasi tugas" onClose={() => setPanel(null)}>
+          <TasksBoard
+            mode="delegasi"
+            employees={npcs}
+            provider={provider}
+            tasks={tasks}
+            selectedId={taskFor}
+            onSelect={setTaskFor}
+            playerName={profile.displayName}
+            onChanged={invalidate}
+            onAddEmployee={openAddEmployee}
+            onOpenProvider={() => setPanel("harness")}
+            onAssigned={(npc) => {
+              invalidate();
+              setPanel(null);
+              gameRef.current?.npcSay(npc.id, "Siap, aku koordinasikan! 💪");
+              showToast(`${npc.name} mulai kerja. Pohon delegasinya kelihatan di tombol Delegasi.`);
             }}
           />
         </Sheet>
@@ -1368,20 +1495,28 @@ export function App() {
 
       {panel === "karyawan" && (
         <Sheet
-          title={editingEmployee ? "Edit karyawan" : "Tambah karyawan"}
+          title={
+            editingEmployee && employeeEditorFocus === "skill"
+              ? `Skill & alat ${editingEmployee.name}`
+              : editingEmployee
+                ? "Edit karyawan"
+                : "Tambah karyawan"
+          }
           onClose={() => setPanel("tim")}
         >
           <EmployeeEditor
-            key={editingEmployee?.id ?? "karyawan-baru"}
+            key={`${editingEmployee?.id ?? "karyawan-baru"}-${employeeEditorFocus ?? "edit"}`}
             initial={editingEmployee}
             mainLabel={provider.label}
             skills={skills}
             mcpServers={mcpServers}
+            focusSkills={employeeEditorFocus === "skill"}
             onCancel={() => setPanel("tim")}
             onSaved={(employee, created) => {
               invalidate();
               setTaskFor(employee.id);
               setEditingEmployee(null);
+              setEmployeeEditorFocus(null);
               setPanel(created ? null : "tim");
               showToast(
                 created
@@ -1394,15 +1529,42 @@ export function App() {
       )}
 
       {panel === "harness" && (
-        <Sheet title="Harness, skill & MCP" onClose={() => setPanel(null)}>
+        <Sheet title="Harness kantor" onClose={() => setPanel(null)}>
           <HarnessSettingsPanel onChanged={invalidate} showToast={showToast} />
+        </Sheet>
+      )}
+
+      {panel === "skill" && (
+        <Sheet title="Skill karyawan" onClose={() => setPanel(null)}>
           <AbilitiesPanel
+            section="skill"
             employees={employees}
             skills={skills}
             mcpServers={mcpServers}
             onChanged={invalidate}
             showToast={showToast}
+            onEditEmployeeSkills={openEmployeeSkills}
           />
+        </Sheet>
+      )}
+
+      {panel === "mcp" && (
+        <Sheet title="Server MCP" onClose={() => setPanel(null)}>
+          <AbilitiesPanel
+            section="mcp"
+            employees={employees}
+            skills={skills}
+            mcpServers={mcpServers}
+            onChanged={invalidate}
+            showToast={showToast}
+            onEditEmployeeSkills={openEmployeeSkills}
+          />
+        </Sheet>
+      )}
+
+      {panel === "visual" && (
+        <Sheet title="Kualitas visual" onClose={() => setPanel(null)}>
+          <VisualSettingsPanel value={visualQuality} onChange={changeVisualQuality} />
         </Sheet>
       )}
 
@@ -1411,6 +1573,79 @@ export function App() {
 }
 
 
+
+function VisualSettingsPanel({
+  value,
+  onChange,
+}: {
+  value: VisualQuality;
+  onChange: (next: VisualQuality) => void;
+}) {
+  const options: Array<{ id: VisualQuality; label: string; note: string }> = [
+    {
+      id: "otomatis",
+      label: "Otomatis",
+      note: "Bawaan yang aman untuk laptop lemah. Kantor dan interior 360° maksimal 30 FPS, resolusi canvas dibatasi lalu turun sendiri kalau frame lambat, dan kantor yang diam hanya digambar 5 kali per detik.",
+    },
+    {
+      id: "ringan",
+      label: "Ringan",
+      note: "Maksimal 20 FPS, resolusi canvas tidak melebihi ukuran layar CSS, dan lapisan gambar statis lebih kecil. Pilih ini kalau laptop terasa berat, panas, atau layarnya pernah berkedip.",
+    },
+    {
+      id: "tajam",
+      label: "Tajam",
+      note: "Maksimal 60 FPS, resolusi sampai dua kali, dan antialias di interior 360°. Untuk komputer dengan GPU kuat; batas total piksel tetap berlaku.",
+    },
+  ];
+  return (
+    <div>
+      <p className="text-sm leading-snug text-[var(--dim)]">
+        Pilihan ini tersimpan lokal di browser ini. Di semua mode, loop kantor berhenti saat tab
+        tidak terlihat atau panel besar terbuka, dan interior 360° hanya dibuat saat kamu masuk
+        ruangan lalu dibuang saat keluar.
+      </p>
+      <div className="mt-4 grid gap-2" role="group" aria-label="Mode kualitas visual">
+        {options.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            aria-label={`Kualitas visual ${option.label}`}
+            aria-pressed={value === option.id}
+            onClick={() => onChange(option.id)}
+            className={`rounded-3xl border-2 px-4 py-3.5 text-left transition active:scale-[0.99] ${
+              value === option.id
+                ? "border-[#62d7e8] bg-[var(--surface)] shadow"
+                : "border-transparent bg-[var(--chip)]"
+            }`}
+          >
+            <span className="flex items-center gap-2 text-[15px] font-bold text-[var(--text)]">
+              {option.label}
+              {option.id === "otomatis" && (
+                <span className="rounded-full bg-[#4caf7d] px-2 py-0.5 text-[10.5px] font-bold text-white">
+                  bawaan aman
+                </span>
+              )}
+              {value === option.id && <span className="ml-auto text-[12px] text-[var(--accent)]">dipakai</span>}
+            </span>
+            <span className="mt-1 block text-[13px] font-semibold leading-snug text-[var(--dim)]">
+              {option.note}
+            </span>
+          </button>
+        ))}
+      </div>
+      <section aria-label="Kalau layar berkedip" className="mt-4 rounded-3xl bg-[#f2c14e]/18 p-4">
+        <h3 className="text-[15px] font-bold text-[var(--text)]">Kalau seluruh layar berkedip</h3>
+        <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
+          Pilih <strong className="text-[var(--text)]">Ringan</strong>, tutup tab mexoffice, lalu
+          restart browser atau laptopnya. Perbarui driver GPU dan browser juga. Kalau layar tetap
+          berkedip tanpa mexoffice dibuka, penyebabnya kemungkinan driver atau hardware laptop,
+          bukan kantornya.
+        </p>
+      </section>
+    </div>
+  );
+}
 
 /**
  * Tahap 3: inside one room. The 3D scene is built when this mounts and
@@ -1431,6 +1666,7 @@ function RoomInteriorView({
   prayerCity,
   now,
   deskNames,
+  visualQuality,
   onExit,
 }: {
   roomId: InteriorRoomId;
@@ -1446,6 +1682,7 @@ function RoomInteriorView({
   now: Date;
   /** Hired employee names by neutral workstation index. */
   deskNames: string[];
+  visualQuality: VisualQuality;
   onExit: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1479,7 +1716,7 @@ function RoomInteriorView({
         worship,
         prayerCity,
         now,
-      });
+      }, visualQuality);
       engineRef.current = engine;
     } catch {
       setFailed(true);
@@ -1930,8 +2167,10 @@ function ProviderNotice({
 }
 
 function TasksBoard({
-  employees, provider, tasks, selectedId, onSelect, playerName, onChanged, onAddEmployee, onOpenProvider, onAssigned,
+  mode = "tugas",
+  employees, provider, tasks, selectedId, onSelect, playerName, onChanged, onAddEmployee, onOpenProvider, onOpenDelegation, onAssigned,
 }: {
+  mode?: "tugas" | "delegasi";
   employees: NpcDef[];
   provider: HarnessStatus;
   tasks: Task[];
@@ -1941,6 +2180,7 @@ function TasksBoard({
   onChanged: () => void;
   onAddEmployee: () => void;
   onOpenProvider: () => void;
+  onOpenDelegation?: () => void;
   onAssigned: (npc: NpcDef) => void;
 }) {
   const [brief, setBrief] = useState("");
@@ -1986,12 +2226,85 @@ function TasksBoard({
     onSuccess: onChanged,
     onError: () => setError("Tugas gagal dihapus. Coba lagi ya."),
   });
+  const delegationExample =
+    "Koordinasikan pekerjaan ini: [tulis tujuan proyeknya]. Pecah jadi bagian-bagian yang jelas. Kerjakan sendiri bagian yang sesuai jobdeskmu, lalu delegasikan minimal satu sub-tugas yang berdiri sendiri ke rekan yang jobdesk-nya paling cocok. Tunggu hasilnya, periksa, lalu rangkum jadi hasil akhir yang rapi. Sebutkan siapa mengerjakan bagian apa.";
 
   return (
     <div>
-      <p className="text-sm text-[var(--dim)]">
-        Kasih kerjaan sesuai jobdesk yang kamu tulis. Karyawan kerja dengan otaknya sendiri, bisa memakai alat mexoffice dan alat MCP yang dipasangkan ke dia, dan boleh mendelegasikan bagian yang jobdesk rekan lain — sub-tugasnya antre di rekan itu, hasilnya kembali untuk dirangkum, dan pohon tugasnya kelihatan di bawah. Tugas berbahaya selalu minta izin dulu lewat kartu izin, di tingkat mana pun.
-      </p>
+      {mode === "delegasi" ? (
+        <section aria-label="Delegasi antar karyawan" className="rounded-3xl bg-[#26313a] p-4 text-[#e6f2f4]">
+          <h3 className="flex items-center gap-2 text-[16px] font-bold">
+            <span className="text-[#62d7e8]"><Icon d={ICONS.delegasi} size={18} /></span>
+            Delegasi antar karyawan
+          </h3>
+          <p className="mt-1.5 text-[13px] leading-snug text-[#a9bcc2]">
+            Delegasi jalan saat tugas dikerjakan, bukan tombol terpisah di tengah jalan. Pilih satu
+            koordinator, kasih tugas besar yang memang punya bagian jobdesk rekan lain, lalu dia
+            membagi sub-tugasnya. Sub-tugas masuk antrean rekan itu, hasilnya kembali untuk
+            dirangkum, dan pohon tugasnya kelihatan di bawah.
+          </p>
+          <ol className="mt-3 grid gap-1.5 text-[13px] font-semibold leading-snug">
+            <li>1. Pastikan ada minimal dua karyawan dengan jobdesk yang berbeda.</li>
+            <li>2. Pilih koordinatornya di bawah.</li>
+            <li>3. Tulis tujuan besar dan minta bagian yang cocok didelegasikan.</li>
+            <li>4. Lihat induk, sub-tugas, antrean, dan hasil akhirnya di pohon tugas.</li>
+          </ol>
+          {employees.length < 2 ? (
+            <p className="mt-3 rounded-2xl bg-[#f2c14e]/18 px-3.5 py-2.5 text-[13px] font-semibold leading-snug">
+              Kantor ini baru punya {employees.length} karyawan. Tambah minimal satu rekan lagi
+              supaya ada orang yang bisa menerima delegasi.
+            </p>
+          ) : (
+            <>
+              <p className="mt-3 text-[11px] font-bold uppercase tracking-wide text-[#62d7e8]">
+                Contoh tugas yang memicu delegasi
+              </p>
+              <p className="mt-1 rounded-2xl bg-white/10 px-3.5 py-2.5 text-[13px] leading-snug">
+                {delegationExample}
+              </p>
+              <button
+                type="button"
+                onClick={() => { setBrief(delegationExample); setError(""); }}
+                className="mt-3 rounded-full bg-[#62d7e8] px-4 py-2.5 text-[13px] font-bold text-[#14242c] active:scale-95"
+              >
+                Pakai contoh tugas delegasi
+              </button>
+              <p className="mt-2 text-[12px] leading-snug text-[#a9bcc2]">
+                Ganti bagian dalam kurung dengan proyekmu. Tugas kecil yang bisa selesai sendiri
+                memang tidak perlu didelegasikan. Batas server: kedalaman 2, maksimal 4 sub-tugas
+                per tugas, tidak melingkar, dan izin berbahaya tetap berlaku.
+              </p>
+            </>
+          )}
+        </section>
+      ) : (
+        <>
+          <p className="text-sm text-[var(--dim)]">
+            Kasih kerjaan sesuai jobdesk yang kamu tulis. Karyawan kerja dengan otaknya sendiri dan bisa memakai alat mexoffice serta alat MCP yang dipasangkan ke dia. Tugas berbahaya selalu minta izin dulu lewat kartu izin, di tingkat mana pun.
+          </p>
+          <section aria-label="Delegasi antar karyawan" className="mt-3 flex flex-wrap items-center gap-3 rounded-3xl bg-[#26313a] p-4 text-[#e6f2f4]">
+            <div className="min-w-[210px] flex-1">
+              <h3 className="flex items-center gap-2 text-[15px] font-bold">
+                <span className="text-[#62d7e8]"><Icon d={ICONS.delegasi} size={17} /></span>
+                Delegasi antar karyawan
+              </h3>
+              <p className="mt-1 text-[12.5px] leading-snug text-[#a9bcc2]">
+                Tugas besar bisa dipecah koordinator ke rekan sesuai jobdesk. Panduan, contoh tugas,
+                antrean, dan pohon tugasnya ada di tombol Delegasi.
+              </p>
+            </div>
+            {onOpenDelegation && (
+              <button
+                type="button"
+                onClick={onOpenDelegation}
+                className="shrink-0 rounded-full bg-[#62d7e8] px-4 py-2.5 text-[13px] font-bold text-[#14242c] active:scale-95"
+              >
+                Buka Delegasi
+              </button>
+            )}
+          </section>
+        </>
+      )}
       <ProviderNotice provider={provider} onOpenProvider={onOpenProvider} />
 
       {!npc ? (
@@ -2067,16 +2380,16 @@ function TasksBoard({
             ) : (
               <>
                 <label htmlFor="task-brief" className="mt-3.5 block text-[13px] font-bold text-[var(--text)]">
-                  Tugas buat {npc.name}
+                  {mode === "delegasi" ? `Tugas besar buat koordinator ${npc.name}` : `Tugas buat ${npc.name}`}
                 </label>
                 <textarea
                   maxLength={LIMITS.task}
                   required
                   id="task-brief"
-                  aria-label={`Tugas buat ${npc.name}`}
+                  aria-label={mode === "delegasi" ? `Tugas besar buat koordinator ${npc.name}` : `Tugas buat ${npc.name}`}
                   value={brief}
                   onChange={(event) => setBrief(event.target.value)}
-                  placeholder="Tulis tugasnya: hasil yang kamu butuhkan, file yang harus dibaca atau dibuat, dan format jawabannya…"
+                  placeholder={mode === "delegasi" ? "Tulis tujuan besarnya, bagian yang harus dikerjakan koordinator, dan bagian yang cocok didelegasikan ke rekan lain…" : "Tulis tugasnya: hasil yang kamu butuhkan, file yang harus dibaca atau dibuat, dan format jawabannya…"}
                   rows={4}
                   className="mt-1.5 w-full resize-none rounded-2xl bg-[var(--chip)] px-3.5 py-2.5 text-[15px] text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]"
                 />
@@ -2085,7 +2398,7 @@ function TasksBoard({
                   disabled={assign.isPending}
                   className="mt-3 w-full rounded-full bg-[#62d7e8] py-3 text-[15px] font-bold text-[#2b2119] active:scale-[0.98] disabled:opacity-60"
                 >
-                  {assign.isPending ? "Mengirim tugas…" : `Kasih tugas ke ${npc.name}`}
+                  {assign.isPending ? "Mengirim tugas…" : mode === "delegasi" ? `Mulai delegasi lewat ${npc.name}` : `Kasih tugas ke ${npc.name}`}
                 </button>
                 <p className="mt-2 text-center text-[12px] text-[var(--dim)]">
                   Server lokal tetap harus jalan selama karyawan kerja. Hasil dan aksi alatnya tersimpan di papan ini.
@@ -2098,7 +2411,7 @@ function TasksBoard({
       )}
 
       <h3 className="mt-5 text-[15px] font-bold text-[var(--text)]">
-        Papan tugas
+        {mode === "delegasi" ? "Pohon tugas delegasi" : "Papan tugas"}
         {tasks.length > 0 && (
           <span className="ml-2 text-[12.5px] font-semibold text-[var(--dim)]">
             {tasks.filter((t) => t.status === "dikerjakan").length} dikerjakan · {tasks.filter((t) => t.status === "antrean").length} antre · {tasks.filter((t) => t.status === "selesai").length} selesai
@@ -2110,7 +2423,7 @@ function TasksBoard({
           <p className="text-3xl">📋</p>
           <p className="mt-2 font-bold text-[var(--text)]">Belum ada tugas.</p>
           <p className="mx-auto mt-1 max-w-xs text-sm text-[var(--dim)]">
-            Kasih satu tugas di atas, nanti karyawan yang dipilih balik ke mejanya dan kerja dengan otaknya sendiri.
+            {mode === "delegasi" ? "Kasih satu tugas besar di atas. Induknya muncul di sini, lalu sub-tugasnya menjorok di bawahnya." : "Kasih satu tugas di atas, nanti karyawan yang dipilih balik ke mejanya dan kerja dengan otaknya sendiri."}
           </p>
         </div>
       ) : (
@@ -2890,6 +3203,7 @@ function EmployeeEditor({
   mainLabel,
   skills,
   mcpServers,
+  focusSkills = false,
   onCancel,
   onSaved,
 }: {
@@ -2897,6 +3211,7 @@ function EmployeeEditor({
   mainLabel: string;
   skills: Skill[];
   mcpServers: McpServer[];
+  focusSkills?: boolean;
   onCancel: () => void;
   onSaved: (employee: Employee, created: boolean) => void;
 }) {
@@ -2920,6 +3235,13 @@ function EmployeeEditor({
     set(list.includes(id) ? list.filter((item) => item !== id) : [...list, id]);
   const [error, setError] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
+  const skillsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!focusSkills) return;
+    const id = setTimeout(() => skillsRef.current?.scrollIntoView({ block: "start" }), 60);
+    return () => clearTimeout(id);
+  }, [focusSkills]);
 
   const save = useMutation({
     mutationFn: async (input: EmployeeInput) =>
@@ -3159,10 +3481,11 @@ function EmployeeEditor({
         className={`${INPUT_CLASS} mt-1.5 font-game`}
       />
 
+      <div ref={skillsRef} className="scroll-mt-4">
       <Field label="Skill terpasang">
         <p className="mb-2 text-[12.5px] leading-snug text-[var(--dim)]">
           Instruksi skill yang dipilih ikut dibaca karyawan ini, dan alat MCP di dalam skill ikut
-          terpasang. Skill sendiri dibuat di tombol Harness, bagian Skill &amp; MCP.
+          terpasang. Skill sendiri dibuat di tombol Skill di bagian atas kantor.
         </p>
         <div className="grid gap-2">
           {skills.map((skill) => (
@@ -3204,8 +3527,8 @@ function EmployeeEditor({
       <Field label="Alat MCP karyawan ini">
         {mcpServers.every((server) => server.tools.length === 0) ? (
           <p className="text-[12.5px] leading-snug text-[var(--dim)]">
-            Belum ada alat MCP di kantor. Pasang server MCP dulu di tombol Harness, bagian Skill
-            &amp; MCP, lalu alatnya bisa dipilih di sini. Alat kantor bawaan — file dan terminal di
+            Belum ada alat MCP di kantor. Pasang server MCP dulu di tombol MCP di bagian atas
+            kantor, lalu alatnya bisa dipilih di sini. Alat kantor bawaan — file dan terminal di
             folder kerjanya — tetap ada, sesuai mode izin.
           </p>
         ) : (
@@ -3260,6 +3583,7 @@ function EmployeeEditor({
           </>
         )}
       </Field>
+      </div>
 
       <label htmlFor="employee-memory" className="mt-4 block text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
         Memori karyawan
@@ -3785,24 +4109,29 @@ function parseKeyValues(text: string): Record<string, string> | null {
 }
 
 /**
- * Skill & MCP, di bawah pengaturan harness. Server MCP dipasang ke
+ * Skill dan MCP, masing-masing panelnya sendiri dari tombol di atas
+ * kantor. Server MCP dipasang ke
  * kantor (stdio lokal atau HTTP), alatnya ditanyakan langsung ke
  * server itu, dan pemilik memilih karyawan mana yang boleh memakai
  * alat mana dari editor karyawan. Token, env, dan header tinggal di
  * server lokal; halaman ini hanya pernah melihat namanya.
  */
 function AbilitiesPanel({
+  section,
   employees,
   skills,
   mcpServers,
   onChanged,
   showToast,
+  onEditEmployeeSkills,
 }: {
+  section: "skill" | "mcp";
   employees: Employee[];
   skills: Skill[];
   mcpServers: McpServer[];
   onChanged: () => void;
   showToast: (message: string) => void;
+  onEditEmployeeSkills: (employee: Employee) => void;
 }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -3862,7 +4191,7 @@ function AbilitiesPanel({
       done(
         server.lastError
           ? `${server.name} tersimpan, tapi belum bisa dihubungi: ${server.lastError}`
-          : `${server.name} terpasang dengan ${server.tools.length} alat. Pilih karyawan yang boleh memakainya dari panel Tim → Edit.`,
+          : `${server.name} terpasang dengan ${server.tools.length} alat. Pilih karyawan yang boleh memakainya dari tombol Skill & alat di kartu Tim-nya.`,
       );
       showToast(server.lastError ? "Server MCP tersimpan, belum terhubung." : "Server MCP terpasang.");
     },
@@ -3891,7 +4220,7 @@ function AbilitiesPanel({
     onSuccess: ({ skill }) => {
       setSkillFormOpen(false);
       setEditingSkillId(null);
-      done(`Skill "${skill.name}" tersimpan. Pasang ke karyawan dari panel Tim → Edit.`);
+      done(`Skill "${skill.name}" tersimpan. Pasang ke karyawan dari tombol Skill & alat di kartu Tim-nya.`);
       showToast("Skill tersimpan.");
     },
     onError: failed("Skill gagal disimpan."),
@@ -3916,16 +4245,47 @@ function AbilitiesPanel({
   return (
     <div>
       {notice && (
-        <p role="status" className="mt-4 rounded-2xl bg-[#4caf7d]/14 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
+        <p role="status" className="mb-4 rounded-2xl bg-[#4caf7d]/14 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
           {notice}
         </p>
       )}
       {error && (
-        <p role="alert" className="mt-4 rounded-2xl bg-[#c2543a]/12 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
+        <p role="alert" className="mb-4 rounded-2xl bg-[#c2543a]/12 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
           {error}
         </p>
       )}
 
+      <section aria-label="Skill dan alat per karyawan" className="rounded-3xl bg-[#26313a] p-4 text-[#e6f2f4]">
+        <h3 className="text-[15px] font-bold">
+          {section === "skill" ? "Pasang skill ke karyawan" : "Pilih alat MCP per karyawan"}
+        </h3>
+        <p className="mt-1 text-[12.5px] leading-snug text-[#a9bcc2]">
+          {section === "skill"
+            ? "Skill di bawah belum otomatis dipakai siapa pun. Ketuk nama karyawan untuk langsung membuka Skill & alat miliknya."
+            : "Server MCP di bawah belum otomatis dipakai siapa pun. Ketuk nama karyawan untuk memilih alat yang boleh dia lihat."}
+        </p>
+        {employees.length === 0 ? (
+          <p className="mt-3 rounded-2xl bg-white/10 px-3.5 py-2.5 text-[13px] font-semibold">
+            Belum ada karyawan. Tambah karyawan dari tombol Tim dulu.
+          </p>
+        ) : (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {employees.map((employee) => (
+              <button
+                key={employee.id}
+                type="button"
+                aria-label={`Skill dan alat ${employee.name}`}
+                onClick={() => onEditEmployeeSkills(employee)}
+                className="rounded-full bg-[#62d7e8] px-3.5 py-2.5 text-[13px] font-bold text-[#14242c] active:scale-95"
+              >
+                {employee.name} · Skill &amp; alat
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {section === "mcp" && (
       <section aria-label="Server MCP" className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="min-w-0 flex-1 text-[16px] font-bold text-[var(--text)]">Server MCP</h3>
@@ -4116,7 +4476,9 @@ function AbilitiesPanel({
           </form>
         )}
       </section>
+      )}
 
+      {section === "skill" && (
       <section aria-label="Skill kantor" className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="min-w-0 flex-1 text-[16px] font-bold text-[var(--text)]">Skill</h3>
@@ -4138,7 +4500,7 @@ function AbilitiesPanel({
         <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
           Skill adalah paket instruksi dan alat yang diizinkan, seperti peralatan di meja karyawan.
           Empat skill contoh generik sudah tersedia; skill sendiri kamu yang menulis instruksinya.
-          Pasang atau lepas per karyawan dari panel Tim → Edit.
+          Pasang atau lepas per karyawan dari tombol di atas atau Skill & alat di kartu Tim.
         </p>
 
         <div className="mt-3 grid gap-2.5">
@@ -4305,6 +4667,7 @@ function AbilitiesPanel({
           </form>
         )}
       </section>
+      )}
     </div>
   );
 }
