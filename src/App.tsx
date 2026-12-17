@@ -18,6 +18,7 @@ import {
   api,
   brainLabel,
   type Approval,
+  type BrainConnection,
   type BrainId,
   type CapabilityOverride,
   type ChatData,
@@ -326,6 +327,76 @@ function WorkingBar() {
   return (
     <span className="block h-1.5 overflow-hidden rounded-full bg-black/10" aria-hidden="true">
       <span className="lab-scan block h-full w-[30%] rounded-full bg-[var(--ink)]" />
+    </span>
+  );
+}
+
+/**
+ * One connection language for the sidebar, top bar, Harness menu,
+ * team cards, and chat. Colour never carries it alone: every state
+ * also says Terhubung, Belum dites, Belum diatur, or Gagal in text.
+ * The server derives the state from the exact saved configuration
+ * and its last recorded test or real call.
+ */
+const CONNECTION_PILL: Record<BrainConnection["state"], string> = {
+  terhubung: "ui-pill-teal",
+  "belum-dites": "ui-pill-blue",
+  "belum-diatur": "ui-pill-soft",
+  gagal: "ui-pill-wood",
+};
+
+function connectionDotClass(connection: BrainConnection): string {
+  return connection.state === "terhubung"
+    ? "bg-[var(--office-teal)]"
+    : connection.state === "belum-dites"
+      ? "bg-[var(--office-blue)]"
+      : connection.state === "gagal"
+        ? "bg-[var(--office-wood)]"
+        : "bg-[var(--surface)] ring-2 ring-[var(--gray-mid)]";
+}
+
+function HarnessConnectionPill({ connection }: { connection: BrainConnection }) {
+  return (
+    <span className={`ui-pill shrink-0 ${CONNECTION_PILL[connection.state]}`}>
+      <span className={`h-2 w-2 shrink-0 rounded-full ${connectionDotClass(connection)}`} aria-hidden="true" />
+      {connection.label}
+    </span>
+  );
+}
+
+function connectedBrainCount(provider: HarnessStatus): number {
+  return Object.values(provider.brains).filter(
+    (brain) => brain.connection.state === "terhubung",
+  ).length;
+}
+
+/** The brain an employee really uses, including whether it follows main. */
+function employeeHarness(provider: HarnessStatus, employee: Employee) {
+  const id = employee.harnessId ?? provider.mainHarness;
+  return {
+    id,
+    status: provider.brains[id],
+    followsMain: employee.harnessId === null,
+  };
+}
+
+function EmployeeHarnessLine({
+  provider,
+  employee,
+  className = "",
+}: {
+  provider: HarnessStatus;
+  employee: Employee;
+  className?: string;
+}) {
+  const harness = employeeHarness(provider, employee);
+  return (
+    <span className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 ${className}`}>
+      <span className="ui-wrap-text">
+        Otak {harness.status.label}
+        {harness.followsMain ? " · utama" : ""}
+      </span>
+      <HarnessConnectionPill connection={harness.status.connection} />
     </span>
   );
 }
@@ -709,6 +780,25 @@ export function App() {
     label: "OpenAI",
     model: "",
     configured: false,
+    connection: {
+      state: "belum-diatur",
+      label: "Belum diatur",
+      detail: "Pengaturan harness belum dibaca.",
+      checkedAt: null,
+      source: null,
+    },
+    brains: Object.fromEntries(BRAIN_OPTIONS.map((brain) => [brain.id, {
+      id: brain.id,
+      label: brain.label,
+      configured: false,
+      connection: {
+        state: "belum-diatur",
+        label: "Belum diatur",
+        detail: "Pengaturan harness belum dibaca.",
+        checkedAt: null,
+        source: null,
+      },
+    }])) as HarnessStatus["brains"],
     permissionMode: "tanya-semua",
   };
   const npcs = useMemo(
@@ -1208,6 +1298,7 @@ export function App() {
     npcs,
     chat,
     activities: snap?.activities ?? {},
+    provider,
     skills,
     mcpServers,
     playerName: profile.displayName,
@@ -1278,7 +1369,9 @@ export function App() {
         : id === "delegasi"
           ? activeDelegations.length
           : 0;
-  const navWarning = (id: NavId): boolean => id === "harness" && !provider.configured;
+  const navWarning = (id: NavId): boolean =>
+    id === "harness" &&
+    (provider.connection.state === "belum-diatur" || provider.connection.state === "gagal");
   /**
    * Every panel opens from here, and only one is ever open. The entry
    * of the panel that is already open closes it again, and Kantor
@@ -1381,7 +1474,7 @@ export function App() {
         <span className="relative shrink-0">
           <Icon d={item.icon} size={19} />
         </span>
-        <span className="relative min-w-0 flex-1 truncate text-[14.5px] font-bold leading-none lg:text-[15px]">
+        <span className="ui-wrap-text relative flex-1 text-[14.5px] font-bold lg:text-[15px]">
           {item.label}
         </span>
         {navBadgePill(id, "relative shrink-0")}
@@ -1434,14 +1527,19 @@ export function App() {
       >
         {active && <span className="motion-indicator absolute inset-0 rounded-full bg-[var(--ink)]" aria-hidden="true" />}
         <span className="relative"><Icon d={item.icon} size={21} /></span>
-        <span className="relative text-[10.5px] font-extrabold leading-none">{item.label}</span>
+        <span className="ui-wrap-text relative text-center text-[10.5px] font-extrabold">{item.label}</span>
         {navBadgePill(id, "absolute left-[calc(50%+7px)] top-1.5")}
       </button>
     );
   };
   const menuNeedsAttention =
-    !provider.configured || activeDelegations.length > 0;
+    provider.connection.state === "belum-diatur" ||
+    provider.connection.state === "gagal" ||
+    activeDelegations.length > 0;
   const shownDialogue = dialoguePresence.value;
+  const shownDialogueEmployee = shownDialogue
+    ? employees.find((employee) => employee.id === shownDialogue.npc.id)
+    : undefined;
   const shownSession = sessionPresence.value;
   const shownZone = roomPresence.value;
   const shownInterior = interiorPresence.value;
@@ -1487,23 +1585,25 @@ export function App() {
             </button>
           </div>
         ) : (
-          <div className="flex shrink-0 items-center gap-2 px-1 pb-4 pt-2 lg:gap-3 lg:px-2">
-            <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[16px] bg-[var(--ink)] text-white">
-              <Icon d={ICONS.kantor} size={21} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[18px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] lg:text-[20px]">mexoffice</span>
-              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]">{profile.officeName} · v0.3.11</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => changeSidebar("lipat")}
-              aria-label="Lipat sidebar jadi rel ikon"
-              title="Lipat sidebar jadi rel ikon"
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#555555] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)] active:scale-90"
-            >
-              <Icon d={ICONS.panelKiri} size={17} />
-            </button>
+          <div className="shrink-0 px-1 pb-4 pt-2 lg:px-2">
+            <div className="flex items-center gap-2 lg:gap-3">
+              <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[16px] bg-[var(--ink)] text-white">
+                <Icon d={ICONS.kantor} size={21} />
+              </span>
+              <span className="ui-wrap-text flex-1 text-[18px] font-extrabold tracking-[-0.045em] text-[var(--ink)] lg:text-[20px]">mexoffice</span>
+              <button
+                type="button"
+                onClick={() => changeSidebar("lipat")}
+                aria-label="Lipat sidebar jadi rel ikon"
+                title="Lipat sidebar jadi rel ikon"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-[#555555] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)] active:scale-90"
+              >
+                <Icon d={ICONS.panelKiri} size={17} />
+              </button>
+            </div>
+            <p className="ui-wrap-text mt-2 px-1 text-[11.5px] font-semibold text-[var(--dim)]">
+              {profile.officeName} · v0.3.12
+            </p>
           </div>
         )}
         <nav
@@ -1541,8 +1641,8 @@ export function App() {
                     >
                       <span className="mt-0.5 shrink-0 text-[var(--office-teal)]"><Icon d={item.icon} size={15} /></span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-bold leading-tight text-[var(--text)]">{item.label}</span>
-                        <span className="mt-0.5 block truncate text-[11px] font-semibold leading-tight text-[var(--dim)]">{item.detail} · {taskTime(item.at)}</span>
+                        <span className="ui-one-line text-[12.5px] font-bold text-[var(--text)]" title={item.label}>{item.label}</span>
+                        <span className="ui-wrap-text mt-0.5 block text-[11px] font-semibold text-[var(--dim)]">{item.detail} · {taskTime(item.at)}</span>
                       </span>
                     </button>
                   ))}
@@ -1557,26 +1657,18 @@ export function App() {
         </nav>
         {sidebarMode === "rel" ? (
           <div className="mt-3 flex shrink-0 flex-col items-center gap-2 pb-1">
-            <p
-              role="status"
-              title={
-                pendingNpc
-                  ? `${pendingNpc.name} lagi mengetik`
-                  : runningTasks.length > 0
-                    ? `${runningTasks.length} tugas lagi jalan`
-                    : provider.configured
-                      ? provider.label
-                      : "Harness belum diatur"
-              }
-              className="grid h-6 w-6 place-items-center"
+            <button
+              type="button"
+              onClick={() => goNav("harness")}
+              aria-label={`Harness utama ${provider.label}: ${provider.connection.label}. ${connectedBrainCount(provider)} dari ${BRAIN_OPTIONS.length} harness terhubung. Buka Harness`}
+              title={`${provider.label} · ${provider.connection.label} · ${connectedBrainCount(provider)}/${BRAIN_OPTIONS.length} terhubung${pendingNpc ? ` · ${pendingNpc.name} lagi mengetik` : runningTasks.length > 0 ? ` · ${runningTasks.length} tugas lagi jalan` : ""}`}
+              className="grid h-11 w-11 place-items-center rounded-full hover:bg-[var(--surface-soft)] active:scale-90"
             >
               <span
-                className={`h-2.5 w-2.5 rounded-full ${
-                  provider.configured ? "bg-[var(--office-teal)]" : "bg-[var(--office-wood)]"
-                } ${pendingNpc || runningTasks.length > 0 ? "status-pulse" : ""}`}
+                className={`h-2.5 w-2.5 rounded-full ${connectionDotClass(provider.connection)} ${pendingNpc || runningTasks.length > 0 ? "status-pulse" : ""}`}
                 aria-hidden="true"
               />
-            </p>
+            </button>
             <button
               type="button"
               onClick={() => goNav("pengaturan")}
@@ -1608,26 +1700,30 @@ export function App() {
           </div>
         ) : (
         <section aria-label="Status kantor dan profil pemilik" className="mt-3 shrink-0 border-t border-[var(--border)] pt-3">
-          <div className="flex min-w-0 items-center gap-2 px-2" role="status">
-            <span
-              key={provider.configured ? "siap" : "belum"}
-              className={`motion-pop h-2.5 w-2.5 shrink-0 rounded-full ${provider.configured ? "bg-[var(--office-teal)]" : "bg-[var(--office-wood)]"} ${pendingNpc || runningTasks.length > 0 ? "status-pulse" : ""}`}
-              aria-hidden="true"
-            />
-            <span className="min-w-0 flex-1 truncate text-[12px] font-bold text-[var(--gray-strong)]">
+          <button
+            type="button"
+            onClick={() => {
+              if (panel !== "harness") goNav("harness");
+            }}
+            aria-label={`Harness utama ${provider.label}: ${provider.connection.label}. ${connectedBrainCount(provider)} dari ${BRAIN_OPTIONS.length} harness terhubung. Buka Harness`}
+            className="w-full min-w-0 rounded-[12px] px-2 py-2 text-left hover:bg-[var(--surface-soft)] active:scale-[0.99]"
+          >
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="ui-wrap-text text-[12.5px] font-extrabold text-[var(--gray-strong)]">
+                {provider.label} · utama
+              </span>
+              <HarnessConnectionPill connection={provider.connection} />
+            </span>
+            <span className="ui-wrap-text mt-1 block text-[11.5px] font-semibold text-[var(--dim)]">
+              {connectedBrainCount(provider)} dari {BRAIN_OPTIONS.length} harness terhubung
               {pendingNpc
-                ? `${pendingNpc.name} lagi mengetik`
+                ? ` · ${pendingNpc.name} lagi mengetik`
                 : runningTasks.length > 0
-                  ? `${runningTasks.length} tugas lagi jalan`
-                  : provider.configured
-                    ? `${provider.label}${provider.model ? ` · ${provider.model}` : ""}`
-                    : "Harness belum diatur"}
+                  ? ` · ${runningTasks.length} tugas lagi jalan`
+                  : ""}
             </span>
-            <span className={`ui-pill shrink-0 ${provider.configured ? "ui-pill-teal" : "ui-pill-wood"}`}>
-              {provider.configured ? "Siap" : "Atur dulu"}
-            </span>
-          </div>
-          <div className="mt-2 flex items-center gap-1.5">
+          </button>
+          <div className="mt-1">
             <button
               type="button"
               onClick={() => {
@@ -1636,35 +1732,38 @@ export function App() {
               }}
               aria-label={`Profil pemilik ${profile.displayName}, buka Pengaturan`}
               aria-current={activeNav === "pengaturan" ? "page" : undefined}
-              className={`flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-[14px] px-2.5 py-2 text-left active:scale-[0.99] ${activeNav === "pengaturan" ? "bg-[var(--ink)] text-white" : "hover:bg-[var(--surface-soft)]"}`}
+              className={`flex min-h-14 w-full min-w-0 items-center gap-3 rounded-[14px] px-2.5 py-2 text-left active:scale-[0.99] ${activeNav === "pengaturan" ? "bg-[var(--ink)] text-white" : "hover:bg-[var(--surface-soft)]"}`}
             >
               <Avatar look={profile} bg={avatarBg("player")} className="h-11 w-10 shrink-0 rounded-[12px]" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13.5px] font-extrabold leading-tight">{profile.displayName}</span>
-                <span className={`mt-0.5 block truncate text-[11.5px] font-semibold leading-tight ${activeNav === "pengaturan" ? "text-[var(--hud-dim)]" : "text-[var(--dim)]"}`}>
+                <span className="ui-wrap-text block text-[13.5px] font-extrabold">{profile.displayName}</span>
+                <span className={`ui-wrap-text mt-0.5 block text-[11.5px] font-semibold ${activeNav === "pengaturan" ? "text-[var(--hud-dim)]" : "text-[var(--dim)]"}`}>
                   Pemilik kantor
                 </span>
               </span>
-              <Icon d={ICONS.provider} size={16} />
+              <span className="shrink-0"><Icon d={ICONS.provider} size={16} /></span>
             </button>
-            <button
-              type="button"
-              onClick={enterCleanView}
-              aria-label="Lihat kantor bersih"
-              title="Lihat kantor bersih (H)"
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--chip)] text-[var(--ink)] active:scale-90"
-            >
-              <Icon d={ICONS.mataTutup} size={16} />
-            </button>
-            <button
-              type="button"
-              onClick={() => changeSidebar("sembunyikan")}
-              aria-label="Sembunyikan sidebar"
-              title="Sembunyikan sidebar"
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-[var(--gray-strong)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)] active:scale-90"
-            >
-              <Icon d={ICONS.lipatKiri} size={16} />
-            </button>
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={enterCleanView}
+                aria-label="Lihat kantor bersih"
+                title="Lihat kantor bersih (H)"
+                className="flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--chip)] px-3 py-2 text-[12px] font-extrabold text-[var(--ink)] active:scale-[0.98]"
+              >
+                <Icon d={ICONS.mataTutup} size={16} />
+                <span className="ui-wrap-text">Bersih</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => changeSidebar("sembunyikan")}
+                aria-label="Sembunyikan sidebar"
+                title="Sembunyikan sidebar"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-[var(--gray-strong)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)] active:scale-90"
+              >
+                <Icon d={ICONS.lipatKiri} size={16} />
+              </button>
+            </div>
           </div>
         </section>
         )}
@@ -1702,22 +1801,31 @@ export function App() {
             </button>
           ) : null}
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <p className="truncate text-[17px] font-extrabold leading-none tracking-[-0.04em] text-[var(--ink)] sm:text-[18px]">{profile.officeName}</p>
-            <p className="hidden min-w-0 items-center gap-1.5 text-[11.5px] font-semibold leading-none text-[var(--dim)] min-[520px]:flex">
+            <p className="ui-one-line min-w-0 flex-1 text-[17px] font-extrabold tracking-[-0.04em] text-[var(--ink)] min-[520px]:flex-[0_1_auto] sm:text-[18px]" title={profile.officeName}>{profile.officeName}</p>
+            <button
+              type="button"
+              onClick={() => {
+                if (panel !== "harness") goNav("harness");
+              }}
+              aria-label={`Harness utama ${provider.label}: ${provider.connection.label}. ${connectedBrainCount(provider)} dari ${BRAIN_OPTIONS.length} harness terhubung. Buka Harness`}
+              title={`${provider.label} · ${provider.connection.label} · ${connectedBrainCount(provider)}/${BRAIN_OPTIONS.length} terhubung`}
+              className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-semibold text-[var(--dim)] hover:bg-[var(--surface-soft)] active:scale-[0.98] min-[520px]:min-h-9 min-[520px]:min-w-0 min-[520px]:shrink"
+            >
               <span
-                key={provider.configured ? "siap" : "belum"}
-                className={`motion-pop h-2 w-2 shrink-0 rounded-full ${provider.configured ? "bg-[var(--office-teal)]" : "bg-[var(--office-wood)]"}`}
+                key={provider.connection.state}
+                className={`motion-pop h-2 w-2 shrink-0 rounded-full ${connectionDotClass(provider.connection)}`}
                 aria-hidden="true"
               />
-              <span className="truncate">
-                {provider.configured ? `Harness ${provider.label}` : "Harness belum diatur"}
+              <span className="shrink-0 leading-[1.35] min-[520px]:hidden">{provider.connection.label}</span>
+              <span className="ui-one-line hidden min-[520px]:block">
+                {provider.label} · {provider.connection.label} · {connectedBrainCount(provider)}/{BRAIN_OPTIONS.length}
               </span>
               <span className="hidden shrink-0 lg:inline">· Visual {VISUAL_LABEL[visualQuality]}</span>
-            </p>
+            </button>
           </div>
-          <p className="hidden min-w-0 items-center gap-1.5 rounded-full bg-[var(--surface-soft)] px-3 py-1.5 text-[11.5px] font-bold leading-none text-[var(--dim)] xl:flex">
+          <p className="hidden min-w-0 items-center gap-1.5 rounded-full bg-[var(--surface-soft)] px-3 py-1.5 text-[11.5px] font-bold text-[var(--dim)] xl:flex">
             <span className="shrink-0 text-[var(--ink)]"><Icon d={ICONS.pin} size={13} /></span>
-            <span className="max-w-[180px] truncate text-[var(--ink)]">{snap?.room ?? "Atrium"}</span>
+            <span className="ui-one-line max-w-[180px] text-[var(--ink)]" title={snap?.room ?? "Atrium"}>{snap?.room ?? "Atrium"}</span>
             <span className="shrink-0">· {npcs.length + 1} orang di kantor</span>
           </p>
           {!uiHidden && (
@@ -1739,11 +1847,11 @@ export function App() {
             aria-label={`Jam kantor ${clock}, ${dayPhaseLabel(shownHour).toLowerCase()}`}
             className="flex h-9 shrink-0 items-center gap-2 rounded-full bg-[var(--ink)] px-3.5 text-white active:scale-[0.98]"
           >
-            <span className="font-game text-[13.5px] font-extrabold leading-none text-white">{clock}</span>
-            <span className="text-[10.5px] font-semibold leading-none text-[#bdbdbd]">
+            <span className="font-game text-[13.5px] font-extrabold leading-[1.35] text-white">{clock}</span>
+            <span className="text-[10.5px] font-semibold leading-[1.35] text-[#bdbdbd]">
               <span className="hidden sm:inline">{day} · </span>
-              {dayPhaseLabel(shownHour)}
-              {forcedHour !== null && <span className="font-extrabold text-white"> · debug</span>}
+              <span className="hidden min-[520px]:inline">{dayPhaseLabel(shownHour)}</span>
+              {forcedHour !== null && <span className="font-extrabold text-white"><span className="hidden min-[520px]:inline"> · </span>debug</span>}
             </span>
           </button>
         </header>
@@ -1785,8 +1893,8 @@ export function App() {
             </p>
             <ul className="mt-4 grid gap-2 rounded-[20px] bg-white/10 p-3.5 text-[13px] font-bold leading-snug">
               <li className="flex gap-2">
-                <span aria-hidden="true">{provider.configured ? "✓" : "1."}</span>
-                <span>{provider.configured ? `${provider.label} jadi harness utama` : "Pilih harness utama: API, CLI lokal, atau harness eksternal"}</span>
+                <span aria-hidden="true">{provider.connection.state === "terhubung" ? "✓" : "1."}</span>
+                <span>{provider.configured ? `${provider.label} jadi harness utama · ${provider.connection.label}` : "Pilih harness utama: API, CLI lokal, atau harness eksternal"}</span>
               </li>
               <li className="flex gap-2">
                 <span aria-hidden="true">{employees.length ? "✓" : "2."}</span>
@@ -1922,7 +2030,7 @@ export function App() {
           <button
             type="button"
             onClick={() => { setHintSeen(true); gameRef.current?.interact(); }}
-            className={`${nearbyPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-button-black ui-shadow-card absolute bottom-[68px] left-1/2 z-20 min-h-12 -translate-x-1/2 whitespace-nowrap rounded-full px-5 py-3 text-[15px] font-extrabold active:scale-95`}
+            className={`${nearbyPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-button-black ui-shadow-card ui-wrap-text absolute bottom-[68px] left-1/2 z-20 min-h-12 w-max max-w-[calc(100%-24px)] -translate-x-1/2 rounded-full px-5 py-3 text-center text-[15px] font-extrabold active:scale-95`}
           >
             {nearbyPresence.value.label}
           </button>
@@ -1959,17 +2067,23 @@ export function App() {
             <div className="flex items-center gap-3">
               <Avatar look={shownDialogue.npc.look} bg={avatarBg(shownDialogue.npc.id)} className="h-16 w-14 shrink-0 rounded-[20px]" />
               <div className="min-w-0 flex-1">
-                <p className="text-[17px] font-extrabold leading-tight tracking-[-0.025em]">
-                  {shownDialogue.npc.name}
-                  <span className="ui-pill ui-pill-black ml-2 align-middle">{shownDialogue.npc.role}</span>
+                <p className="ui-wrap-text text-[17px] font-extrabold tracking-[-0.025em]">
+                  {shownDialogue.npc.name}{" "}
+                  <span className="ui-pill ui-pill-black align-middle">{shownDialogue.npc.role}</span>
                 </p>
-                <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12.5px] font-semibold text-[var(--dim)]">
-                  <span className={`h-2 w-2 shrink-0 rounded-full bg-[var(--ink)] ${isChatPending(shownDialogue.npc.id) ? "status-pulse" : ""}`} />
-                  <span key={isChatPending(shownDialogue.npc.id) ? "ngetik" : (chat.statuses[shownDialogue.npc.id]?.label ?? snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)} className="motion-fade-in truncate">
+                <p className="mt-0.5 flex min-w-0 items-start gap-1.5 text-[12.5px] font-semibold text-[var(--dim)]">
+                  <span key={isChatPending(shownDialogue.npc.id) ? "ngetik" : (chat.statuses[shownDialogue.npc.id]?.label ?? snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)} className="ui-wrap-text motion-fade-in">
                     {isChatPending(shownDialogue.npc.id) ? "lagi ngetik atau antre" : (chat.statuses[shownDialogue.npc.id]?.label ?? snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)}
                   </span>
-                  {isChatPending(shownDialogue.npc.id) && <TypingDots className="text-[var(--dim)]" />}
+                  {isChatPending(shownDialogue.npc.id) && <TypingDots className="shrink-0 text-[var(--dim)]" />}
                 </p>
+                {shownDialogueEmployee && (
+                  <EmployeeHarnessLine
+                    provider={provider}
+                    employee={shownDialogueEmployee}
+                    className="mt-1 text-[11.5px] font-bold text-[var(--gray-strong)]"
+                  />
+                )}
               </div>
               <button
                 type="button"
@@ -2295,23 +2409,23 @@ export function App() {
               <li key={npc.id} className="motion-card ui-card flex gap-4 p-4 sm:p-5">
                 <Avatar look={npc.look} bg={avatarBg(npc.id)} className="h-28 w-24 shrink-0 rounded-[24px]" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[18px] font-extrabold leading-tight tracking-[-0.025em] text-[var(--text)]">{npc.name}</p>
+                  <p className="ui-wrap-text text-[18px] font-extrabold tracking-[-0.025em] text-[var(--text)]">{npc.name}</p>
                   <p className="mt-1.5"><span className="ui-pill ui-pill-black">{npc.role}</span></p>
-                  <p className="mt-1 flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text)]">
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${runningTasks.some((t) => t.npcId === npc.id) ? "status-pulse bg-[var(--ink)]" : "bg-[var(--gray-mid)]"}`} />
-                    <span key={snap?.activities[npc.id] ?? npc.homeActivity} className="motion-fade-in">
+                  <p className="mt-1 flex min-w-0 items-start gap-1.5 text-[13px] font-semibold text-[var(--text)]">
+                    <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${runningTasks.some((t) => t.npcId === npc.id) ? "status-pulse bg-[var(--ink)]" : "bg-[var(--gray-mid)]"}`} />
+                    <span key={snap?.activities[npc.id] ?? npc.homeActivity} className="ui-wrap-text motion-fade-in">
                       {snap?.activities[npc.id] ?? npc.homeActivity}
                     </span>
                   </p>
-                  <p className="mt-1 text-[12px] font-bold text-[var(--dim)]">
-                    Otak: {npc.harnessLabel}{employee.harnessId ? "" : " (utama)"}
-                    {employee.memory.trim() ? " · punya memori" : ""}
-                  </p>
+                  <div className="mt-1.5 text-[12px] font-bold text-[var(--dim)]">
+                    <EmployeeHarnessLine provider={provider} employee={employee} />
+                    {employee.memory.trim() && <p className="mt-1">Punya memori tersimpan</p>}
+                  </div>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <ChatStatusLabel status={displayChatStatus(chat, npc.id, snap?.activities[npc.id])} />
                     <CapabilityBadges capabilities={chat.capabilities[npc.id]} />
                   </div>
-                  <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-[13px] leading-snug text-[var(--dim)]">{npc.jobdesk}</p>
+                  <p className="mt-1 line-clamp-4 whitespace-pre-wrap break-words text-[13px] leading-[1.45] text-[var(--dim)]" title={npc.jobdesk}>{npc.jobdesk}</p>
                   {(() => {
                     const ownSkills = skills.filter((skill) => employee.skillIds.includes(skill.id));
                     const ownTools = effectiveMcpTools(employee, skills, mcpServers);
@@ -2444,6 +2558,7 @@ export function App() {
         <Sheet panelId="tugas" title="Tugas tim" onClose={closePanel}>
           <TasksBoard
             employees={npcs}
+            employeeRecords={employees}
             provider={provider}
             tasks={tasks}
             selectedId={taskFor}
@@ -2468,6 +2583,7 @@ export function App() {
           <TasksBoard
             mode="delegasi"
             employees={npcs}
+            employeeRecords={employees}
             provider={provider}
             tasks={tasks}
             selectedId={taskFor}
@@ -2529,7 +2645,7 @@ export function App() {
           <EmployeeEditor
             key={`${editingEmployee?.id ?? "karyawan-baru"}-${employeeEditorFocus ?? "edit"}`}
             initial={editingEmployee}
-            mainLabel={provider.label}
+            provider={provider}
             skills={skills}
             mcpServers={mcpServers}
             capabilities={editingEmployee ? chat.capabilities[editingEmployee.id] : undefined}
@@ -2620,7 +2736,7 @@ export function App() {
                 <section aria-label="Ringkasan kantor" className="ui-card mb-4 p-5">
                   <h3 className="text-[20px] font-extrabold tracking-[-0.03em]">{profile.officeName}</h3>
                   <p className="mt-1 text-[13px] font-semibold leading-snug text-[var(--dim)]">
-                    {employees.length} karyawan · Visual {VISUAL_LABEL[visualQuality]} · {provider.configured ? `Harness ${provider.label}` : "Harness belum diatur"}
+                    {employees.length} karyawan · Visual {VISUAL_LABEL[visualQuality]} · {provider.label} utama · {provider.connection.label} · {connectedBrainCount(provider)} dari {BRAIN_OPTIONS.length} harness terhubung
                   </p>
                   <div className="mt-4 flex flex-wrap gap-2">
                     <button type="button" onClick={() => setPanel("harness")} className="ui-button-outline min-h-11 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-95">
@@ -2723,6 +2839,20 @@ export function App() {
                   <Icon d={ICONS.tutup} size={15} />
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => goNav("harness")}
+                aria-label={`Harness utama ${provider.label}: ${provider.connection.label}. ${connectedBrainCount(provider)} dari ${BRAIN_OPTIONS.length} harness terhubung. Buka Harness`}
+                className="mb-2 w-full min-w-0 rounded-[14px] bg-[var(--surface-soft)] px-3.5 py-3 text-left active:scale-[0.99]"
+              >
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="ui-wrap-text text-[13px] font-extrabold">{provider.label} · utama</span>
+                  <HarnessConnectionPill connection={provider.connection} />
+                </span>
+                <span className="ui-wrap-text mt-1 block text-[11.5px] font-semibold text-[var(--dim)]">
+                  {connectedBrainCount(provider)} dari {BRAIN_OPTIONS.length} harness terhubung
+                </span>
+              </button>
               <div className="motion-stagger grid grid-cols-2 gap-2">
                 {MOBILE_MENU_ITEMS.map((id) => {
                   const item = NAV_ITEMS[id];
@@ -2745,7 +2875,7 @@ export function App() {
                       <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${active ? "bg-white text-[var(--ink)]" : "bg-white text-[var(--ink)]"}`}>
                         <Icon d={item.icon} size={18} />
                       </span>
-                      <span className="min-w-0 flex-1 text-[14px] font-extrabold leading-tight">{item.label}</span>
+                      <span className="ui-wrap-text flex-1 text-[14px] font-extrabold">{item.label}</span>
                       {navBadgePill(id, "shrink-0")}
                     </button>
                   );
@@ -2792,7 +2922,7 @@ export function App() {
               <span className="motion-indicator absolute inset-0 rounded-full bg-[var(--ink)]" aria-hidden="true" />
             )}
             <span className="relative"><Icon d={ICONS.menu} size={21} /></span>
-            <span className="relative text-[10.5px] font-extrabold leading-none">Lainnya</span>
+            <span className="ui-wrap-text relative text-center text-[10.5px] font-extrabold">Lainnya</span>
             {menuNeedsAttention && (
               <span className="absolute left-[calc(50%+9px)] top-1.5 h-2.5 w-2.5 rounded-full bg-white ring-2 ring-[var(--ink)]" aria-hidden="true" />
             )}
@@ -2807,7 +2937,7 @@ export function App() {
 
 
 type DisplayChatStatus = {
-  state: "online" | "sibuk" | "istirahat" | "tidak-tersambung";
+  state: "online" | "belum-dites" | "sibuk" | "istirahat" | "tidak-tersambung";
   label: string;
 };
 
@@ -2834,20 +2964,22 @@ function displayChatStatus(
 
 function ChatStatusLabel({ status, compact = false }: { status: DisplayChatStatus; compact?: boolean }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-bold text-[var(--dim)]">
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-[11.5px] font-bold text-[var(--dim)]">
       <span
         className={`h-2 w-2 shrink-0 rounded-full ${
           status.state === "online"
             ? "bg-[var(--office-teal)]"
-            : status.state === "sibuk"
-              ? "status-pulse bg-[var(--office-blue)]"
-              : status.state === "istirahat"
+            : status.state === "belum-dites"
+              ? "bg-[var(--office-blue)]"
+              : status.state === "sibuk"
+                ? "status-pulse bg-[var(--office-blue)]"
+                : status.state === "istirahat"
                 ? "bg-[var(--office-wood)]"
                 : "bg-white ring-2 ring-[var(--gray-mid)]"
         }`}
         aria-hidden="true"
       />
-      <span className={compact ? "truncate" : ""}>{status.label}</span>
+      <span className={compact ? "ui-one-line" : "ui-wrap-text"} title={compact ? status.label : undefined}>{status.label}</span>
     </span>
   );
 }
@@ -3094,9 +3226,9 @@ function ChatGroupEditor({
                   className="h-5 w-5 shrink-0 accent-black"
                 />
                 {npc && <Avatar look={npc.look} bg={avatarBg(npc.id)} className="h-12 w-10 shrink-0 rounded-[16px]" />}
-                <span className="min-w-0">
-                  <span className="block truncate text-[14px] font-extrabold">{employee.name}</span>
-                  <span className="block truncate text-[11.5px] font-semibold text-[var(--dim)]">{employee.role || "Karyawan"}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="ui-wrap-text block text-[14px] font-extrabold">{employee.name}</span>
+                  <span className="ui-wrap-text block text-[11.5px] font-semibold text-[var(--dim)]">{employee.role || "Karyawan"}</span>
                 </span>
               </label>
             );
@@ -3213,6 +3345,7 @@ function useChatWorkspace({
   npcs,
   chat,
   activities,
+  provider,
   skills,
   mcpServers,
   playerName,
@@ -3228,6 +3361,7 @@ function useChatWorkspace({
   npcs: NpcDef[];
   chat: ChatData;
   activities: Record<string, string>;
+  provider: HarnessStatus;
   skills: Skill[];
   mcpServers: McpServer[];
   playerName: string;
@@ -3316,6 +3450,9 @@ function useChatWorkspace({
       conversation.group?.roomName ?? "",
       ...conversation.memberIds.map((id) => employeeName(id)),
       conversationStatus(conversation),
+      conversation.employee
+        ? `${employeeHarness(provider, conversation.employee).status.label} ${employeeHarness(provider, conversation.employee).status.connection.label}`
+        : "",
       conversationPreview(conversation),
     ].join(" "),
   }));
@@ -3571,17 +3708,24 @@ function useChatWorkspace({
           )}
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-[14.5px] font-extrabold">{conversation.title}</span>
+              <span className="ui-wrap-text flex-1 text-[14.5px] font-extrabold">{conversation.title}</span>
               {unread > 0 && (
                 <span className={`grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-extrabold ${selected ? "bg-white text-[var(--ink)]" : "bg-[var(--ink)] text-white"}`}>
                   {unread}
                 </span>
               )}
             </span>
-            <span className={`mt-0.5 block min-w-0 truncate text-[11.5px] font-semibold ${selected ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>
+            <span className={`ui-one-line mt-0.5 text-[11.5px] font-semibold ${selected ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`} title={conversationStatus(conversation)}>
               {conversationStatus(conversation)}
             </span>
-            <span className={`ui-chat-preview mt-0.5 text-[12px] font-semibold ${selected ? "text-white" : "text-[var(--gray-strong)]"}`}>
+            {conversation.employee && (
+              <EmployeeHarnessLine
+                provider={provider}
+                employee={conversation.employee}
+                className={`mt-1 text-[11.5px] font-bold ${selected ? "text-white" : "text-[var(--gray-strong)]"}`}
+              />
+            )}
+            <span className={`ui-chat-preview mt-0.5 text-[12px] font-semibold ${selected ? "text-white" : "text-[var(--gray-strong)]"}`} title={conversationPreview(conversation)}>
               {conversationPreview(conversation)}
             </span>
           </span>
@@ -3643,7 +3787,7 @@ function useChatWorkspace({
               Grup baru
             </button>
           </div>
-          <h2 className="mt-4 px-1 text-[22px] font-extrabold leading-none tracking-[-0.035em]">Percakapan</h2>
+          <h2 className="ui-wrap-text mt-4 px-1 text-[22px] font-extrabold tracking-[-0.035em]">Percakapan</h2>
           <p className="mt-1.5 px-1 text-[11.5px] font-semibold text-[var(--dim)]" role="status">
             {chat.queue.length ? `${chat.queue.length} jawaban jalan atau antre` : "Riwayat tersimpan lokal"}
           </p>
@@ -3804,7 +3948,7 @@ function useChatWorkspace({
           )}
           <div className="min-w-0 flex-1">
             <p className="text-[12px] font-extrabold text-[var(--dim)]">Profil karyawan</p>
-            <h3 className="mt-1 break-words text-[28px] font-extrabold leading-none tracking-[-0.04em]">{profileEmployee.name}</h3>
+            <h3 className="ui-wrap-text mt-1 text-[28px] font-extrabold tracking-[-0.04em]">{profileEmployee.name}</h3>
             <p className="mt-2"><span className="ui-pill ui-pill-black">{profileEmployee.role}</span></p>
             <p className="mt-3">
               <ChatStatusLabel status={displayChatStatus(chat, profileEmployee.id, activities[profileEmployee.id])} />
@@ -3825,11 +3969,17 @@ function useChatWorkspace({
           </section>
           <section className="py-5" aria-label="Otak dan kemampuan model">
             <h4 className="text-[14px] font-extrabold">Otak dan model</h4>
-            <p className="mt-2 text-[14px] font-semibold leading-relaxed text-[var(--gray-strong)]">
-              {profileCapabilities
-                ? `${profileCapabilities.brainLabel}${profileCapabilities.model ? ` · ${profileCapabilities.model}` : ""}`
-                : activeNpc?.harnessLabel ?? "Harness kantor"}
-              {profileEmployee.harnessId ? "" : " · mengikuti harness utama kantor"}
+            <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-[14px] font-semibold text-[var(--gray-strong)]">
+              <span className="ui-wrap-text">
+                {profileCapabilities
+                  ? `${profileCapabilities.brainLabel}${profileCapabilities.model ? ` · ${profileCapabilities.model}` : ""}`
+                  : activeNpc?.harnessLabel ?? "Harness kantor"}
+                {profileEmployee.harnessId ? "" : " · mengikuti harness utama kantor"}
+              </span>
+              <HarnessConnectionPill connection={employeeHarness(provider, profileEmployee).status.connection} />
+            </div>
+            <p className="ui-wrap-text mt-1.5 text-[12.5px] font-semibold text-[var(--dim)]">
+              {employeeHarness(provider, profileEmployee).status.connection.detail}
             </p>
             {profileCapabilities?.note && (
               <p className="mt-1 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">{profileCapabilities.note}</p>
@@ -3923,23 +4073,28 @@ function useChatWorkspace({
                   <AvatarStack people={activeMemberNpcs} limit={3} className="shrink-0" />
                 )}
                 <span className="min-w-0 flex-1">
-                  <span className="block min-w-0 truncate text-[18px] font-extrabold leading-tight tracking-[-0.03em]">{active.title}</span>
+                  <span className="ui-wrap-text block text-[18px] font-extrabold tracking-[-0.03em]">{active.title}</span>
                   {active.employee ? (
                     <>
                       <span className="mt-0.5 block min-w-0">
                         <ChatStatusLabel compact status={displayChatStatus(chat, active.employee.id, activities[active.employee.id])} />
                       </span>
+                      <EmployeeHarnessLine
+                        provider={provider}
+                        employee={active.employee}
+                        className="mt-1 text-[11.5px] font-bold text-[var(--gray-strong)]"
+                      />
                       <span className="mt-1 flex flex-wrap gap-1">
                         <CapabilityBadges capabilities={chat.capabilities[active.employee.id]} />
                       </span>
                     </>
                   ) : (
                     <>
-                      <span className="mt-0.5 block min-w-0 truncate text-[11.5px] font-semibold text-[var(--dim)]">
+                      <span className="ui-wrap-text mt-0.5 block text-[11.5px] font-semibold text-[var(--dim)]">
                         {active.group?.roomName ? `${active.group.roomName} · ` : ""}
                         {active.memberIds.map((id) => employeeName(id)).join(", ")}
                       </span>
-                      <span className="mt-0.5 block min-w-0 truncate text-[11.5px] font-semibold text-[var(--dim)]">
+                      <span className="ui-wrap-text mt-0.5 block text-[11.5px] font-semibold text-[var(--dim)]">
                         {active.group?.autoReply.enabled
                           ? `Maksimal ${active.group.autoReply.maxResponders} penyahut, cooldown ${active.group.autoReply.cooldownSeconds} detik`
                           : "Penyahut otomatis mati"}
@@ -4132,7 +4287,7 @@ function useChatWorkspace({
                 <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Berkas yang akan dikirim">
                   {files.map((file, index) => (
                     <li key={`${file.name}-${index}`} className="flex min-h-11 max-w-full items-center gap-2 rounded-full bg-[var(--surface-soft)] py-1.5 pl-3.5 pr-1.5 text-[12px] font-bold">
-                      <span className="max-w-[220px] truncate">{file.name} · {fileSize(file.size)}</span>
+                      <span className="ui-one-line max-w-[220px]" title={`${file.name} · ${fileSize(file.size)}`}>{file.name} · {fileSize(file.size)}</span>
                       <button type="button" aria-label={`Batalkan berkas ${file.name}`} onClick={() => setFiles((current) => current.filter((_, candidate) => candidate !== index))} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white active:scale-95">
                         <Icon d={ICONS.tutup} size={13} />
                       </button>
@@ -4659,7 +4814,7 @@ function RoomInteriorView({
 
       {!failed && (
         <div className="chrome-bottom-in ui-shadow-card absolute inset-x-3 bottom-3 z-10 mx-auto max-w-2xl rounded-[24px] bg-white px-3.5 py-3 text-[var(--ink)] sm:bottom-4">
-          <p className="truncate px-1 text-[12.5px] font-semibold leading-snug text-[var(--dim)]" role="status">
+          <p className="ui-wrap-text px-1 text-[12.5px] font-semibold text-[var(--dim)]" role="status">
             {people.length ? (
               <>
                 <span className="font-extrabold text-[var(--ink)]">
@@ -4678,7 +4833,7 @@ function RoomInteriorView({
             {control("Zoom masuk", ICONS.zoom, () => engineRef.current?.zoomBy(0.78))}
             {control("Zoom keluar", ICONS.zoomKeluar, () => engineRef.current?.zoomBy(1.28))}
             {control("Atur ulang tampilan", ICONS.aturUlang, () => engineRef.current?.resetView())}
-            <p className="min-w-0 flex-1 truncate pl-1 text-right text-[11.5px] font-semibold leading-snug text-[var(--dim)]">
+            <p className="ui-wrap-text flex-1 pl-1 text-right text-[11.5px] font-semibold text-[var(--dim)]">
               Geser · cubit
             </p>
           </div>
@@ -4736,7 +4891,7 @@ function RoomInfoPanel({
     >
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-[24px] font-extrabold leading-none tracking-[-0.04em]">{zone.name}</h2>
+          <h2 className="ui-wrap-text text-[24px] font-extrabold tracking-[-0.04em]">{zone.name}</h2>
           <p className="mt-2 text-[13px] font-semibold leading-snug text-[var(--dim)]">{zone.desc}</p>
         </div>
         <button
@@ -4828,14 +4983,14 @@ function RoomInfoPanel({
                   className="h-12 w-10 shrink-0 rounded-[16px]"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13.5px] font-bold leading-tight">
-                    {npc?.name ?? profile.displayName}
-                    <span className="ml-1.5 text-[11px] font-bold text-[var(--dim)]">{npc?.role ?? "kamu"}</span>
+                  <p className="ui-wrap-text text-[13.5px] font-bold">
+                    {npc?.name ?? profile.displayName}{" "}
+                    <span className="text-[11px] font-bold text-[var(--dim)]">{npc?.role ?? "kamu"}</span>{" "}
                     {runningIds.has(person.id) && (
-                      <span className="ui-pill ui-pill-black ml-1.5">lagi ngerjain tugas</span>
+                      <span className="ui-pill ui-pill-black">lagi ngerjain tugas</span>
                     )}
                   </p>
-                  <p className="truncate text-[12px] font-semibold text-[var(--dim)]">{person.activity}</p>
+                  <p className="ui-wrap-text text-[12px] font-semibold text-[var(--dim)]">{person.activity}</p>
                 </div>
               </li>
             );
@@ -4894,7 +5049,7 @@ function Sheet({
       <div className="absolute inset-0 z-40" role="region" aria-label={title}>
         <div className={`${panelLeaving ? "page-out pointer-events-none" : "page-in"} ui-page absolute inset-0 flex flex-col overflow-hidden`}>
           <div className={`mx-auto flex w-full ${width} shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-[76px] sm:px-8 sm:pt-[84px]`}>
-            <h2 className="min-w-0 truncate text-[32px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] sm:text-[36px]">{title}</h2>
+            <h2 className="ui-wrap-text text-[32px] font-extrabold tracking-[-0.045em] text-[var(--ink)] sm:text-[36px]">{title}</h2>
             <button type="button" aria-label={`Kembali ke kantor dari ${title.toLowerCase()}`} onClick={onClose} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13.5px] font-extrabold active:scale-95">
               <Icon d={ICONS.kembali} size={15} />
               Kantor
@@ -4912,7 +5067,7 @@ function Sheet({
       <button type="button" aria-label="Tutup panel" onClick={onClose} className={`${panelLeaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/10 sm:bg-transparent`} />
       <div className={`${panelLeaving ? "panel-out pointer-events-none" : "panel-in"} ui-panel absolute inset-x-2 bottom-2 top-[68px] flex flex-col overflow-hidden sm:inset-x-auto sm:bottom-3 sm:right-3 sm:top-[68px] sm:w-[min(540px,calc(100%-24px))]`}>
         <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-5 sm:px-6 sm:pt-6">
-          <h2 className="min-w-0 truncate text-[26px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)]">{title}</h2>
+          <h2 className="ui-wrap-text text-[26px] font-extrabold tracking-[-0.045em] text-[var(--ink)]">{title}</h2>
           <button type="button" aria-label={`Tutup ${title.toLowerCase()}`} onClick={onClose} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13.5px] font-extrabold active:scale-95">
             <Icon d={ICONS.tutup} size={15} />
             Tutup
@@ -5041,8 +5196,9 @@ function ProviderNotice({
   if (provider.configured) {
     return (
       <p className="ui-card mt-3 flex flex-wrap items-center gap-2 px-4 py-3 text-[13px] font-bold text-[var(--text)]">
-        <span className="h-2 w-2 rounded-full bg-[var(--ink)]" aria-hidden="true" />
-        Harness utama: {provider.label}{provider.model ? ` · ${provider.model}` : ""}
+        <span className="ui-wrap-text">Harness utama: {provider.label}{provider.model ? ` · ${provider.model}` : ""}</span>
+        <HarnessConnectionPill connection={provider.connection} />
+        <span className="text-[12px] font-semibold text-[var(--dim)]">{connectedBrainCount(provider)} dari {BRAIN_OPTIONS.length} terhubung</span>
         <button type="button" onClick={onOpenProvider} className="ml-auto min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[12.5px] font-extrabold active:scale-95">
           Ganti
         </button>
@@ -5051,7 +5207,10 @@ function ProviderNotice({
   }
   return (
     <div className="ui-card-outline mt-3 p-5 text-[13px] leading-snug">
-      <p className="text-[15px] font-extrabold">Harness utama belum lengkap.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-[15px] font-extrabold">Harness utama belum lengkap.</p>
+        <HarnessConnectionPill connection={provider.connection} />
+      </div>
       <p className="mt-0.5 text-[var(--dim)]">
         Pilih harness utama — API provider, Claude Code, Codex, OpenCode, Hermes, OpenClaw, OpenBot, atau custom — supaya karyawan bisa kerja. Karyawan yang otaknya sudah diganti sendiri tetap bisa jalan.
       </p>
@@ -5068,10 +5227,11 @@ function ProviderNotice({
 
 function TasksBoard({
   mode = "tugas",
-  employees, provider, tasks, selectedId, onSelect, playerName, onChanged, onAddEmployee, onOpenProvider, onOpenDelegation, onAssigned,
+  employees, employeeRecords, provider, tasks, selectedId, onSelect, playerName, onChanged, onAddEmployee, onOpenProvider, onOpenDelegation, onAssigned,
 }: {
   mode?: "tugas" | "delegasi";
   employees: NpcDef[];
+  employeeRecords: Employee[];
   provider: HarnessStatus;
   tasks: Task[];
   selectedId: string;
@@ -5088,6 +5248,7 @@ function TasksBoard({
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const npc = employees.find((n) => n.id === selectedId) ?? employees[0];
+  const npcRecord = npc ? employeeRecords.find((employee) => employee.id === npc.id) : undefined;
   const busyTask = npc
     ? tasks.find((t) => t.npcId === npc.id && (t.status === "dikerjakan" || t.status === "antrean"))
     : undefined;
@@ -5258,8 +5419,8 @@ function TasksBoard({
                   }`}
                 >
                   <Avatar look={n.look} bg={avatarBg(n.id)} className="mx-auto h-14 w-12 rounded-xl" />
-                  <span className="mt-1 block truncate text-[12.5px] font-bold text-[var(--text)]">{n.name}</span>
-                  <span className="block truncate text-[10.5px] font-semibold leading-tight text-[var(--dim)]">{n.role}</span>
+                  <span className="ui-wrap-text mt-1 block px-1 text-[12.5px] font-bold text-[var(--text)]">{n.name}</span>
+                  <span className="ui-wrap-text block px-1 text-[10.5px] font-semibold text-[var(--dim)]">{n.role}</span>
                   {busy && (
                     <span className="motion-pop absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-[var(--ink)] px-1.5 py-0.5 text-[9.5px] font-bold text-white">
                       <span className="h-1.5 w-1.5 status-pulse rounded-full bg-white" />
@@ -5283,10 +5444,18 @@ function TasksBoard({
               assign.mutate();
             }}
           >
-            <p className="text-[15px] font-bold text-[var(--text)]">
-              {npc.name} <span className="ui-pill ui-pill-black ml-1 align-middle">{npc.role}</span>
-              {npc.harnessLabel && <span className="ml-1 rounded-full bg-[var(--chip)] px-2 py-0.5 align-middle text-[11px] font-bold text-[var(--text)]">otak: {npc.harnessLabel}</span>}
-            </p>
+            <div className="min-w-0">
+              <p className="ui-wrap-text text-[15px] font-bold text-[var(--text)]">
+                {npc.name} <span className="ui-pill ui-pill-black align-middle">{npc.role}</span>
+              </p>
+              {npcRecord && (
+                <EmployeeHarnessLine
+                  provider={provider}
+                  employee={npcRecord}
+                  className="mt-1.5 text-[12px] font-bold text-[var(--gray-strong)]"
+                />
+              )}
+            </div>
             <p className="mt-2 text-[11px] font-extrabold text-[var(--ink)]">Jobdesk tulisanmu</p>
             <p className="mt-0.5 whitespace-pre-wrap text-[13px] leading-snug text-[var(--dim)]">{npc.jobdesk}</p>
 
@@ -5364,7 +5533,7 @@ function TasksBoard({
                 <div className="flex items-center gap-2.5">
                   {owner && <Avatar look={owner.look} bg={avatarBg(owner.id)} className="h-11 w-10 shrink-0 rounded-xl" />}
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-[14px] font-bold leading-tight text-[var(--text)]">
+                    <p className="ui-wrap-text text-[14px] font-bold text-[var(--text)]">
                       {owner?.name ?? "Karyawan lama"} <span className="font-semibold text-[var(--dim)]">· {owner?.role ?? "sudah dihapus"}</span>
                     </p>
                     <p className="text-[11.5px] font-semibold text-[var(--dim)]">
@@ -6125,7 +6294,7 @@ const INPUT_CLASS =
 
 function EmployeeEditor({
   initial,
-  mainLabel,
+  provider,
   skills,
   mcpServers,
   capabilities,
@@ -6134,7 +6303,7 @@ function EmployeeEditor({
   onSaved,
 }: {
   initial: Employee | null;
-  mainLabel: string;
+  provider: HarnessStatus;
   skills: Skill[];
   mcpServers: McpServer[];
   capabilities?: ModelCapabilities;
@@ -6363,13 +6532,22 @@ function EmployeeEditor({
             onChange={(event) => setHarnessId(event.target.value)}
             className={`${INPUT_CLASS} mt-1.5`}
           >
-            <option value="">Ikuti harness utama ({mainLabel})</option>
+            <option value="">Ikuti harness utama ({provider.label} · {provider.connection.label})</option>
             {BRAIN_OPTIONS.map((brain) => (
               <option key={brain.id} value={brain.id}>
-                {brain.label} — {brain.group}
+                {brain.label} · {provider.brains[brain.id].connection.label} — {brain.group}
               </option>
             ))}
           </select>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <HarnessConnectionPill
+              connection={provider.brains[(harnessId || provider.mainHarness) as BrainId].connection}
+            />
+            <span className="text-[12px] font-semibold text-[var(--dim)]">
+              {provider.brains[(harnessId || provider.mainHarness) as BrainId].label}
+              {harnessId ? "" : " · utama"}
+            </span>
+          </div>
           <p className="mt-1 text-[12px] leading-snug text-[var(--dim)]">
             Karyawan baru otomatis memakai harness utama. Ganti di sini kalau karyawan ini otaknya mau beda sendiri.
           </p>
@@ -6713,10 +6891,14 @@ function HarnessSettingsPanel({
     onSuccess: (data) => {
       setError("");
       setNotice(data.message);
+      void settings.refetch();
+      onChanged();
     },
     onError: (e) => {
       setNotice("");
       setError(errorMessage(e, "Tes koneksi gagal."));
+      void settings.refetch();
+      onChanged();
     },
   });
 
@@ -6770,18 +6952,30 @@ function HarnessSettingsPanel({
   const mainDraft = form.brains[form.mainHarness];
   const permissionLabel =
     PERMISSION_OPTIONS.find((option) => option.id === form.permissionMode)?.label ?? form.permissionMode;
-  const configuredBrains = Object.values(settings.data.brains).filter((brain) => brain.configured).length;
+  const connectedBrains = Object.values(settings.data.brains).filter(
+    (brain) => brain.connection.state === "terhubung",
+  );
+  const draftChanged =
+    draft.model !== saved.model ||
+    draft.baseUrl !== saved.baseUrl ||
+    draft.format !== (saved.format === "anthropic" ? "anthropic" : "openai") ||
+    draft.command !== saved.command ||
+    draft.agentId !== saved.agentId ||
+    draft.automationDir !== saved.automationDir ||
+    Boolean(draft.apiKey) ||
+    draft.clearApiKey;
+  const mainChanged = form.mainHarness !== settings.data.mainHarness;
 
   return (
     <div>
-      {configuredBrains === 0 && (
+      {connectedBrains.length === 0 && (
         <section aria-label="Belum ada harness tersambung" className="ui-card mb-4 p-5">
           <span className="grid h-12 w-12 place-items-center rounded-[14px] bg-[var(--office-blue-soft)] text-[var(--office-blue)]" aria-hidden="true">
             <Icon d={ICONS.cpu} size={21} />
           </span>
-          <h3 className="mt-4 text-[22px] font-extrabold tracking-[-0.03em]">Belum ada harness yang tersambung.</h3>
+          <h3 className="mt-4 text-[22px] font-extrabold tracking-[-0.03em]">Belum ada harness yang terhubung.</h3>
           <p className="mt-2 max-w-2xl text-sm font-semibold leading-relaxed text-[var(--dim)]">
-            Pilih satu dari 12 jalur di bawah, isi hanya yang jalur itu butuhkan, tes koneksinya, lalu simpan. Karyawan belum bisa mengerjakan tugas sampai harness utamanya lengkap, tetapi kantor, tim, papan, dan pengaturan tetap bisa kamu siapkan.
+            Pilih satu dari 12 jalur di bawah, isi hanya yang jalur itu butuhkan, tes koneksinya, lalu simpan. Kolom yang lengkap saja ditandai Belum dites, bukan Terhubung. Karyawan belum bisa mengerjakan tugas sampai harness utamanya lengkap, tetapi kantor, tim, papan, dan pengaturan tetap bisa kamu siapkan.
           </p>
           <div className="mt-4 flex flex-wrap gap-1.5" aria-label="Jenis jalur harness">
             <span className="ui-pill ui-pill-blue">API provider</span>
@@ -6791,22 +6985,28 @@ function HarnessSettingsPanel({
         </section>
       )}
       <section aria-label="Ringkasan harness" className="ui-card-black p-5">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
             <p className="ui-card-label text-[#bdbdbd]">Harness utama</p>
-            <h3 className="mt-2 truncate text-[26px] font-extrabold leading-none tracking-[-0.04em]">{mainSaved.label}</h3>
-            <p className="mt-2 truncate text-[13px] font-semibold text-[#bdbdbd]">
+            <h3 className="ui-wrap-text mt-2 text-[26px] font-extrabold tracking-[-0.04em]">{mainSaved.label}</h3>
+            <p className="ui-wrap-text mt-2 text-[13px] font-semibold text-[#bdbdbd]">
               {mainDraft.model || "Model bawaan atau belum diisi"}
             </p>
+            {mainChanged && (
+              <p className="ui-wrap-text mt-1.5 text-[12px] font-bold text-white">
+                Pilihan utama ini belum disimpan.
+              </p>
+            )}
           </div>
-          <span className={`ui-pill shrink-0 ${mainSaved.configured ? "ui-pill-white" : "bg-white/12 text-white ring-1 ring-white/35"}`}>
-            {mainSaved.configured ? "Siap" : "Belum lengkap"}
-          </span>
+          <HarnessConnectionPill connection={mainSaved.connection} />
         </div>
         <div className="mt-5 flex flex-wrap items-end justify-between gap-3 border-t border-white/15 pt-4">
-          <div>
-            <p className="ui-stat-number">{BRAIN_OPTIONS.length}</p>
-            <p className="mt-1 text-[12px] font-bold text-[#bdbdbd]">jalur otak</p>
+          <div className="min-w-0">
+            <p className="ui-stat-number">{connectedBrains.length}</p>
+            <p className="ui-wrap-text mt-1 text-[12px] font-bold text-[#bdbdbd]">
+              dari {BRAIN_OPTIONS.length} harness terhubung
+              {connectedBrains.length ? `: ${connectedBrains.map((brain) => brain.label).join(", ")}` : ""}
+            </p>
           </div>
           <span className="ui-pill bg-white/12 text-white">Izin: {permissionLabel}</span>
         </div>
@@ -6817,7 +7017,9 @@ function HarnessSettingsPanel({
         jadi satu kantor bisa isinya campuran API, Claude Code, Codex, OpenCode, Hermes, OpenClaw, dan
         OpenBot. Kunci disimpan server lokal di{" "}
         <span className="font-game text-[12.5px]">data/config.json</span>, masuk .gitignore, dan tidak
-        pernah dikirim balik ke halaman ini.
+        pernah dikirim balik ke halaman ini. Status tiap jalur berasal dari konfigurasi tersimpan dan
+        tes atau panggilan terakhir untuk konfigurasi persis itu; konfigurasi yang berubah mulai
+        Belum dites lagi.
       </p>
 
       {groups.map((group) => (
@@ -6831,7 +7033,7 @@ function HarnessSettingsPanel({
                 <button
                   key={brain.id}
                   type="button"
-                  aria-label={`Atur ${brain.label}${isMain ? ", harness utama" : ""}`}
+                  aria-label={`Atur ${brain.label}${isMain ? ", harness utama" : ""}, ${item.connection.label}`}
                   aria-pressed={selected === brain.id}
                   onClick={() => {
                     setSelected(brain.id);
@@ -6844,15 +7046,15 @@ function HarnessSettingsPanel({
                       : "border-transparent bg-[var(--chip)]"
                   }`}
                 >
-                  <span className="flex items-center gap-1.5 text-[13.5px] font-bold leading-tight text-[var(--text)]">
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${item.configured ? "bg-[var(--ink)]" : "bg-white ring-2 ring-[var(--gray-mid)]"}`}
-                      aria-hidden="true"
-                    />
+                  <span className="ui-wrap-text block text-[13.5px] font-bold text-[var(--text)]">
                     {brain.label}
                   </span>
-                  <span className="mt-0.5 block text-[11px] font-semibold leading-tight text-[var(--dim)]">
-                    {isMain ? "Harness utama" : brain.note}
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <HarnessConnectionPill connection={item.connection} />
+                    {isMain && <span className="ui-pill ui-pill-black">Utama</span>}
+                  </span>
+                  <span className="ui-wrap-text mt-1.5 block text-[11px] font-semibold text-[var(--dim)]">
+                    {brain.note}
                   </span>
                 </button>
               );
@@ -6877,6 +7079,25 @@ function HarnessSettingsPanel({
           )}
         </div>
         <p className="mt-1.5 text-[13px] leading-snug text-[var(--dim)]">{BRAIN_HELP[selected]}</p>
+        <div className="mt-3 rounded-[14px] bg-[var(--surface-soft)] px-4 py-3" role="status">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[12.5px] font-extrabold text-[var(--gray-strong)]">Status tersimpan</span>
+            <HarnessConnectionPill connection={saved.connection} />
+            {saved.connection.checkedAt && (
+              <span className="text-[11.5px] font-semibold text-[var(--dim)]">
+                {saved.connection.source === "tes" ? "Tes" : "Panggilan"} terakhir {taskTime(saved.connection.checkedAt)}
+              </span>
+            )}
+          </div>
+          <p className="ui-wrap-text mt-1.5 text-[12.5px] font-semibold text-[var(--dim)]">
+            {saved.connection.detail}
+          </p>
+          {draftChanged && (
+            <p className="ui-wrap-text mt-1.5 text-[12.5px] font-bold text-[var(--gray-strong)]">
+              Formulir ini punya perubahan yang belum disimpan. Status di atas masih untuk konfigurasi tersimpan; tes lalu simpan supaya status barunya berlaku.
+            </p>
+          )}
+        </div>
 
         {saved.kind === "cli" ? (
           <>
@@ -7782,7 +8003,7 @@ function CharacterEditor({ initial, onSaved }: { initial: OfficeProfile; onSaved
       <div className="ui-card flex flex-col gap-4 p-5 sm:flex-row">
         <div className="shrink-0 text-center">
           <Avatar look={draft} bg="#ece5d9" className="mx-auto h-44 w-[150px] rounded-[14px]" />
-          <p className="mx-auto mt-2 max-w-[150px] truncate text-sm font-extrabold text-[var(--text)]">{draft.displayName || "Tanpa nama"}</p>
+          <p className="ui-wrap-text mx-auto mt-2 max-w-[150px] text-sm font-extrabold text-[var(--text)]">{draft.displayName || "Tanpa nama"}</p>
         </div>
         <div className="min-w-0 flex-1">
           <label htmlFor="display-name" className="text-[13px] font-extrabold text-[var(--ink)]">Nama karakter</label>

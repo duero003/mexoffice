@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3.11 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.12 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -78,7 +78,16 @@
 // pemilik, filter Semua/Langsung/Grup, pengaturan berkolom, harness
 // kosong yang jelas, navigasi HP Kantor/Chat/Tim/Tugas/Lainnya, token
 // arang dan kertas hangat di bundle, serta tidak ada hitam pekat atau
-// putih keras dominan di tema UI.
+// putih keras dominan di tema UI. v0.3.12 membuktikan status 12
+// harness dari konfigurasi persis serta tes atau panggilan mock
+// terakhirnya: nilai bawaan belum dites, kolom kosong belum diatur,
+// draf tidak menimpa status tersimpan, perubahan model, endpoint,
+// kunci, atau perintah membatalkan bukti lama, kegagalan tetap jujur
+// tanpa membocorkan kunci, chat belum dites boleh membuktikan dirinya,
+// dan catatan status bertahan setelah restart. Source dan bundle yang
+// sama juga membuktikan teks penting sidebar, chat, rel, dan HP
+// membungkus utuh, sedangkan pratinjau satu baris punya tinggi baris
+// aman sebelum titik-titiknya.
 // Akun, CLI, dan server MCP
 // pihak ketiga tetap harus dites dari kantor.
 
@@ -278,6 +287,13 @@ const mock = createServer(async (request, response) => {
     }
     return send(200, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "metode tidak dikenal" } });
   }
+  if (body.model === "model-gagal-status") {
+    // Sengaja memantulkan header otorisasi: server harus menyembunyikan
+    // kuncinya sebelum alasan kegagalan disimpan atau dikirim ke browser.
+    return send(500, {
+      error: { message: `mock status gagal ${request.headers.authorization || ""}` },
+    });
+  }
   if (/Tugas dari [^"\\]*:\\n\\nTES-GAGAL-CHAT/.test(JSON.stringify(body))) {
     return send(500, { error: { message: "mock provider gagal" } });
   }
@@ -396,7 +412,29 @@ async function startOffice() {
   base = `http://127.0.0.1:${port}`;
   office = spawn(process.execPath, [path.join(ROOT, "server.mjs")], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", MEXOFFICE_DATA_DIR: dataDir },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      HOST: "127.0.0.1",
+      MEXOFFICE_DATA_DIR: dataDir,
+      // Keadaan awal harus sama di komputer mana pun. Kunci, model, dan
+      // endpoint provider dari shell penguji tidak boleh membuat jalur
+      // kosong terlihat lengkap atau terhubung.
+      OPENAI_API_KEY: "",
+      OPENAI_MODEL: "",
+      OPENAI_BASE_URL: "",
+      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_MODEL: "",
+      ANTHROPIC_BASE_URL: "",
+      GEMINI_API_KEY: "",
+      GOOGLE_API_KEY: "",
+      GEMINI_MODEL: "",
+      GEMINI_BASE_URL: "",
+      OPENROUTER_API_KEY: "",
+      OPENROUTER_MODEL: "",
+      OPENROUTER_BASE_URL: "",
+      OPENBOT_AUTOMATION_DIR: "",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   office.stderr.on("data", (chunk) => process.stderr.write(chunk));
@@ -473,11 +511,30 @@ function brainDrafts() {
     generic: http("generic"),
   };
 }
+const saveBrains = (brains) => api("PUT", "/api/settings/harness", {
+  mainHarness: "openai", permissionMode: "tanya-semua", workspaceRoot: "", brains,
+});
+const testBrainDraft = (id, draft) =>
+  api("POST", "/api/settings/harness/test", { brain: id, ...draft });
+const requestFailure = async (request) => {
+  try {
+    await request;
+    return "";
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+};
+const connectionStates = (brains) => Object.fromEntries(
+  Object.entries(brains).map(([id, brain]) => [id, brain.connection.state]),
+);
+const draftsWithoutKeys = (brains) => Object.fromEntries(
+  Object.entries(brains).map(([id, brain]) => [id, { ...brain, apiKey: "" }]),
+);
 
 try {
-  console.log("mexoffice v0.3.11: verifikasi dari data kosong");
+  console.log("mexoffice v0.3.12: verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.11", health.version === "0.3.11");
+  check("server jalan, versi 0.3.12", health.version === "0.3.12");
 
   // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
   const automatic = visualProfile("otomatis");
@@ -690,22 +747,121 @@ try {
   check("12 jalur otak tersedia", Object.keys(settings.brains).length === 12,
     Object.keys(settings.brains).join(","));
   check("izin bawaan tanya semua", settings.permissionMode === "tanya-semua");
+  const initialConnectionStates = {
+    openai: "belum-diatur",
+    anthropic: "belum-diatur",
+    gemini: "belum-diatur",
+    openrouter: "belum-diatur",
+    custom: "belum-diatur",
+    "claude-code": "belum-dites",
+    codex: "belum-dites",
+    opencode: "belum-dites",
+    hermes: "belum-dites",
+    openclaw: "belum-dites",
+    openbot: "belum-diatur",
+    generic: "belum-diatur",
+  };
+  check("awal: nilai bawaan belum dites, kolom kosong belum diatur, tidak ada yang dikarang terhubung",
+    JSON.stringify(connectionStates(settings.brains)) === JSON.stringify(initialConnectionStates) &&
+    settings.brains.openai.connection.label === "Belum diatur" &&
+    settings.brains.openai.connection.detail === "Nama modelnya belum diisi." &&
+    settings.brains.custom.connection.detail === "Base URL-nya belum diisi." &&
+    settings.brains.openbot.connection.detail === "Nama atau id agent OpenBot-nya belum diisi." &&
+    settings.brains.codex.connection.label === "Belum dites" &&
+    settings.brains.hermes.connection.detail.includes("belum ada tes atau panggilan"),
+    JSON.stringify(connectionStates(settings.brains)));
+  check("ringkasan kantor membawa status 12 jalur dan harness utama yang sama",
+    state.harness.mainHarness === "openai" &&
+    JSON.stringify(connectionStates(state.harness.brains)) === JSON.stringify(initialConnectionStates) &&
+    JSON.stringify(state.harness.connection) === JSON.stringify(state.harness.brains.openai.connection) &&
+    !Object.values(state.harness.brains).some((brain) => brain.connection.state === "terhubung"));
 
-  settings = await api("PUT", "/api/settings/harness", {
-    mainHarness: "openai", permissionMode: "tanya-semua", workspaceRoot: "", brains: brainDrafts(),
-  });
-  check("harness utama dipilih", settings.mainHarness === "openai" && settings.brains.openai.configured);
-  check("kunci tidak dikirim balik ke browser", !JSON.stringify(settings).includes(SECRET));
+  const genericDraftTest = await testBrainDraft("generic", brainDrafts().generic);
+  settings = await api("GET", "/api/settings/harness");
+  check("mengetes draf membuktikan drafnya tanpa mengubah status tersimpan",
+    genericDraftTest.ok && genericDraftTest.connection.state === "terhubung" &&
+    genericDraftTest.connection.source === "tes" && Boolean(genericDraftTest.connection.checkedAt) &&
+    settings.brains.generic.connection.state === "belum-diatur");
 
+  settings = await saveBrains(brainDrafts());
+  check("harness utama dipilih, tetapi lengkap saja tetap belum dites",
+    settings.mainHarness === "openai" && settings.brains.openai.configured &&
+    settings.brains.openai.connection.state === "belum-dites");
+  check("draf yang disimpan persis mempertahankan tesnya, 11 jalur lain belum dites",
+    settings.brains.generic.connection.state === "terhubung" &&
+    settings.brains.generic.connection.checkedAt === genericDraftTest.connection.checkedAt &&
+    Object.entries(settings.brains)
+      .filter(([id]) => id !== "generic")
+      .every(([, brain]) => brain.connection.state === "belum-dites"),
+    JSON.stringify(connectionStates(settings.brains)));
+  state = await api("GET", "/api/office");
+  check("kunci, catatan koneksi, dan sidik jari tidak dikirim balik ke browser",
+    ![settings, state].some((value) => {
+      const text = JSON.stringify(value);
+      return text.includes(SECRET) || text.includes("brainChecks") || /\b[a-f0-9]{64}\b/.test(text);
+    }));
+
+  const brainTestResults = {};
   for (const id of Object.keys(brainDrafts())) {
-    const result = await api("POST", "/api/settings/harness/test", { brain: id, ...brainDrafts()[id], apiKey: "" });
-    check(`tes koneksi ${id}`, result.ok, result.message);
+    const result = await testBrainDraft(id, { ...brainDrafts()[id], apiKey: "" });
+    brainTestResults[id] = result;
+    check(`tes koneksi ${id} tercatat terhubung`,
+      result.ok && result.connection.state === "terhubung" &&
+      result.connection.label === "Terhubung" && result.connection.source === "tes" &&
+      Boolean(result.connection.checkedAt), result.message);
   }
+  check("tes CLI jujur hanya --version dan login tetap harus dipastikan",
+    ["claude-code", "codex", "opencode"].every((id) =>
+      brainTestResults[id].message.includes("--version") &&
+      brainTestResults[id].message.includes("sudah login di terminal")));
+  settings = await api("GET", "/api/settings/harness");
+  state = await api("GET", "/api/office");
+  check("sesudah 12 tes mock semua jalur terhubung di Harness dan ringkasan kantor",
+    Object.values(settings.brains).every((brain) => brain.connection.state === "terhubung") &&
+    Object.values(state.harness.brains).every((brain) => brain.connection.state === "terhubung") &&
+    state.harness.connection.state === "terhubung" &&
+    JSON.stringify(state.harness.connection) === JSON.stringify(state.harness.brains.openai.connection));
+
+  const savedCustomCheckedAt = settings.brains.custom.connection.checkedAt;
   const customAnthropic = await api("POST", "/api/settings/harness/test", {
     brain: "custom", model: "model-mock", baseUrl: `${mockBase}/custom-a/v1`,
     format: "anthropic", command: "", agentId: "", automationDir: "", apiKey: SECRET,
   });
+  settings = await api("GET", "/api/settings/harness");
   check("custom provider format Anthropic-compatible", customAnthropic.ok);
+  check("mengetes draf custom lain tidak menghapus status konfigurasi tersimpan",
+    customAnthropic.connection.state === "terhubung" &&
+    settings.brains.custom.connection.state === "terhubung" &&
+    settings.brains.custom.connection.checkedAt === savedCustomCheckedAt);
+  settings = await saveBrains(draftsWithoutKeys(brainDrafts()));
+  check("menyimpan konfigurasi persis yang sama dengan kunci tersimpan mempertahankan status",
+    Object.values(settings.brains).every((brain) => brain.connection.state === "terhubung") &&
+    settings.brains.custom.connection.checkedAt === savedCustomCheckedAt);
+
+  const savedCodexCheckedAt = settings.brains.codex.connection.checkedAt;
+  const missingCodex = {
+    ...brainDrafts().codex,
+    command: path.join(binDir, "codex-tidak-ada"),
+  };
+  const missingCodexFailure = await requestFailure(testBrainDraft("codex", missingCodex));
+  settings = await api("GET", "/api/settings/harness");
+  check("draf CLI yang gagal tidak menimpa CLI tersimpan yang terhubung",
+    missingCodexFailure.includes("tidak ketemu") &&
+    settings.brains.codex.connection.state === "terhubung" &&
+    settings.brains.codex.connection.checkedAt === savedCodexCheckedAt,
+    missingCodexFailure);
+  const missingCodexBrains = brainDrafts();
+  missingCodexBrains.codex = missingCodex;
+  settings = await saveBrains(missingCodexBrains);
+  check("menyimpan perintah CLI yang tidak ada menunjukkan kegagalan tesnya",
+    settings.brains.codex.connection.state === "gagal" &&
+    settings.brains.codex.connection.label === "Gagal" &&
+    settings.brains.codex.connection.source === "tes" &&
+    settings.brains.codex.connection.detail.includes("tidak ketemu"));
+  settings = await saveBrains(brainDrafts());
+  check("mengembalikan perintah CLI asli mengembalikan bukti konfigurasi itu",
+    settings.brains.codex.connection.state === "terhubung" &&
+    settings.brains.codex.connection.checkedAt === savedCodexCheckedAt);
   check("Hermes dipanggil dengan bearer + model hermes-agent",
     seen.some((r) => r.url.startsWith("/hermes/") && r.headers.authorization === `Bearer ${SECRET}` && r.body.model === "hermes-agent"));
   check("OpenClaw dipanggil dengan token gateway + agent openclaw/default",
@@ -1093,6 +1249,75 @@ try {
     [a.id, b.id, c.id, d.id].every((id) => state.chat.statuses[id].state === "online"),
     JSON.stringify(state.chat.statuses));
 
+  settings = await api("GET", "/api/settings/harness");
+  const originalGenericCheckedAt = settings.brains.generic.connection.checkedAt;
+  const untestedBrains = brainDrafts();
+  untestedBrains.generic.model = "model-belum-dites";
+  settings = await saveBrains(untestedBrains);
+  state = await chatState();
+  check("mengubah model membatalkan bukti lama dan chat tidak mengaku online",
+    settings.brains.generic.connection.state === "belum-dites" &&
+    state.harness.brains.generic.connection.state === "belum-dites" &&
+    state.chat.statuses[d.id].state === "belum-dites" &&
+    state.chat.statuses[d.id].label === "Harness belum dites",
+    JSON.stringify(state.chat.statuses[d.id]));
+  const untestedChat = await sendChat(`direct:${d.id}`, "CHAT-BELUM-DITES buktikan panggilan");
+  check("harness belum dites tetap boleh dicoba lewat chat",
+    untestedChat.queued.length === 1 && untestedChat.queued[0].employeeId === d.id &&
+    !untestedChat.notice.includes("antrean"), JSON.stringify(untestedChat));
+  await waitReply(`direct:${d.id}`, "CHAT-BELUM-DITES", d.id);
+  settings = await api("GET", "/api/settings/harness");
+  state = await chatState();
+  check("panggilan chat nyata mengubah belum dites menjadi terhubung",
+    settings.brains.generic.connection.state === "terhubung" &&
+    settings.brains.generic.connection.source === "panggilan" &&
+    settings.brains.generic.connection.detail === "Panggilan terakhir berhasil." &&
+    state.chat.statuses[d.id].state === "online");
+
+  const failedBrains = brainDrafts();
+  failedBrains.generic.model = "model-gagal-status";
+  settings = await saveBrains(failedBrains);
+  check("model gagal yang baru disimpan belum dites sebelum ada bukti",
+    settings.brains.generic.connection.state === "belum-dites");
+  const genericFailure = await requestFailure(
+    testBrainDraft("generic", { ...failedBrains.generic, apiKey: "" }),
+  );
+  settings = await api("GET", "/api/settings/harness");
+  state = await chatState();
+  check("tes HTTP gagal tercatat jujur, chat terputus, kunci disembunyikan",
+    genericFailure.includes("mock status gagal") &&
+    genericFailure.includes("[kunci disembunyikan]") && !genericFailure.includes(SECRET) &&
+    settings.brains.generic.connection.state === "gagal" &&
+    settings.brains.generic.connection.label === "Gagal" &&
+    settings.brains.generic.connection.source === "tes" &&
+    settings.brains.generic.connection.detail.includes("mock status gagal") &&
+    !JSON.stringify(settings).includes(SECRET) &&
+    state.chat.statuses[d.id].state === "tidak-tersambung" &&
+    state.chat.statuses[d.id].label.includes("mock status gagal"),
+    genericFailure);
+  const changedKeyBrains = brainDrafts();
+  changedKeyBrains.generic.model = "model-gagal-status";
+  changedKeyBrains.generic.apiKey = "kunci-lain-tes-456";
+  settings = await saveBrains(changedKeyBrains);
+  check("mengubah kunci saja membuat konfigurasi belum dites lagi",
+    settings.brains.generic.connection.state === "belum-dites" &&
+    !JSON.stringify(settings).includes("kunci-lain-tes-456"));
+  settings = await saveBrains(failedBrains);
+  check("mengembalikan kunci asli mengembalikan kegagalan konfigurasi itu",
+    settings.brains.generic.connection.state === "gagal");
+  const changedEndpointBrains = brainDrafts();
+  changedEndpointBrains.generic.model = "model-gagal-status";
+  changedEndpointBrains.generic.baseUrl = `${mockBase}/generic-lain/v1`;
+  settings = await saveBrains(changedEndpointBrains);
+  check("mengubah endpoint saja membuat konfigurasi belum dites lagi",
+    settings.brains.generic.connection.state === "belum-dites");
+  settings = await saveBrains(brainDrafts());
+  state = await chatState();
+  check("mengembalikan konfigurasi asli mengembalikan bukti dan status online",
+    settings.brains.generic.connection.state === "terhubung" &&
+    settings.brains.generic.connection.checkedAt === originalGenericCheckedAt &&
+    state.chat.statuses[d.id].state === "online");
+
   await api("POST", `/api/chat/conversations/${encodeURIComponent(`direct:${a.id}`)}/read`, {});
   const direct = await sendChat(`direct:${a.id}`, "CHAT-LANGSUNG halo Ayu");
   check("chat langsung tersimpan dan membangunkan karyawannya",
@@ -1374,7 +1599,7 @@ try {
   check("satu navigasi utama berisi semua menu di bundle",
     ["Navigasi utama", "Kantor", "Tim", "Tugas", "Rapat", "Papan catatan",
       "Harness", "Skill & MCP", "Delegasi", "Pengaturan", "Profil dan kantor",
-      "Lainnya", "Chat", "v0.3.11", "Pasang skill ke karyawan",
+      "Lainnya", "Chat", "v0.3.12", "Pasang skill ke karyawan",
       "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)));
   check("menu didefinisikan sekali, sidebar dan bilah bawah memakainya",
     appSource.split('aria-label="Navigasi utama"').length - 1 === 2 &&
@@ -1604,7 +1829,7 @@ try {
     contrast("#815736", "#eee2d3") >= 4.5);
   check("sidebar Figma: mexoffice, nama ruang, menu, aktivitas asli, profil pemilik",
     appSource.includes(">mexoffice</span>") &&
-    appSource.includes("{profile.officeName} · v0.3.11") &&
+    appSource.includes("{profile.officeName} · v0.3.12") &&
     appSource.includes('"kantor", "chat", "tim", "tugas", "rapat", "papan",') &&
     appSource.includes('"harness", "kemampuan", "delegasi",') &&
     appSource.includes("motion-pill absolute inset-0 rounded-full bg-[var(--ink)]") &&
@@ -1630,7 +1855,7 @@ try {
     appSource.includes("activeTaskCount") &&
     appSource.includes('aria-label="Ringkasan harness"') &&
     appSource.includes("BRAIN_OPTIONS.length") &&
-    ["Statistik tugas", "Ringkasan harness", "jalur otak"].every((text) => bundle.includes(text)));
+    ["Statistik tugas", "Ringkasan harness", "harness terhubung"].every((text) => bundle.includes(text)));
   check("HP: menu aktif pil arang, sheet dan panel sudut sedang",
     appSource.includes("motion-indicator absolute inset-0 rounded-full bg-[var(--ink)]") &&
     appSource.includes("rounded-[16px] border border-[var(--border)] bg-white p-4") &&
@@ -1774,7 +1999,7 @@ try {
     stylesBundle.includes(".ui-panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-panel)") &&
     stylesBundle.includes(".ui-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}"));
   check("anti-slop: judul halaman memimpin, statistik dan label di bawahnya",
-    appSource.includes("text-[32px] font-extrabold leading-none") &&
+    appSource.includes("ui-wrap-text text-[32px] font-extrabold") &&
     appSource.includes("sm:text-[36px]") &&
     themeSource.includes("font-size: 32px;") &&
     themeSource.includes("font-size: 12px;\n  font-weight: 700;") &&
@@ -1861,7 +2086,7 @@ try {
     themeSource.includes(".ui-chat-preview {") &&
     themeSource.includes("text-overflow: ellipsis;") &&
     themeSource.includes("white-space: nowrap;") &&
-    stylesBundle.includes(".ui-chat-preview{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%}") &&
+    stylesBundle.includes(".ui-chat-preview{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%;line-height:1.4}") &&
     stylesBundle.includes("grid-template-columns:minmax(0,1fr)") &&
     appSource.includes("grid grid-cols-[minmax(0,1fr)] gap-1") &&
     appSource.includes("overflow-x-hidden overflow-y-auto") &&
@@ -1935,11 +2160,103 @@ try {
     appSource.includes("displayChatStatus(chat, npc.id"));
   check("Harness kosong jelas, 12 jalur dan izin tetap di permukaan asli",
     appSource.includes('aria-label="Belum ada harness tersambung"') &&
-    appSource.includes("configuredBrains === 0") &&
+    appSource.includes("connectedBrains.length === 0") &&
     appSource.includes("Pilih satu dari 12 jalur") &&
     appSource.includes("BRAIN_OPTIONS.length") &&
     appSource.includes("PERMISSION_OPTIONS") &&
-    bundle.includes("Belum ada harness yang tersambung."));
+    bundle.includes("Belum ada harness yang terhubung."));
+
+  // v0.3.12: teks penting membungkus utuh, pratinjau saja yang satu
+  // baris, dan status harness yang sama tampil di semua permukaan.
+  check("teks v0.3.12: bungkus utuh dan pratinjau aman ada di source serta bundle CSS",
+    themeSource.includes(".ui-wrap-text {\n  min-width: 0;\n  overflow-wrap: anywhere;\n  line-height: 1.35;\n}") &&
+    themeSource.includes(".ui-one-line {") &&
+    stylesBundle.includes(".ui-wrap-text{overflow-wrap:anywhere;min-width:0;line-height:1.35}") &&
+    stylesBundle.includes(".ui-one-line{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%;line-height:1.4}") &&
+    stylesBundle.includes(".ui-chat-preview{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%;line-height:1.4}") &&
+    stylesBundle.includes("line-height:1.35") &&
+    !/\btruncate\b|leading-none/.test(appSource) &&
+    appSource.includes("line-clamp-4 whitespace-pre-wrap break-words") &&
+    appSource.includes("leading-[1.45]") &&
+    appSource.includes("title={npc.jobdesk}"));
+  check("sidebar penuh, rel, bilah atas, dan HP tidak menjepit teks penting",
+    JSON.stringify(menuWidths) === JSON.stringify([252, 272]) &&
+    JSON.stringify(chatWidths) === JSON.stringify([320, 340]) && railWidth === 76 &&
+    appSource.includes('className="ui-wrap-text mt-2 px-1 text-[11.5px] font-semibold text-[var(--dim)]"') &&
+    appSource.includes("{profile.officeName} · v0.3.12") &&
+    appSource.includes('className="ui-wrap-text relative flex-1 text-[14.5px] font-bold lg:text-[15px]"') &&
+    appSource.includes('className="ui-one-line text-[12.5px] font-bold text-[var(--text)]" title={item.label}') &&
+    appSource.includes('className="ui-wrap-text mt-0.5 block text-[11px] font-semibold text-[var(--dim)]"') &&
+    appSource.includes('className="ui-wrap-text block text-[13.5px] font-extrabold">{profile.displayName}</span>') &&
+    appSource.includes("Pemilik kantor") &&
+    appSource.includes("title={item.label}") &&
+    appSource.includes('title={profile.officeName}>{profile.officeName}</p>') &&
+    appSource.includes("min-[520px]:flex-[0_1_auto]") &&
+    appSource.includes('className="shrink-0 leading-[1.35] min-[520px]:hidden">{provider.connection.label}</span>') &&
+    appSource.includes('className="ui-wrap-text relative text-center text-[10.5px] font-extrabold">{item.label}</span>') &&
+    appSource.includes('className="ui-wrap-text relative text-center text-[10.5px] font-extrabold">Lainnya</span>') &&
+    appSource.includes('className="ui-wrap-text flex-1 text-[14px] font-extrabold">{item.label}</span>'));
+  check("sidebar chat dan HP: nama utuh, status dan pesan pratinjau bertitik-titik",
+    appSource.includes('className="ui-wrap-text flex-1 text-[14.5px] font-extrabold">{conversation.title}</span>') &&
+    appSource.includes("ui-one-line mt-0.5 text-[11.5px] font-semibold") &&
+    appSource.includes("title={conversationStatus(conversation)}") &&
+    appSource.includes("ui-chat-preview mt-0.5") &&
+    appSource.includes("title={conversationPreview(conversation)}") &&
+    appSource.includes('className="ui-wrap-text block text-[18px] font-extrabold tracking-[-0.03em]">{active.title}</span>') &&
+    appSource.includes("{profileEmployee.name}</h3>") &&
+    appSource.includes('className="ui-one-line max-w-[220px]"') &&
+    appSource.includes('compact ? "ui-one-line" : "ui-wrap-text"') &&
+    bundle.includes("ui-wrap-text") && bundle.includes("ui-one-line"));
+  check("indikator harness satu bahasa: warna lembut selalu bersama label teks server",
+    appSource.includes('terhubung: "ui-pill-teal"') &&
+    appSource.includes('"belum-dites": "ui-pill-blue"') &&
+    appSource.includes('"belum-diatur": "ui-pill-soft"') &&
+    appSource.includes('gagal: "ui-pill-wood"') &&
+    appSource.includes("function HarnessConnectionPill") &&
+    appSource.includes("{connection.label}") &&
+    appSource.includes("Object.values(provider.brains).filter") &&
+    appSource.includes('brain.connection.state === "terhubung"') &&
+    appSource.includes("const id = employee.harnessId ?? provider.mainHarness;") &&
+    appSource.includes("followsMain: employee.harnessId === null") &&
+    appSource.includes('harness.followsMain ? " · utama" : ""') &&
+    ["ui-pill-teal", "ui-pill-blue", "ui-pill-soft", "ui-pill-wood"]
+      .every((name) => stylesBundle.includes(`.${name}`)) &&
+    ["Terhubung", "Belum dites", "Belum diatur", "Status tersimpan", "harness terhubung"]
+      .every((text) => bundle.includes(text)));
+  check("status utama bisa dibuka dari sidebar, rel, bilah atas, dan menu HP",
+    appSource.split("harness terhubung. Buka Harness").length - 1 === 4 &&
+    appSource.includes("connectionDotClass(provider.connection)") &&
+    appSource.includes("{provider.label} · utama") &&
+    appSource.includes("{connectedBrainCount(provider)} dari {BRAIN_OPTIONS.length} harness terhubung") &&
+    appSource.includes("{provider.label} · {provider.connection.label} · {connectedBrainCount(provider)}/{BRAIN_OPTIONS.length}") &&
+    appSource.includes('aria-label="Menu lainnya"') &&
+    bundle.includes("Buka Harness"));
+  check("harness karyawan terlihat di dialog, Tim, Tugas, daftar chat, dan kepala chat",
+    appSource.split("<EmployeeHarnessLine").length - 1 === 5 &&
+    appSource.includes("employee={shownDialogueEmployee}") &&
+    appSource.includes("<EmployeeHarnessLine provider={provider} employee={employee} />") &&
+    appSource.includes("employee={npcRecord}") &&
+    appSource.includes("employee={conversation.employee}") &&
+    appSource.includes("employee={active.employee}") &&
+    appSource.includes("employeeHarness(provider, profileEmployee).status.connection") &&
+    appSource.includes("mengikuti harness utama kantor") &&
+    appSource.includes("provider.brains[brain.id].connection.label") &&
+    appSource.includes("Ikuti harness utama ({provider.label} · {provider.connection.label})"));
+  check("menu Harness menandai utama, 12 status, rincian, waktu, dan draf belum disimpan",
+    appSource.includes("const connectedBrains = Object.values(settings.data.brains).filter") &&
+    appSource.includes("<HarnessConnectionPill connection={mainSaved.connection} />") &&
+    appSource.includes("connectedBrains.map((brain) => brain.label)") &&
+    appSource.includes('isMain ? ", harness utama" : ""') &&
+    appSource.includes("<HarnessConnectionPill connection={item.connection} />") &&
+    appSource.includes('className="ui-pill ui-pill-black">Utama</span>') &&
+    appSource.includes("Status tersimpan") &&
+    appSource.includes("<HarnessConnectionPill connection={saved.connection} />") &&
+    appSource.includes("saved.connection.checkedAt") &&
+    appSource.includes('saved.connection.source === "tes" ? "Tes" : "Panggilan"') &&
+    appSource.includes("{saved.connection.detail}") &&
+    appSource.includes("Formulir ini punya perubahan yang belum disimpan.") &&
+    appSource.includes("void settings.refetch();") &&
+    bundle.includes("Status tersimpan"));
   check("Tugas dan Rapat tetap melayang, izin berbahaya tetap paling atas",
     panelSurface("tugas") === "melayang" && panelSurface("rapat") === "melayang" &&
     !officePausedForUi("tugas") && !officePausedForUi("rapat") &&
@@ -1949,9 +2266,16 @@ try {
   await saveChatEmployee(d.id, { harnessId: "generic" });
   const restartBrains = brainDrafts();
   restartBrains.generic.model = "";
-  await api("PUT", "/api/settings/harness", {
-    mainHarness: "openai", permissionMode: "tanya-semua", brains: restartBrains,
-  });
+  settings = await saveBrains(restartBrains);
+  const connectionsBeforeRestart = Object.fromEntries(
+    Object.entries(settings.brains).map(([id, brain]) => [id, brain.connection]),
+  );
+  check("status sebelum restart punya bukti terhubung dan kolom kosong yang jelas",
+    connectionsBeforeRestart.openai.state === "terhubung" &&
+    connectionsBeforeRestart.codex.state === "terhubung" &&
+    connectionsBeforeRestart.custom.state === "terhubung" &&
+    connectionsBeforeRestart.generic.state === "belum-diatur",
+    JSON.stringify(connectionStates(settings.brains)));
   const restartChat = await sendChat(`direct:${d.id}`, "CHAT-RESTART-ANTRE");
   check("antrean chat disiapkan sebelum restart", restartChat.queued[0].status === "antrean");
 
@@ -1966,6 +2290,16 @@ try {
     state.tasks.some((t) => t.parentTaskId && t.depth === 2) &&
     !JSON.stringify(state).includes(MCP_SECRET));
   check("harness utama tetap", state.harness.mainHarness === "openai");
+  settings = await api("GET", "/api/settings/harness");
+  check("status 12 harness, waktu, sumber, dan alasannya bertahan setelah restart",
+    JSON.stringify(Object.fromEntries(
+      Object.entries(settings.brains).map(([id, brain]) => [id, brain.connection]),
+    )) === JSON.stringify(connectionsBeforeRestart) &&
+    JSON.stringify(Object.fromEntries(
+      Object.entries(state.harness.brains).map(([id, brain]) => [id, brain.connection]),
+    )) === JSON.stringify(connectionsBeforeRestart) &&
+    !JSON.stringify(settings).includes(SECRET) &&
+    !JSON.stringify(settings).includes("brainChecks"));
   check("setelah restart grup, riwayat, berkas, notifikasi, dan pengaturan chat terbaca lagi",
     state.chat.groups.some((group) => group.id === chatGroup.id) &&
     state.chat.groups.some((group) => group.id === roomGroup.id && group.roomId === "robotik") &&
@@ -1980,8 +2314,12 @@ try {
   });
   await waitReply(`direct:${d.id}`, "CHAT-RESTART-ANTRE", d.id);
   check("antrean chat yang terputus restart lanjut setelah otak tersambung", true);
+  settings = await api("GET", "/api/settings/harness");
+  check("panggilan antrean sesudah restart memperbarui status generic",
+    settings.brains.generic.connection.state === "terhubung" &&
+    settings.brains.generic.connection.source === "panggilan");
 
-  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, MCP HTTP, dan transkripsi lokal mock; chat dan berkas lokal sungguhan; batas visual, bahasa gerak, mode chat sidebar, struktur Figma, dan token warna lembut diuji dari modul dan bundle — jalur mexoffice-nya yang dibuktikan.`);
+  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, MCP HTTP, dan transkripsi lokal mock; status 12 harness dibuktikan dari konfigurasi persis, tes dan panggilan mock, kegagalan, chat, dan restart; chat dan berkas lokal sungguhan; batas visual, bahasa gerak, mode chat sidebar, struktur Figma, token warna lembut, teks sidebar utuh, dan indikator harness diuji dari modul, source, dan bundle. Jalur mexoffice-nya yang dibuktikan.`);
 } finally {
   await stopOffice();
   mock.close();

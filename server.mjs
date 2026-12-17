@@ -3,11 +3,11 @@ import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { inflateRawSync, inflateSync } from "node:zlib";
 
-// mexoffice v0.3.11: kantor harness lokal.
+// mexoffice v0.3.12: kantor harness lokal.
 //
 // Satu server lokal tanpa dependency runtime. Ia menyimpan kantor, memori,
 // dan pengaturan harness di folder data/ milik pengguna, lalu menjalankan
@@ -53,6 +53,10 @@ import { inflateRawSync, inflateSync } from "node:zlib";
 // memakai antrean, berkas, tugas, serta kartu izin di file ini.
 // v0.3.11 juga hanya mengubah browser: struktur Figma pemilik kantor,
 // warna yang dilembutkan, filter percakapan, dan pengaturan berkolom.
+// v0.3.12 menyimpan hasil tes dan panggilan harness terakhir untuk
+// konfigurasi persis yang diuji, diikat sidik jari satu arah. Status
+// terhubung tidak ditebak dari kolom yang terisi, kunci tidak pernah
+// ikut ke browser, dan konfigurasi yang berubah mulai belum dites lagi.
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -283,6 +287,12 @@ const emptyConfig = () => ({
   workspaceRoot: "",
   brains: Object.fromEntries(Object.keys(BRAINS).map((id) => [id, emptyBrain()])),
   /**
+   * Hasil tes dan panggilan terakhir per jalur, dikunci sidik jari
+   * SHA-256 konfigurasi persisnya. Sidik jarinya satu arah dan tinggal
+   * di config.json lokal; browser hanya menerima status turunannya.
+   */
+  brainChecks: {},
+  /**
    * Server MCP milik kantor, termasuk token / env / header-nya. Tinggal
    * di config.json (0600, .gitignore) bersama kunci harness, dan nilai
    * rahasianya tidak pernah dikirim balik ke browser.
@@ -443,6 +453,28 @@ function normalizeConfig(raw) {
     if (!["openai", "anthropic"].includes(config.brains[id].format)) {
       config.brains[id].format = "openai";
     }
+  }
+  config.brainChecks = {};
+  for (const id of Object.keys(BRAINS)) {
+    const savedChecks =
+      source.brainChecks?.[id] && typeof source.brainChecks[id] === "object"
+        ? source.brainChecks[id]
+        : {};
+    const checks = Object.entries(savedChecks)
+      .filter(([fingerprint, check]) =>
+        /^[a-f0-9]{64}$/.test(fingerprint) &&
+        check && typeof check === "object" &&
+        typeof check.ok === "boolean" &&
+        typeof check.at === "string" && Number.isFinite(Date.parse(check.at)))
+      .sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at))
+      .slice(0, 4)
+      .map(([fingerprint, check]) => [fingerprint, {
+        ok: check.ok,
+        at: check.at,
+        message: typeof check.message === "string" ? check.message.slice(0, 500) : "",
+        source: check.source === "tes" ? "tes" : "panggilan",
+      }]);
+    if (checks.length) config.brainChecks[id] = Object.fromEntries(checks);
   }
   config.mcpServers = (Array.isArray(source.mcpServers) ? source.mcpServers : [])
     .filter((server) => server && typeof server.id === "string")
@@ -688,13 +720,133 @@ function requireBrain(id, draft = {}) {
   return brain;
 }
 
+/**
+ * Sidik jari satu arah dari konfigurasi yang benar-benar dipakai satu
+ * jalur. Kunci ikut di-hash supaya kunci yang diganti tidak mewarisi
+ * status kunci lama, tetapi nilai kuncinya sendiri tidak disimpan di
+ * catatan koneksi dan sidik jarinya tidak dikirim ke browser.
+ */
+function brainFingerprint(brain) {
+  return createHash("sha256")
+    .update(JSON.stringify([
+      brain.id,
+      brain.kind,
+      brain.format,
+      brain.model,
+      brain.baseUrl,
+      brain.command,
+      brain.agentId,
+      brain.kind === "openbot" ? openBotAutomationDir(brain) : brain.automationDir,
+      brain.apiKey,
+    ]))
+    .digest("hex");
+}
+
+/**
+ * Status koneksi yang bisa dibuktikan server ini. Kolom lengkap saja
+ * belum berarti terhubung: jalur CLI dan harness eksternal punya nilai
+ * bawaan, jadi tanpa tes atau panggilan untuk konfigurasi persis ini
+ * statusnya belum dites. Hasil terakhir yang cocok menentukan
+ * terhubung atau gagal, termasuk setelah server dinyalakan lagi.
+ */
+function brainConnection(brain) {
+  const missing = brainMissing(brain);
+  if (missing) {
+    return {
+      state: "belum-diatur",
+      label: "Belum diatur",
+      detail: `${missing[0].toUpperCase()}${missing.slice(1)} belum diisi.`,
+      checkedAt: null,
+      source: null,
+    };
+  }
+  const check = config.brainChecks?.[brain.id]?.[brainFingerprint(brain)];
+  if (!check) {
+    return {
+      state: "belum-dites",
+      label: "Belum dites",
+      detail: "Konfigurasinya lengkap, tetapi belum ada tes atau panggilan untuk konfigurasi persis ini.",
+      checkedAt: null,
+      source: null,
+    };
+  }
+  return check.ok
+    ? {
+        state: "terhubung",
+        label: "Terhubung",
+        detail: check.message || "Panggilan terakhir berhasil.",
+        checkedAt: check.at,
+        source: check.source,
+      }
+    : {
+        state: "gagal",
+        label: "Gagal",
+        detail: check.message || "Tes atau panggilan terakhir gagal.",
+        checkedAt: check.at,
+        source: check.source,
+      };
+}
+
+/**
+ * Catat satu hasil nyata tanpa membiarkan kegagalan menulis catatan
+ * menutupi hasil harness-nya sendiri. Empat konfigurasi terakhir per
+ * jalur dipertahankan, jadi mengetes draf lain tidak menghapus status
+ * konfigurasi tersimpan yang masih cocok.
+ */
+async function recordBrainCheck(brain, ok, message, source) {
+  const fingerprint = brainFingerprint(brain);
+  const check = {
+    ok,
+    at: new Date().toISOString(),
+    message: redact(message || "", brain.apiKey).slice(0, 500),
+    source,
+  };
+  try {
+    await mutateConfig((current) => {
+      current.brainChecks = current.brainChecks || {};
+      const checks = {
+        ...(current.brainChecks[brain.id] || {}),
+        [fingerprint]: check,
+      };
+      current.brainChecks[brain.id] = Object.fromEntries(
+        Object.entries(checks)
+          .sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at))
+          .slice(0, 4),
+      );
+    });
+  } catch {
+    // Status di memori proses ini tetap jujur walau file lokal sedang
+    // tidak bisa ditulis; hasil tes atau panggilan aslinya yang menang.
+    config.brainChecks = config.brainChecks || {};
+    config.brainChecks[brain.id] = {
+      ...(config.brainChecks[brain.id] || {}),
+      [fingerprint]: check,
+    };
+  }
+  return brainConnection(brain);
+}
+
+function brainStatusView(brain) {
+  return {
+    id: brain.id,
+    label: brain.label,
+    configured: !brainMissing(brain),
+    connection: brainConnection(brain),
+  };
+}
+
 function harnessStatus() {
   const main = effectiveBrain(config.mainHarness);
+  const brains = Object.fromEntries(
+    Object.keys(BRAINS).map((id) => [id, brainStatusView(effectiveBrain(id))]),
+  );
   return {
     mainHarness: main.id,
     label: main.label,
     model: main.kind === "cli" ? main.command : main.kind === "openbot" ? main.agentId : main.model,
     configured: !brainMissing(main),
+    connection: brains[main.id].connection,
+    brains,
     permissionMode: config.permissionMode,
   };
 }
@@ -715,6 +867,7 @@ function harnessSettings() {
           agentId: brain.agentId, automationDir: brain.automationDir,
           hasApiKey: Boolean(brain.apiKey), apiKeySource: brain.apiKeySource,
           configured: !brainMissing(brain),
+          connection: brainConnection(brain),
         }];
       }),
     ),
@@ -726,9 +879,6 @@ function brainIdFor(employee) {
     ? employee.harnessId
     : config.mainHarness;
 }
-
-/** Hasil panggilan otak terakhir di proses ini, untuk status chat yang jujur. */
-const brainHealth = new Map();
 
 /**
  * Kemampuan yang bisa dikenali dari provider dan nama model. Ini
@@ -1095,13 +1245,15 @@ async function callOpenBot(brain, { system, messages, timeoutMs }) {
 async function callBrain({
   brainId, draft = {}, system, messages,
   maxTokens = 1600, timeoutMs = 120_000, cwd = ROOT, images = [],
+  checkSource = "panggilan",
 }) {
   const brain = requireBrain(brainId, draft);
+  if (images.length && brain.kind === "openbot") {
+    // Batas transport, bukan bukti koneksinya putus.
+    throw new HttpError(400, "OpenBot Local scripts hanya menerima teks, jadi gambarnya tidak dikirim.");
+  }
   let answer = "";
   try {
-    if (images.length && brain.kind === "openbot") {
-      throw new HttpError(400, "OpenBot Local scripts hanya menerima teks, jadi gambarnya tidak dikirim.");
-    }
     if (brain.kind === "cli") {
       answer = await callCliBrain(brain, { system, messages, timeoutMs, cwd, images });
     } else if (brain.kind === "openbot") {
@@ -1118,52 +1270,74 @@ async function callBrain({
       }
     }
   } catch (error) {
-    brainHealth.set(brain.id, {
-      ok: false,
-      at: new Date().toISOString(),
-      message: error instanceof Error ? error.message : "Tidak menjawab.",
-    });
-    if (error instanceof HttpError) throw error;
-    if (error?.name === "AbortError") {
-      throw new HttpError(504, `${brain.label} terlalu lama menjawab. Coba lagi sebentar ya.`);
-    }
-    throw new HttpError(502, `Tidak bisa menghubungi ${brain.label}. Cek apakah ia jalan, internet, dan pengaturannya. ${redact(error?.message || "", brain.apiKey)}`.trim());
+    const failure = error instanceof HttpError
+      ? error
+      : error?.name === "AbortError"
+        ? new HttpError(504, `${brain.label} terlalu lama menjawab. Coba lagi sebentar ya.`)
+        : new HttpError(502, `Tidak bisa menghubungi ${brain.label}. Cek apakah ia jalan, internet, dan pengaturannya. ${redact(error?.message || "", brain.apiKey)}`.trim());
+    await recordBrainCheck(brain, false, failure.message, checkSource);
+    throw failure;
   }
   const cleaned = String(answer || "").trim();
   if (!cleaned) {
-    brainHealth.set(brain.id, {
-      ok: false, at: new Date().toISOString(), message: `${brain.label} menjawab kosong.`,
-    });
-    throw new HttpError(502, `${brain.label} menjawab kosong. Cek pengaturannya lalu coba lagi.`);
+    const failure = new HttpError(502, `${brain.label} menjawab kosong. Cek pengaturannya lalu coba lagi.`);
+    await recordBrainCheck(brain, false, failure.message, checkSource);
+    throw failure;
   }
-  brainHealth.set(brain.id, { ok: true, at: new Date().toISOString(), message: "" });
+  await recordBrainCheck(
+    brain,
+    true,
+    checkSource === "tes" ? "Tes koneksi terakhir berhasil." : "Panggilan terakhir berhasil.",
+    checkSource,
+  );
   return cleaned;
 }
 
 async function testBrain(id, draft) {
   const brain = requireBrain(id, draft);
-  if (brain.kind === "cli") {
-    const result = await runProcess(brain.command, ["--version"], { cwd: ROOT, timeoutMs: 30_000 });
-    if (result.error?.code === "ENOENT") {
-      throw new HttpError(400, `${brain.label} tidak ketemu (perintah "${brain.command}"). Pasang CLI-nya dulu, atau isi path perintahnya.`);
+  try {
+    let message;
+    if (brain.kind === "cli") {
+      const result = await runProcess(brain.command, ["--version"], { cwd: ROOT, timeoutMs: 30_000 });
+      if (result.error?.code === "ENOENT") {
+        throw new HttpError(400, `${brain.label} tidak ketemu (perintah "${brain.command}"). Pasang CLI-nya dulu, atau isi path perintahnya.`);
+      }
+      if (result.timedOut) {
+        throw new HttpError(504, `${brain.label} terlalu lama menjawab --version. Cek CLI-nya di terminal lalu coba lagi.`);
+      }
+      if (result.code !== 0) {
+        throw new HttpError(502, `${brain.label} ada, tapi --version berhenti dengan kode ${result.code}: ${redact(result.stderr || result.stdout, "") || "tanpa pesan"}`);
+      }
+      const version = (result.stdout || result.stderr).trim().split("\n")[0] || "terpasang";
+      message = `${brain.label} ketemu: ${version}. Tes ini menjalankan --version; pastikan CLI-nya sudah login di terminal sebelum karyawan mulai kerja.`;
+    } else if (brain.kind === "openbot") {
+      const { agent } = await openBotSession(brain);
+      message = `OpenBot tersambung, agent "${agent.name || agent.id}" siap menerima tugas.`;
+    } else {
+      await callBrain({
+        brainId: id, draft,
+        system: "Kamu sedang dites oleh mexoffice. Balas sangat singkat.",
+        messages: [{ role: "user", content: "Balas hanya: OK" }],
+        maxTokens: 128, timeoutMs: 60_000, checkSource: "tes",
+      });
+      message = `${brain.label} tersambung dengan model ${brain.model}.`;
     }
-    if (result.code !== 0) {
-      throw new HttpError(502, `${brain.label} ada, tapi --version berhenti dengan kode ${result.code}: ${redact(result.stderr || result.stdout, "") || "tanpa pesan"}`);
+    const connection = await recordBrainCheck(brain, true, message, "tes");
+    return { message, connection };
+  } catch (error) {
+    // Jalur HTTP sudah dicatat callBrain dengan pesan yang sama. CLI
+    // dan OpenBot dicatat di sini, jadi kegagalan tesnya tidak hilang
+    // hanya karena tesnya tidak mengirim prompt.
+    if (brain.kind === "cli" || brain.kind === "openbot") {
+      await recordBrainCheck(
+        brain,
+        false,
+        error instanceof Error ? error.message : `${brain.label} tidak menjawab.`,
+        "tes",
+      );
     }
-    const version = (result.stdout || result.stderr).trim().split("\n")[0] || "terpasang";
-    return `${brain.label} ketemu: ${version}. Pastikan CLI-nya sudah login di terminal sebelum karyawan mulai kerja.`;
+    throw error;
   }
-  if (brain.kind === "openbot") {
-    const { agent } = await openBotSession(brain);
-    return `OpenBot tersambung, agent "${agent.name || agent.id}" siap menerima tugas.`;
-  }
-  await callBrain({
-    brainId: id, draft,
-    system: "Kamu sedang dites oleh mexoffice. Balas sangat singkat.",
-    messages: [{ role: "user", content: "Balas hanya: OK" }],
-    maxTokens: 128, timeoutMs: 60_000,
-  });
-  return `${brain.label} tersambung dengan model ${brain.model}.`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1585,7 +1759,7 @@ function mcpErrorText(error) {
 const MCP_INITIALIZE = {
   protocolVersion: MCP_PROTOCOL_VERSION,
   capabilities: {},
-  clientInfo: { name: "mexoffice", version: "0.3.11" },
+  clientInfo: { name: "mexoffice", version: "0.3.12" },
 };
 
 /**
@@ -2638,15 +2812,23 @@ function chatStatusFor(employee) {
       label: `Otak tidak tersambung: ${missing} belum diisi`,
     };
   }
-  const health = brainHealth.get(brain.id);
-  if (health && !health.ok) {
+  const connection = brainConnection(brain);
+  if (connection.state === "gagal") {
     return {
       ...base,
       state: "tidak-tersambung",
-      label: `Otak tidak tersambung: ${health.message}`,
+      label: `Otak tidak tersambung: ${connection.detail}`,
     };
   }
+  if (connection.state === "belum-dites") {
+    return { ...base, state: "belum-dites", label: "Harness belum dites" };
+  }
   return { ...base, state: "online", label: "Online" };
+}
+
+/** Belum dites tetap boleh dicoba; panggilan aslinya yang menentukan. */
+function chatCanRunNow(status) {
+  return status.state === "online" || status.state === "belum-dites";
 }
 
 function chatFileView(file) {
@@ -3469,7 +3651,7 @@ async function sendChat({
     .map((job) => data.employees.find((employee) => employee.id === job.employeeId))
     .filter(Boolean)
     .map((employee) => ({ employee, status: chatStatusFor(employee) }))
-    .filter(({ status }) => status.state !== "online");
+    .filter(({ status }) => !chatCanRunNow(status));
   let notice = selection.notice;
   if (voiceWithoutTranscript) {
     notice = files.find((file) => file.kind === "voice")?.extractionNote ||
@@ -3478,7 +3660,7 @@ async function sendChat({
     notice = waiting
       .map(({ employee, status }) => `${employee.name} ${status.label.toLowerCase()}; pesanmu masuk antrean.`)
       .join(" ");
-  } else if (taskEmployee && chatStatusFor(taskEmployee).state !== "online" && !refusal) {
+  } else if (taskEmployee && !chatCanRunNow(chatStatusFor(taskEmployee)) && !refusal) {
     notice = `${taskEmployee.name} ${chatStatusFor(taskEmployee).label.toLowerCase()}; tugasnya masuk antrean.`;
   }
 
@@ -3600,7 +3782,7 @@ async function handleApi(request, response, url) {
   const body = method === "POST" || method === "PUT" ? await readBody(request) : {};
 
   if (method === "GET" && pathname === "/api/health") {
-    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.11" });
+    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.12" });
   }
 
   if (method === "GET" && pathname === "/api/office") {
@@ -3983,7 +4165,7 @@ async function handleApi(request, response, url) {
         content: cleanString(turn.text ?? "", "Riwayat obrolan", { max: 2000 }),
       }))
       .filter((turn) => turn.content);
-    if (chatStatusFor(employee).state !== "online") {
+    if (!chatCanRunNow(chatStatusFor(employee))) {
       const queued = await sendChat({
         conversationId: directConversationId(employee.id),
         text: message,
@@ -4168,7 +4350,8 @@ async function handleApi(request, response, url) {
         else if (draft.apiKey) saved.apiKey = draft.apiKey;
       }
     });
-    brainHealth.clear();
+    // Catatan koneksi tidak dihapus saat menyimpan: sidik jari yang
+    // masih cocok tetap berlaku, konfigurasi yang berubah belum dites.
     await pumpTasks();
     await pumpChatQueue();
     return sendJson(response, 200, harnessSettings());
@@ -4178,8 +4361,8 @@ async function handleApi(request, response, url) {
     const id = body.brain;
     if (!BRAINS[id]) throw new HttpError(400, "Harness tidak dikenal.");
     const draft = brainDraft(id, body);
-    const message = await testBrain(id, draft);
-    return sendJson(response, 200, { ok: true, brain: id, message });
+    const { message, connection } = await testBrain(id, draft);
+    return sendJson(response, 200, { ok: true, brain: id, message, connection });
   }
 
   throw new HttpError(404, "Endpoint lokal tidak ditemukan.");
@@ -4251,7 +4434,7 @@ const server = createServer(async (request, response) => {
 void pumpTasks().then(() => pumpChatQueue());
 
 server.listen(PORT, HOST, () => {
-  console.log(`mexoffice v0.3.11: kantor harness jalan di http://${HOST}:${PORT}`);
+  console.log(`mexoffice v0.3.12: kantor harness jalan di http://${HOST}:${PORT}`);
   console.log(`Data lokal: ${DATA_DIR}`);
   console.log("Tekan Ctrl+C untuk berhenti.");
 });

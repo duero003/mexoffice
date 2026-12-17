@@ -195,11 +195,39 @@ export interface Approval {
   createdAt: string;
 }
 
+export type BrainConnectionState =
+  | "terhubung"
+  | "belum-dites"
+  | "belum-diatur"
+  | "gagal";
+
+/**
+ * What the local server can prove about one exact configuration.
+ * Complete fields alone are "belum-dites", never "terhubung": only a
+ * recorded connection test or real call can connect or fail a brain.
+ */
+export interface BrainConnection {
+  state: BrainConnectionState;
+  label: string;
+  detail: string;
+  checkedAt: string | null;
+  source: "tes" | "panggilan" | null;
+}
+
+export interface HarnessBrainStatus {
+  id: BrainId;
+  label: string;
+  configured: boolean;
+  connection: BrainConnection;
+}
+
 export interface HarnessStatus {
   mainHarness: BrainId;
   label: string;
   model: string;
   configured: boolean;
+  connection: BrainConnection;
+  brains: Record<BrainId, HarnessBrainStatus>;
   permissionMode: PermissionMode;
 }
 
@@ -281,7 +309,7 @@ export interface ChatSettings {
 }
 
 export interface ChatStatus {
-  state: "online" | "sibuk" | "tidak-tersambung";
+  state: "online" | "belum-dites" | "sibuk" | "tidak-tersambung";
   label: string;
   queuedChat: number;
   queuedTasks: number;
@@ -339,6 +367,7 @@ export interface BrainConfigView {
   hasApiKey: boolean;
   apiKeySource: "file" | "env" | null;
   configured: boolean;
+  connection: BrainConnection;
 }
 
 export interface HarnessSettings {
@@ -527,7 +556,7 @@ export const api = {
   }) => request<HarnessSettings>("/api/settings/harness", json("PUT", args)),
 
   testBrain: (args: { brain: BrainId } & BrainDraft) =>
-    request<{ ok: boolean; brain: BrainId; message: string }>(
+    request<{ ok: boolean; brain: BrainId; message: string; connection: BrainConnection }>(
       "/api/settings/harness/test",
       json("POST", args),
     ),
