@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3.9 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.10 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -65,7 +65,14 @@
 // status dan antrean, belum dibaca, berkas dan gambar dengan aturan
 // kemampuan, dokumen lokal, voice note lewat perintah lokal mock,
 // tugas dari chat beserta berkas hasilnya, dan kapsul atas overlay
-// tanpa bidang persegi di belakangnya dari CSS bundle.
+// tanpa bidang persegi di belakangnya dari CSS bundle. v0.3.10
+// mengimpor status mode chat yang sama dengan bundle: daftar
+// percakapan menggantikan sidebar menu lalu memulihkan bentuk
+// tersimpannya, cari dan sematan tidak menggandakan percakapan, HP
+// mulai dari daftar, dan geometri kapsul rel/menu/chat dibaca sebagai
+// angka dari source serta bundle. Pratinjau satu baris ellipsis,
+// kepala utas profil/pengaturan, dan saklar Pesan/Tugas juga
+// dibuktikan dari source dan bundle sungguhan.
 // Akun, CLI, dan server MCP
 // pihak ketiga tetap harus dites dari kantor.
 
@@ -84,19 +91,25 @@ import {
   visualProfile,
 } from "../src/visualQuality.mjs";
 import {
+  CHAT_PINNED_STORAGE_KEY,
   FLOATING_MENU_IDS,
   PAGE_MENU_IDS,
   PANEL_IDS,
   SIDEBAR_MODES,
   SIDEBAR_STORAGE_KEY,
+  arrangeChatConversations,
+  chatPhoneSurface,
   cleanViewState,
   escapeUiAction,
   isCleanViewKey,
+  normalizePinnedConversationIds,
   normalizeSidebarMode,
   officePausedForUi,
   panelAfterNav,
   panelSurface,
   sidebarAfterAction,
+  sidebarSurface,
+  togglePinnedConversation,
 } from "../src/uiState.mjs";
 import {
   MOTION_DURATIONS,
@@ -456,9 +469,9 @@ function brainDrafts() {
 }
 
 try {
-  console.log("mexoffice v0.3.9: verifikasi dari data kosong");
+  console.log("mexoffice v0.3.10: verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.9", health.version === "0.3.9");
+  check("server jalan, versi 0.3.10", health.version === "0.3.10");
 
   // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
   const automatic = visualProfile("otomatis");
@@ -563,6 +576,52 @@ try {
     officePausedForUi("karyawan") &&
     FLOATING_MENU_IDS.every((id) => !officePausedForUi(id)) &&
     !officePausedForUi(null) && officePausedForUi(null, true));
+  // Mode chat sidebar v0.3.10: fungsi yang sama persis dengan bundle.
+  check("Chat menggantikan sidebar menu dari bentuk tersimpan mana pun",
+    SIDEBAR_MODES.every((mode) => sidebarSurface("chat", mode) === "chat"));
+  check("keluar Chat memulihkan sidebar penuh, rel, atau sembunyi persis",
+    SIDEBAR_MODES.every((mode) =>
+      sidebarSurface(null, mode) === mode && sidebarSurface("tim", mode) === mode));
+  check("sematan chat lokal menolak JSON rusak, kosong, bukan teks, dan duplikat",
+    CHAT_PINNED_STORAGE_KEY === "mexoffice.chatPinned.v1" &&
+    normalizePinnedConversationIds("{rusak").length === 0 &&
+    normalizePinnedConversationIds(null).length === 0 &&
+    JSON.stringify(normalizePinnedConversationIds('[" direct:a ", "", 7, "direct:a", "group:b"]')) ===
+      JSON.stringify(["direct:a", "group:b"]));
+  check("semat dan lepas sematan tidak mengubah sematan lain",
+    JSON.stringify(togglePinnedConversation(["direct:a"], "group:b")) ===
+      JSON.stringify(["direct:a", "group:b"]) &&
+    JSON.stringify(togglePinnedConversation(["direct:a", "group:b"], "direct:a")) ===
+      JSON.stringify(["group:b"]) &&
+    JSON.stringify(togglePinnedConversation(["direct:a"], "  ")) ===
+      JSON.stringify(["direct:a"]));
+  const chatListFixture = [
+    { id: "direct:dadang", title: "dadang", group: null, searchText: "dadang Editor OpenCode Otak saya OpenCode, dan model yang jalan" },
+    { id: "direct:sari", title: "Sari", group: null, searchText: "Sari Desainer thumbnail" },
+    { id: "group:robotik", title: "Grup Lab Robotik", group: {}, searchText: "Grup Lab Robotik dadang Sari render" },
+    { id: "group:produksi", title: "Produksi", group: {}, searchText: "Produksi Sari jadwal" },
+  ];
+  const pinnedChatList = arrangeChatConversations(
+    chatListFixture, "", ["group:robotik", "direct:dadang", "hilang"],
+  );
+  check("daftar chat: sematan sekali di atas, langsung dan grup tidak menggandakannya",
+    pinnedChatList.pinned.map((item) => item.id).join(",") === "direct:dadang,group:robotik" &&
+    pinnedChatList.direct.map((item) => item.id).join(",") === "direct:sari" &&
+    pinnedChatList.groups.map((item) => item.id).join(",") === "group:produksi" &&
+    pinnedChatList.total === 4);
+  check("cari percakapan menemukan orang, grup, ruangan, jobdesk, dan pesan tanpa peduli kapital",
+    arrangeChatConversations(chatListFixture, "DADANG", []).total === 2 &&
+    arrangeChatConversations(chatListFixture, "lab robotik", []).groups[0]?.id === "group:robotik" &&
+    arrangeChatConversations(chatListFixture, "thumbnail", []).direct[0]?.id === "direct:sari" &&
+    arrangeChatConversations(chatListFixture, "MODEL YANG JALAN", []).direct[0]?.id === "direct:dadang" &&
+    arrangeChatConversations(chatListFixture, "tidak-ada", []).total === 0 &&
+    arrangeChatConversations(chatListFixture, "  ", []).total === 4);
+  check("HP mulai dari daftar chat, lalu utas untuk pilihan, editor, atau profil",
+    chatPhoneSurface() === "daftar" &&
+    chatPhoneSurface({ selectedId: null }) === "daftar" &&
+    chatPhoneSurface({ selectedId: "direct:dadang" }) === "utas" &&
+    chatPhoneSurface({ editorOpen: true }) === "utas" &&
+    chatPhoneSurface({ profileOpen: true }) === "utas");
   check("Esc memunculkan UI lagi, kecuali saat ruangan dizoom",
     escapeUiAction({ uiHidden: true }) === "tampilkan-ui" &&
     escapeUiAction({ uiHidden: true, roomFocused: true }) === null);
@@ -1302,7 +1361,7 @@ try {
   check("satu navigasi utama berisi semua menu di bundle",
     ["Navigasi utama", "Kantor", "Tim", "Tugas", "Rapat", "Papan catatan",
       "Harness", "Skill & MCP", "Delegasi", "Pengaturan", "Karakter & kantor",
-      "Menu lain", "Chat", "v0.3.9", "Pasang skill ke karyawan",
+      "Menu lain", "Chat", "v0.3.10", "Pasang skill ke karyawan",
       "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)));
   check("menu didefinisikan sekali, sidebar dan bilah bawah memakainya",
     appSource.split('aria-label="Navigasi utama"').length - 1 === 2 &&
@@ -1313,7 +1372,8 @@ try {
     appSource.includes("MOBILE_MENU_ITEMS.map"));
   check("sidebar kapsul berlabel di layar lebar, bilah bawah membulat di HP",
     appSource.includes("ui-capsule-back hidden shrink-0 md:block") &&
-    appSource.includes('sidebarMode === "rel" ? "w-[100px]" : "w-[236px] lg:w-[272px]"') &&
+    appSource.includes('"ui-capsule-rail"') &&
+    appSource.includes('"ui-capsule-chat"') &&
     appSource.includes("ui-sidebar flex h-full flex-col overflow-hidden") &&
     appSource.includes("ui-mobile-capsule ui-shadow-card") &&
     appSource.includes('const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "chat", "tugas", "rapat"]') &&
@@ -1346,8 +1406,9 @@ try {
     appSource.indexOf("<ApprovalCards approvals=") >
       appSource.indexOf('panel === "pengaturan"') &&
     appSource.includes("Tugas berbahaya — selalu minta izin"));
-  check("semua panel satu tombol Tutup berlabel dan area luar yang bisa diketuk",
-    appSource.split("onClose={closePanel}").length - 1 === 10 &&
+  check("panel Sheet satu tombol Tutup, Chat keluar lewat Kantor, area luar bisa diketuk",
+    appSource.split("onClose={closePanel}").length - 1 === 9 &&
+    appSource.includes('onClose: () => setPanel(null)') &&
     appSource.includes('const closePanel = () => setPanel(null);') &&
     !appSource.includes('onClose={() => setPanel("tim")}') &&
     appSource.includes('aria-label="Tutup panel" onClick={onClose}') &&
@@ -1360,7 +1421,8 @@ try {
     appSource.includes("min-h-[54px] w-full") &&
     appSource.includes("pb-safe-offset-3 sm:hidden"));
   check("mode bersih menyembunyikan sidebar dan bilah bawah saja, bukan bilah atas",
-    appSource.split('uiHidden ? "hidden"').length - 1 === 2 &&
+    appSource.split('uiHidden ? "hidden"').length - 1 === 1 &&
+    appSource.includes('uiHidden || panel === "chat" ? "hidden"') &&
     appSource.includes("const stageFree = !uiHidden && !dialogue && !session && !focusedZone && !panel && !interiorRoom;") &&
     appSource.includes("stageFree && !menuOpen") &&
     appSource.includes("enterCleanView") &&
@@ -1517,13 +1579,13 @@ try {
     appSource.includes('aria-label="Status harness dan chat"') &&
     appSource.includes("lagi mengetik") &&
     appSource.includes("Chat siap di kantor") &&
-    appSource.includes("kantor harness · ") && appSource.includes("v0.3.9"));
+    appSource.includes("kantor harness · ") && appSource.includes("v0.3.10"));
   check("kantor tanpa bingkai panggung, mengisi ruang sampai tepi layar",
     !appSource.includes("ui-stage") && !themeSource.includes(".ui-stage") &&
     appSource.includes('className="design-shell flex h-dvh w-full overflow-hidden"') &&
     appSource.includes("relative min-h-0 flex-1 overflow-hidden bg-[#333333]") &&
     appSource.split("bg-[#333333]").length - 1 === 1 &&
-    appSource.includes('{sidebarMode !== "sembunyi" && (') &&
+    appSource.includes('{shownSidebar !== "sembunyi" && (') &&
     officeSource.length > 100000);
   check("kartu statistik, avatar bertumpuk, dan ringkasan harness nyata",
     appSource.includes("function AvatarStack") &&
@@ -1559,7 +1621,7 @@ try {
     appSource.includes('changeSidebar("lipat")') &&
     appSource.includes('changeSidebar("sembunyikan")') &&
     appSource.includes('changeSidebar("tampilkan")') &&
-    appSource.includes('{sidebarMode !== "sembunyi" && ('));
+    appSource.includes('{shownSidebar !== "sembunyi" && ('));
   check("rel ikon menu yang sama, nama di hover, status dan Bersih tetap",
     appSource.includes('section.items.map(sidebarMode === "rel" ? railItem : sidebarItem)') &&
     appSource.includes("const railItem = (id: NavId)") &&
@@ -1574,7 +1636,8 @@ try {
     appSource.includes("flex h-9 shrink-0 items-center gap-2 rounded-full bg-[var(--ink)] px-3.5") &&
     appSource.includes("orang di kantor"));
   check("bilah atas tidak pernah disembunyikan, tombol sidebar ada di dalamnya",
-    appSource.split('uiHidden ? "hidden"').length - 1 === 2 &&
+    appSource.split('uiHidden ? "hidden"').length - 1 === 1 &&
+    appSource.includes('uiHidden || panel === "chat" ? "hidden"') &&
     appSource.indexOf('aria-label="Tampilkan sidebar"') >
       appSource.indexOf("ui-top-capsule flex items-center") &&
     appSource.indexOf('aria-label="Tampilkan sidebar"') <
@@ -1595,17 +1658,30 @@ try {
   // kantor menunjukkan persis kegagalan itu.
   const cssNumber = (name) =>
     Number(themeSource.match(new RegExp(`${name}: (\\d+)px;`))?.[1]);
+  const cssNumbers = (name) =>
+    [...themeSource.matchAll(new RegExp(`${name}: (\\d+)px;`, "g"))]
+      .map((match) => Number(match[1]));
   const capsuleInset = cssNumber("--capsule-inset");
-  const capsuleInnerRadius = cssNumber("--capsule-inner-radius");
-  const capsuleOuterRadius = capsuleInnerRadius + capsuleInset;
+  const capsuleBlockGap = cssNumber("--capsule-block-gap");
+  const railInnerRadius = cssNumber("--capsule-rail-inner-radius");
+  const menuInnerRadius = cssNumber("--capsule-menu-inner-radius");
+  const chatInnerRadius = cssNumber("--capsule-chat-inner-radius");
   const topCapsuleHeight = cssNumber("--top-capsule-height");
-  const railOuter = Number(appSource.match(/sidebarMode === "rel" \? "w-\[(\d+)px\]"/)?.[1]);
+  const railOuter = cssNumber("--sidebar-rail-width");
   const railInner = railOuter - capsuleInset * 2;
-  const sidebarWidths = [railOuter, 236, 272];
-  const concentric = sidebarWidths.every((width) =>
-    width - capsuleOuterRadius ===
-      capsuleInset + (width - capsuleInset * 2 - capsuleInnerRadius) &&
-    capsuleOuterRadius === capsuleInset + capsuleInnerRadius);
+  const menuWidths = cssNumbers("--sidebar-menu-width");
+  const chatWidths = cssNumbers("--sidebar-chat-width");
+  const capsuleStates = [
+    { width: railOuter, innerRadius: railInnerRadius },
+    ...menuWidths.map((width) => ({ width, innerRadius: menuInnerRadius })),
+    ...chatWidths.map((width) => ({ width, innerRadius: chatInnerRadius })),
+  ];
+  const concentric = capsuleStates.every(({ width, innerRadius }) => {
+    const outerRadius = innerRadius + capsuleInset;
+    const innerWidth = width - capsuleInset * 2;
+    return outerRadius === capsuleInset + innerRadius &&
+      width - outerRadius === capsuleInset + (innerWidth - innerRadius);
+  });
   const topCapsuleRule = themeSource.match(/\.ui-top-capsule \{([^}]+)\}/)?.[1] ?? "";
   check("hanya sidebar kiri dan bilah atas, terpisah, tanpa bingkai kantor",
     !appSource.includes("ui-stage") && !themeSource.includes(".ui-stage") &&
@@ -1613,7 +1689,7 @@ try {
     appSource.includes('className="design-shell flex h-dvh w-full overflow-hidden"') &&
     appSource.includes("ui-capsule-back hidden shrink-0 md:block") &&
     appSource.includes("ui-top-capsule flex items-center") &&
-    appSource.includes('!uiHidden && sidebarMode !== "sembunyi" ? "ui-top-capsule-separate" : ""') &&
+    appSource.includes('sidebarVisible ? "ui-top-capsule-separate" : ""') &&
     appSource.includes("relative min-h-0 flex-1 overflow-hidden bg-[#333333]"));
   check("tidak ada latar gelap atau bayangan yang bocor di sudut kapsul",
     appSource.split("bg-[#333333]").length - 1 === 1 &&
@@ -1622,24 +1698,44 @@ try {
     themeSource.includes(".design-shell {\n  background: var(--bg);") &&
     !topCapsuleRule.includes("box-shadow") &&
     !themeSource.includes("0 14px 36px rgba(17, 17, 17, 0.14)"));
-  check("sidebar kapsul konsentris: inset seragam, pusat lengkungan sama",
-    capsuleInset === 12 && capsuleInnerRadius === 38 && capsuleOuterRadius === 50 &&
+  check("sidebar kapsul konsentris: satu siluet, inset seragam, pusat lengkungan sama",
+    capsuleInset === 12 && capsuleBlockGap === 12 &&
+    railInnerRadius === 38 && menuInnerRadius === 76 && chatInnerRadius === 88 &&
+    railInnerRadius + capsuleInset === 50 &&
+    menuInnerRadius + capsuleInset === 88 &&
+    chatInnerRadius + capsuleInset === 100 &&
     concentric &&
     themeSource.includes("--capsule-outer-radius: calc(var(--capsule-inner-radius) + var(--capsule-inset));") &&
-    themeSource.includes("border-radius: 0 var(--capsule-outer-radius) var(--capsule-outer-radius) 0;") &&
+    themeSource.includes("width: var(--sidebar-width);") &&
+    themeSource.includes("margin-block: var(--capsule-block-gap);") &&
+    themeSource.includes("border-radius: var(--capsule-outer-radius);") &&
+    !themeSource.includes("border-radius: 0 var(--capsule-outer-radius)") &&
     themeSource.includes("padding: var(--capsule-inset);") &&
     themeSource.includes("border-radius: var(--capsule-inner-radius);") &&
     stylesBundle.includes("--capsule-inset:12px") &&
-    stylesBundle.includes("--capsule-inner-radius:38px") &&
-    stylesBundle.includes("--capsule-outer-radius:calc(var(--capsule-inner-radius) + var(--capsule-inset))") &&
-    stylesBundle.includes(".ui-capsule-back{background:var(--ink);border-radius:0 var(--capsule-outer-radius)var(--capsule-outer-radius)0;padding:var(--capsule-inset)}") &&
+    stylesBundle.includes("--capsule-block-gap:12px") &&
+    stylesBundle.includes("--capsule-rail-inner-radius:38px") &&
+    stylesBundle.includes("--capsule-menu-inner-radius:76px") &&
+    stylesBundle.includes("--capsule-chat-inner-radius:88px") &&
+    stylesBundle.includes(".ui-capsule-back{--sidebar-width:var(--sidebar-menu-width);--capsule-inner-radius:var(--capsule-menu-inner-radius);--capsule-outer-radius:calc(var(--capsule-inner-radius) + var(--capsule-inset));width:var(--sidebar-width);margin-block:var(--capsule-block-gap);background:var(--ink);border-radius:var(--capsule-outer-radius);padding:var(--capsule-inset)}") &&
+    stylesBundle.includes(".ui-capsule-rail{--sidebar-width:var(--sidebar-rail-width);--capsule-inner-radius:var(--capsule-rail-inner-radius)}") &&
+    stylesBundle.includes(".ui-capsule-chat{--sidebar-width:var(--sidebar-chat-width);--capsule-inner-radius:var(--capsule-chat-inner-radius)}") &&
     stylesBundle.includes(".ui-sidebar{border-radius:var(--capsule-inner-radius);background:#fff}") &&
     appSource.indexOf("ui-capsule-back hidden") < appSource.indexOf("ui-sidebar flex h-full") &&
     appSource.indexOf("ui-sidebar flex h-full") < appSource.indexOf('aria-label="Navigasi utama"'));
+  check("sidebar chat lebih lebar dari menu di dua breakpoint, tanpa kolom kedua",
+    JSON.stringify(menuWidths) === JSON.stringify([236, 272]) &&
+    JSON.stringify(chatWidths) === JSON.stringify([304, 340]) &&
+    chatWidths.every((width, index) => width > menuWidths[index]) &&
+    stylesBundle.includes("--sidebar-menu-width:236px") &&
+    stylesBundle.includes("--sidebar-chat-width:304px") &&
+    stylesBundle.includes("--sidebar-menu-width:272px") &&
+    stylesBundle.includes("--sidebar-chat-width:340px") &&
+    appSource.split("ui-capsule-back hidden shrink-0 md:block").length - 1 === 1);
   check("rel ikon kapsul sejati: radius tepat setengah lebar dua lapisan",
     railOuter === 100 && railInner === 76 &&
-    capsuleOuterRadius * 2 === railOuter &&
-    capsuleInnerRadius * 2 === railInner);
+    (railInnerRadius + capsuleInset) * 2 === railOuter &&
+    railInnerRadius * 2 === railInner);
   check("bilah atas setengah kapsul: radius tepat setengah tinggi",
     topCapsuleHeight === 56 && topCapsuleHeight / 2 === 28 &&
     themeSource.includes("--top-capsule-radius: calc(var(--top-capsule-height) / 2);") &&
@@ -1650,10 +1746,10 @@ try {
     stylesBundle.includes(".ui-top-capsule{position:absolute;top:0;right:0;left:var(--top-capsule-left,0px);z-index:70;border-radius:0 0 var(--top-capsule-radius)var(--top-capsule-radius);height:var(--top-capsule-height);background:#fff;border-bottom:1px solid #11111114}") &&
     bundle.includes("ui-top-capsule") && bundle.includes("ui-capsule-back"));
   check("sidebar sembunyi: celah hilang, bilah atas memanjang bersih ke kiri",
-    appSource.includes('{sidebarMode !== "sembunyi" && (') &&
+    appSource.includes('{shownSidebar !== "sembunyi" && (') &&
     appSource.includes('className="ui-office-column flex min-w-0 flex-1 flex-col"') &&
-    appSource.includes('!uiHidden && sidebarMode !== "sembunyi" ? "ui-top-capsule-separate" : ""') &&
-    appSource.indexOf('{sidebarMode !== "sembunyi" && (') <
+    appSource.includes('sidebarVisible ? "ui-top-capsule-separate" : ""') &&
+    appSource.indexOf('{shownSidebar !== "sembunyi" && (') <
       appSource.indexOf('className="ui-office-column flex min-w-0 flex-1 flex-col"') &&
     appSource.indexOf('className="ui-office-column flex min-w-0 flex-1 flex-col"') <
       appSource.indexOf("ui-top-capsule flex items-center") &&
@@ -1693,7 +1789,7 @@ try {
   // Rel ikon dari screenshot pemilik kantor: scrollbar Windows menimpa
   // ikon dan memotong pil aktif. Sekarang scrollbar-nya tidak pernah
   // digambar, dan hitungan lebarnya membuktikan pil dan lencana muat.
-  const railContent = railInner - 16; // p-2 kapsul depan
+  const railContent = railInner - 16; // px-2 kapsul depan
   check("rel ikon bersih: tanpa scrollbar, ikon utuh, pil aktif tidak terpotong",
     themeSource.includes(".ui-rail-scroll {") &&
     themeSource.includes("scrollbar-width: none;") &&
@@ -1705,11 +1801,13 @@ try {
     appSource.includes("h-10 w-10 shrink-0 place-items-center rounded-full") &&
     appSource.includes("[@media(min-height:840px)]:h-11") &&
     appSource.includes('navBadgePill(id, "absolute -right-1 -top-1")'));
-  check("tiap menu membawa id-nya, permukaannya dari modul yang sama",
-    ["chat", "tim", "tugas", "delegasi", "rapat", "papan", "karyawan", "harness",
+  check("tiap menu Sheet membawa id-nya, Chat memakai permukaan shell sendiri",
+    ["tim", "tugas", "delegasi", "rapat", "papan", "karyawan", "harness",
       "kemampuan", "pengaturan"].every((id) => appSource.includes(`panelId="${id}"`)) &&
+    !appSource.includes('panelId="chat"') &&
+    appSource.includes('role="region" aria-label="Chat"') &&
     appSource.includes('if (panelSurface(panelId) === "halaman")') &&
-    appSource.split("<Sheet").length - 1 === 10);
+    appSource.split("<Sheet").length - 1 === 9);
   check("halaman penuh buram tanpa scrim, bisa kembali ke kantor",
     themeSource.includes(".ui-page {") && stylesBundle.includes(".ui-page{background:var(--panel)}") &&
     appSource.includes("ui-page absolute inset-0 flex flex-col overflow-hidden") &&
@@ -1750,11 +1848,76 @@ try {
     ["Chat dan grup", "Grup baru", "Grup ruangan", "Maksimum penyahut", "Cooldown, detik",
       "Chat & notifikasi", "Kemampuan model di chat", "Teks saja", "Putar suara perangkat",
       "Lihat papan tugas", "Balasan voice"].every((text) => bundle.includes(text)) &&
-    appSource.includes('<Sheet panelId="chat" title="Chat" onClose={closePanel} wide>') &&
-    appSource.includes("function ChatBoard") && appSource.includes("function ChatGroupEditor") &&
+    appSource.includes("function useChatWorkspace") && appSource.includes("function ChatGroupEditor") &&
     appSource.includes("function ChatSettingsPanel") && appSource.includes("MediaRecorder") &&
     appSource.includes("speechSynthesis") && appSource.includes("Notification.requestPermission") &&
     appSource.includes("belum dibaca") && appSource.includes("Istirahat:"));
+  check("mode Chat mengganti sidebar kiri, utas penuh, Kantor memulihkan menu",
+    appSource.includes("const shownSidebar = sidebarSurface(panel, sidebarMode);") &&
+    appSource.includes('shownSidebar === "chat" ? chatWorkspace.sidebar') &&
+    appSource.includes('"ui-capsule-chat"') &&
+    appSource.includes("{chatWorkspace.main}") &&
+    appSource.includes('(shownSidebar === "chat" && panelLeaving) ? "chrome-left-out" : "chrome-left-in"') &&
+    appSource.includes('aria-label="Keluar chat dan kembali ke kantor"') &&
+    appSource.includes("onClose: () => setPanel(null)") &&
+    !appSource.includes("md:grid-cols-[320px_minmax(0,1fr)]") &&
+    !appSource.includes("function ChatBoard") &&
+    ["Keluar chat dan kembali ke kantor", "Percakapan", "Grup baru"]
+      .every((text) => bundle.includes(text)));
+  check("pratinjau dadang satu baris ellipsis dan tidak bisa melebarkan daftar",
+    themeSource.includes(".ui-chat-preview {") &&
+    themeSource.includes("text-overflow: ellipsis;") &&
+    themeSource.includes("white-space: nowrap;") &&
+    stylesBundle.includes(".ui-chat-preview{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%}") &&
+    stylesBundle.includes("grid-template-columns:minmax(0,1fr)") &&
+    appSource.includes("grid grid-cols-[minmax(0,1fr)] gap-1") &&
+    appSource.includes("overflow-x-hidden overflow-y-auto") &&
+    appSource.includes("ui-chat-preview mt-0.5") &&
+    appSource.includes('.replace(/\\s+/g, " ").trim()') &&
+    bundle.includes("ui-chat-preview") && bundle.includes("grid-cols-[minmax(0,1fr)]"));
+  check("cari dan semat percakapan bekerja dari data nyata dan tersimpan lokal",
+    ["Cari percakapan", "Disematkan", "Sematkan", "Lepas sematan",
+      "Tidak ada percakapan yang cocok.", "mexoffice.chatPinned.v1"]
+      .every((text) => bundle.includes(text)) &&
+    appSource.includes("arrangeChatConversations(listItems, query, pinnedIds)") &&
+    appSource.includes("conversation.employee?.jobdesk") &&
+    appSource.includes("conversation.group?.roomName") &&
+    appSource.includes("conversationPreview(conversation)") &&
+    appSource.includes("localStorage.setItem(CHAT_PINNED_STORAGE_KEY, JSON.stringify(next))") &&
+    appSource.includes("aria-pressed={pinned}") &&
+    appSource.includes('section("Disematkan", arranged.pinned)'));
+  check("kepala utas membuka profil karyawan atau pengaturan grup asli",
+    ["Profil karyawan", "Kembali ke chat", "Edit karyawan", "Pengaturan grup",
+      "Otak dan model", "Workspace dan memori"].every((text) => bundle.includes(text)) &&
+    appSource.includes("Buka profil ${active.title}") &&
+    appSource.includes("Buka pengaturan grup ${active.title}") &&
+    appSource.includes("if (active.employee) setProfileOpen(true);") &&
+    appSource.includes("else if (active.group) setEditor(active.group);") &&
+    appSource.includes("effectiveMcpTools(profileEmployee, skills, mcpServers)") &&
+    appSource.includes("onEditEmployee(profileEmployee)") &&
+    appSource.includes('{initial ? "Pengaturan grup" : "Grup baru"}'));
+  check("saklar Pesan dan Tugas menjelaskan akibatnya sebelum dikirim",
+    ["Jawaban chat", "Antrean + alat", "Brief tugas", "Pelaksana",
+      "Kirim pesan", "Kirim tugas", "Kartu izin tetap berlaku"]
+      .every((text) => bundle.includes(text)) &&
+    appSource.includes('aria-pressed={mode === "pesan"}') &&
+    appSource.includes('aria-pressed={mode === "tugas"}') &&
+    appSource.includes('mode === "pesan" && active.group') &&
+    appSource.includes('mode === "pesan" && (') &&
+    appSource.includes("taskEmployeeId: mode === \"tugas\" ? taskEmployeeId : \"\""));
+  check("HP: daftar chat penuh lalu utas, kembali jelas, bilah bawah tidak menimpa",
+    appSource.includes("chatPhoneSurface({") &&
+    appSource.includes('phoneSurface === "daftar" ? "flex" : "hidden"') &&
+    appSource.includes('phoneSurface === "utas" ? "flex" : "hidden"') &&
+    appSource.includes('aria-label="Kembali ke daftar percakapan"') &&
+    appSource.includes('uiHidden || panel === "chat" ? "hidden"') &&
+    appSource.includes("pb-safe-offset-3 pt-3 md:hidden") &&
+    appSource.includes("pb-safe-offset-3 pt-3 sm:px-4 sm:pt-4 md:pb-4"));
+  check("kartu izin tetap di atas mode Chat dan mode bersih",
+    appSource.indexOf("<ApprovalCards approvals=") > appSource.indexOf("{chatWorkspace.main}") &&
+    appSource.includes('className="absolute inset-0 z-40" role="region" aria-label="Chat"') &&
+    appSource.includes("z-[80]") &&
+    !appSource.includes("{!uiHidden && <ApprovalCards"));
   check("jawaban chat memunculkan gelembung dan dialog kantor memakai riwayat yang sama",
     appSource.includes("seenChatMessageRef") &&
     appSource.includes("gameRef.current?.npcSay(") &&
@@ -1796,7 +1959,7 @@ try {
   await waitReply(`direct:${d.id}`, "CHAT-RESTART-ANTRE", d.id);
   check("antrean chat yang terputus restart lanjut setelah otak tersambung", true);
 
-  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, MCP HTTP, dan transkripsi lokal mock; chat dan berkas lokal sungguhan; batas visual, bahasa gerak, dan token desain monokrom diuji dari modul dan bundle — jalur mexoffice-nya yang dibuktikan.`);
+  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, MCP HTTP, dan transkripsi lokal mock; chat dan berkas lokal sungguhan; batas visual, bahasa gerak, mode chat sidebar, dan token desain monokrom diuji dari modul dan bundle — jalur mexoffice-nya yang dibuktikan.`);
 } finally {
   await stopOffice();
   mock.close();

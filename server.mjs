@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { inflateRawSync, inflateSync } from "node:zlib";
 
-// mexoffice v0.3.9: kantor harness lokal.
+// mexoffice v0.3.10: kantor harness lokal.
 //
 // Satu server lokal tanpa dependency runtime. Ia menyimpan kantor, memori,
 // dan pengaturan harness di folder data/ milik pengguna, lalu menjalankan
@@ -46,6 +46,11 @@ import { inflateRawSync, inflateSync } from "node:zlib";
 // lokal; dokumen diekstrak di server ini, voice note hanya ditranskrip
 // oleh perintah lokal yang dipilih pemilik, dan gambar hanya dikirim
 // ke otak yang memang ditandai bisa melihatnya.
+//
+// v0.3.10 tidak mengubah data atau jalur server chat itu. Daftar
+// percakapan pindah menggantikan sidebar kiri di browser, cari dan
+// sematan adalah preferensi lokal browser, dan utas yang sama tetap
+// memakai antrean, berkas, tugas, serta kartu izin di file ini.
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -1578,7 +1583,7 @@ function mcpErrorText(error) {
 const MCP_INITIALIZE = {
   protocolVersion: MCP_PROTOCOL_VERSION,
   capabilities: {},
-  clientInfo: { name: "mexoffice", version: "0.3.9" },
+  clientInfo: { name: "mexoffice", version: "0.3.10" },
 };
 
 /**
@@ -3593,7 +3598,7 @@ async function handleApi(request, response, url) {
   const body = method === "POST" || method === "PUT" ? await readBody(request) : {};
 
   if (method === "GET" && pathname === "/api/health") {
-    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.9" });
+    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.10" });
   }
 
   if (method === "GET" && pathname === "/api/office") {
@@ -4244,7 +4249,7 @@ const server = createServer(async (request, response) => {
 void pumpTasks().then(() => pumpChatQueue());
 
 server.listen(PORT, HOST, () => {
-  console.log(`mexoffice v0.3.9: kantor harness jalan di http://${HOST}:${PORT}`);
+  console.log(`mexoffice v0.3.10: kantor harness jalan di http://${HOST}:${PORT}`);
   console.log(`Data lokal: ${DATA_DIR}`);
   console.log("Tekan Ctrl+C untuk berhenti.");
 });

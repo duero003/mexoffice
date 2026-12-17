@@ -62,15 +62,25 @@
   --shadow-soft: 0 1px 2px rgba(17, 17, 17, 0.03);
 
   /* Capsule geometry, kept as arithmetic instead of lookalike corner
-     values. The icon rail is 100px wide. A uniform 12px black inset
-     leaves a 76px white capsule, so the white radius is exactly half
-     its width (38px) and the black radius is 38 + 12 = 50px, exactly
-     half the rail. Their right hand arc centres therefore coincide
-     in the rail and in the full sidebar. The top bar is 56px high,
-     so its half capsule radius is exactly 28px. */
+     values. Every left sidebar has the same 12px black inset and the
+     same 12px breathing room above and below, so both ends can be
+     seen instead of the black layer running flat into the screen
+     corners. The icon rail is a mathematical capsule: 100px and
+     76px wide, with 50px and 38px radii. The menu and chat sidebars
+     use larger radii scaled to their work: 88px around 76px for the
+     menu, 100px around 88px for the wider conversation list. In
+     every state the outer radius is the inner radius plus the inset,
+     so all four black and white arc centres coincide and the black
+     edge keeps one width around the whole silhouette. The top bar is
+     56px high, so its half capsule radius is exactly 28px. */
   --capsule-inset: 12px;
-  --capsule-inner-radius: 38px;
-  --capsule-outer-radius: calc(var(--capsule-inner-radius) + var(--capsule-inset));
+  --capsule-block-gap: 12px;
+  --sidebar-rail-width: 100px;
+  --sidebar-menu-width: 236px;
+  --sidebar-chat-width: 304px;
+  --capsule-rail-inner-radius: 38px;
+  --capsule-menu-inner-radius: 76px;
+  --capsule-chat-inner-radius: 88px;
   --top-capsule-height: 56px;
   --top-capsule-radius: calc(var(--top-capsule-height) / 2);
   --space-surface: var(--surface);
@@ -94,6 +104,13 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --sidebar-menu-width: 272px;
+    --sidebar-chat-width: 340px;
+  }
 }
 
 /* Night in the office (19.00-05.00 on its own clock) darkens the
@@ -170,38 +187,59 @@ button:disabled {
 .ui-shadow-card { box-shadow: var(--shadow-card); }
 .ui-shadow-soft { box-shadow: var(--shadow-soft); }
 
-/* ----- The dashboard surfaces, true capsule shell (v0.3.9) -------
+/* ----- The dashboard surfaces, capsule shell (v0.3.10) ----------
    Only two pieces of chrome exist, and they are separate: the left
    sidebar and the top bar. There is no frame and no stage card
-   around the office. The sidebar is stuck to the left edge. Its
-   black back layer is a half capsule, flat at the screen edge and
-   round towards the office. The white front layer is a full capsule
-   holding the menu, inset by the same 12px on every side. Because
-   the outer radius is the inner radius plus that inset, the arcs
-   facing the office are concentric and the black edge keeps one
-   width all the way around each curve. The top bar is not a layout
-   row and has no plane behind it: it is positioned over the office
-   or page, which continues to the top screen edge around both arcs.
-   A visible wide sidebar keeps the same 12px separation. When the
-   sidebar is hidden, that offset goes with it and the capsule runs
-   cleanly to the left edge. */
+   around the office. The sidebar touches the left edge along its
+   straight side, with 12px above and below so its capsule ends are
+   visible. The black back layer and white front layer now share one
+   silhouette instead of a flat black rectangle protruding past the
+   white curves. The white layer is inset by the same 12px on every
+   side, and the outer radius is the inner radius plus that inset,
+   so every arc is concentric. Chat borrows this same sidebar at a
+   wider width; it does not add a second navigation column. The top
+   bar is not a layout row and has no plane behind it: it is
+   positioned over the office or page, which continues to the top
+   screen edge around both arcs. A visible wide screen sidebar keeps
+   the same 12px separation. When the menu sidebar is hidden, that
+   offset goes with it and the capsule runs cleanly to the left edge. */
 .design-shell {
   background: var(--bg);
   color: var(--text);
 }
 
-/* The capsule behind: a half capsule stuck to the left screen edge.
-   Padding lives here, beside the radii it must agree with, rather
-   than in a utility class that could drift away from the geometry. */
+/* The capsule behind. Width, radii, inset, and the space around the
+   ends live here together, rather than in utility classes that could
+   drift away from the geometry. A state changes only its width and
+   inner radius; the outer radius is always derived from that state. */
 .ui-capsule-back {
+  --sidebar-width: var(--sidebar-menu-width);
+  --capsule-inner-radius: var(--capsule-menu-inner-radius);
+  --capsule-outer-radius: calc(var(--capsule-inner-radius) + var(--capsule-inset));
+  width: var(--sidebar-width);
+  margin-block: var(--capsule-block-gap);
   background: var(--ink);
-  border-radius: 0 var(--capsule-outer-radius) var(--capsule-outer-radius) 0;
+  border-radius: var(--capsule-outer-radius);
   padding: var(--capsule-inset);
 }
 
-/* The capsule in front: a full white capsule, menu and all. In the
-   100px icon rail this layer is 76px wide and its 38px radius is
-   exactly half that width, so the ends are real semicircles. */
+.ui-capsule-rail {
+  --sidebar-width: var(--sidebar-rail-width);
+  --capsule-inner-radius: var(--capsule-rail-inner-radius);
+}
+
+/* Chat is wider because a conversation row carries a person, a real
+   status, an unread count, a pin, and one readable message preview.
+   It is still the one left sidebar, not a rail plus a second column. */
+.ui-capsule-chat {
+  --sidebar-width: var(--sidebar-chat-width);
+  --capsule-inner-radius: var(--capsule-chat-inner-radius);
+}
+
+/* The capsule in front: one white capsule for the menu, the icon
+   rail, or the conversation list. In the 100px rail this layer is
+   76px wide and its 38px radius is exactly half that width, so the
+   ends are real semicircles. */
 .ui-sidebar {
   background: #ffffff;
   border-radius: var(--capsule-inner-radius);
@@ -236,12 +274,27 @@ button:disabled {
   }
 }
 
-/* Chat is one work surface, not a stack of dashboard cards. The page
-   gives it the remaining height; the list and conversation scroll
-   inside it, so the composer never leaves the phone screen. */
+/* Chat is one work surface, not a stack of dashboard cards. On a
+   wide screen the list lives in the capsule sidebar and the thread
+   gets the whole main area. On a phone one of them fills the area
+   under the top capsule, and the composer never leaves the screen. */
 .ui-chat-shell {
   height: 100%;
   min-height: 0;
+  min-width: 0;
+}
+
+/* A conversation preview is one line by construction. The row and
+   its text column are also min-width zero in the markup, so a long
+   nowrap message cannot widen a grid track and push the card past
+   the sidebar. It ends in an ellipsis inside its own row. */
+.ui-chat-preview {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The phone navigation is shell chrome too. A 999px radius is not a

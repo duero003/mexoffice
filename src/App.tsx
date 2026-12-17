@@ -68,15 +68,21 @@ import {
   type VisualQuality,
 } from "./visualQuality.mjs";
 import {
+  CHAT_PINNED_STORAGE_KEY,
   SIDEBAR_STORAGE_KEY,
+  arrangeChatConversations,
+  chatPhoneSurface,
   cleanViewState,
   escapeUiAction,
   isCleanViewKey,
+  normalizePinnedConversationIds,
   normalizeSidebarMode,
   officePausedForUi,
   panelAfterNav,
   panelSurface,
   sidebarAfterAction,
+  sidebarSurface,
+  togglePinnedConversation,
   type PanelId,
   type SidebarMode,
 } from "./uiState.mjs";
@@ -223,6 +229,9 @@ const ICONS = {
   unduh: "M12 4v11 M7 10l5 5 5-5 M4 20h16",
   putar: "M8 5v14l11-7z",
   berhenti: "M7 7h10v10H7z",
+  cari: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3",
+  semat: "M9 3.5h6 M10 3.5v6l-2.2 3.5h8.4L14 9.5v-6 M12 13v7.5",
+  lanjut: "M9 6l6 6-6 6",
 };
 
 /**
@@ -1184,6 +1193,33 @@ export function App() {
   const clock = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" }).format(shown);
   const day = new Intl.DateTimeFormat("id-ID", { weekday: "short", day: "numeric", month: "short" }).format(now);
   const shownHour = forcedHour ?? now.getHours() + now.getMinutes() / 60;
+  /**
+   * Chat mode owns one state and hands the shell two surfaces: the
+   * conversation list that replaces the left sidebar, and the thread
+   * that fills the main area. The hook stays mounted with the office
+   * so those surfaces can sit in different parts of the shell without
+   * copying chat state or inventing a second conversation list.
+   */
+  const chatWorkspace = useChatWorkspace({
+    open: panel === "chat",
+    employees,
+    npcs,
+    chat,
+    activities: snap?.activities ?? {},
+    skills,
+    mcpServers,
+    playerName: profile.displayName,
+    onChanged: invalidate,
+    showToast,
+    onAddEmployee: openAddEmployee,
+    onEditEmployee: (employee) => {
+      setEditingEmployee(employee);
+      setEmployeeEditorFocus(null);
+      setPanel("karyawan");
+    },
+    onOpenTasks: () => setPanel("tugas"),
+    onClose: () => setPanel(null),
+  });
 
   if (office.isPending) {
     return (
@@ -1260,6 +1296,14 @@ export function App() {
   };
   /** The one close every drawer uses: back to the office, never a detour. */
   const closePanel = () => setPanel(null);
+  /**
+   * Chat borrows the left sidebar without rewriting its saved shape.
+   * The same pure state function the verification imports decides
+   * whether this render shows chat, the full menu, the rail, or no
+   * menu sidebar at all.
+   */
+  const shownSidebar = sidebarSurface(panel, sidebarMode);
+  const sidebarVisible = !uiHidden && shownSidebar !== "sembunyi";
   const navBadgePill = (id: NavId, className: string) =>
     navBadge(id) > 0 ? (
       <span key={navBadge(id)} className={`motion-pop grid h-6 min-w-6 place-items-center rounded-full bg-white px-1.5 text-[11px] font-extrabold text-[var(--ink)] ring-1 ring-black/20 ${className}`}>
@@ -1365,26 +1409,31 @@ export function App() {
   return (
     <MotionShellContext.Provider value={{ reduced: reducedMotion, panelLeaving }}>
     <div className="design-shell flex h-dvh w-full overflow-hidden">
-      {/* The left sidebar (v0.3.8): a true capsule inside a capsule,
-          stuck to the left edge of the screen and separate from the
-          top bar. The black half capsule behind is flat at the screen
-          edge and round towards the office. The white full capsule in
-          front holds the menu and is inset uniformly, with concentric
-          arcs where both layers curve. In the 100px icon rail the
-          layers are 100px and 76px wide, with radii of exactly half
-          those widths. Hidden outright, the sidebar is not rendered,
-          the top bar runs on to the left edge, and one small button
-          brings it back. Clean view hides this sidebar too, never the
-          top bar. There is no frame around the office. */}
-      {sidebarMode !== "sembunyi" && (
+      {/* The one left sidebar (v0.3.10), separate from the top bar
+          and with no frame around the office. Its black and white
+          layers share one concentric capsule silhouette, with room
+          above and below so neither end runs flat into a screen
+          corner. The 100px icon rail keeps exact semicircle ends.
+          Chat replaces this sidebar with its wider conversation list
+          and no icon rail beside it. Leaving Chat restores the saved
+          full menu, rail, or hidden shape. A hidden menu sidebar is
+          not rendered, the top bar runs on to the left edge, and one
+          small button brings it back. Clean view hides the sidebar
+          too, never the top bar. */}
+      {shownSidebar !== "sembunyi" && (
       <aside
-        key={sidebarMode}
+        key={shownSidebar}
         className={uiHidden ? "hidden" : `ui-capsule-back hidden shrink-0 md:block ${
-          sidebarMode === "rel" ? "w-[100px]" : "w-[236px] lg:w-[272px]"
-        } ${uiLeaving ? "chrome-left-out" : "chrome-left-in"}`}
+          shownSidebar === "rel"
+            ? "ui-capsule-rail"
+            : shownSidebar === "chat"
+              ? "ui-capsule-chat"
+              : ""
+        } ${uiLeaving || (shownSidebar === "chat" && panelLeaving) ? "chrome-left-out" : "chrome-left-in"}`}
       >
+      {shownSidebar === "chat" ? chatWorkspace.sidebar : (
       <div className={`ui-sidebar flex h-full flex-col overflow-hidden ${
-        sidebarMode === "rel" ? "p-2" : "p-3 lg:p-4"
+        sidebarMode === "rel" ? "px-2 py-3" : "px-3 pb-8 pt-8 lg:px-4"
       }`}>
         {sidebarMode === "rel" ? (
           <div className="flex shrink-0 flex-col items-center gap-2 pb-3 pt-1">
@@ -1408,7 +1457,7 @@ export function App() {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[18px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] lg:text-[20px]">mexoffice</span>
-              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]"><span className="hidden lg:inline">kantor harness · </span>v0.3.9</span>
+              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]"><span className="hidden lg:inline">kantor harness · </span>v0.3.10</span>
             </span>
             <button
               type="button"
@@ -1541,6 +1590,7 @@ export function App() {
         </section>
         )}
       </div>
+      )}
       </aside>
       )}
 
@@ -1550,13 +1600,13 @@ export function App() {
           hidden this column starts at the left edge, so the capsule
           extends left with it. */}
       <div className="ui-office-column flex min-w-0 flex-1 flex-col">
-        {/* The top bar (v0.3.9): one fixed height half capsule over
-            the office or page, with no wrapper or square plane behind
-            it. A visible wide screen sidebar keeps a 12px separation.
-            One line: office name, real harness and visual status,
-            room, clock. It is never hidden. */}
+        {/* The top bar: one fixed height half capsule over the
+            office or page, with no wrapper or square plane behind it.
+            A visible wide screen sidebar, chat included, keeps a 12px
+            separation. One line: office name, real harness and visual
+            status, room, clock. It is never hidden. */}
         <header className={`ui-top-capsule flex items-center gap-2 px-4 lg:px-6 ${
-          !uiHidden && sidebarMode !== "sembunyi" ? "ui-top-capsule-separate" : ""
+          sidebarVisible ? "ui-top-capsule-separate" : ""
         }`}>
           {uiHidden ? (
             <button
@@ -1568,7 +1618,7 @@ export function App() {
             >
               <Icon d={ICONS.mata} size={17} />
             </button>
-          ) : sidebarMode === "sembunyi" ? (
+          ) : shownSidebar === "sembunyi" ? (
             <button
               type="button"
               onClick={() => changeSidebar("tampilkan")}
@@ -1605,7 +1655,7 @@ export function App() {
               aria-label="Lihat kantor bersih"
               title="Lihat kantor bersih (H)"
               className={`grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--chip)] text-[var(--ink)] active:scale-95 ${
-                sidebarMode === "sembunyi" ? "" : "md:hidden"
+                shownSidebar === "sembunyi" || shownSidebar === "chat" ? "" : "md:hidden"
               }`}
             >
               <Icon d={ICONS.mataTutup} size={16} />
@@ -2019,24 +2069,19 @@ export function App() {
         )}
 
         {/* Menus: Chat, Tim, Delegasi, Harness, and Pengaturan replace
-            this office area as a full page; Skill & MCP, Tugas, Rapat,
-            and Papan float over it while the employees keep living
-            behind them. panelSurface in uiState.mjs owns the split. */}
+            this office area; Skill & MCP, Tugas, Rapat, and Papan
+            float over it while the employees keep living behind them.
+            panelSurface in uiState.mjs owns the split. Chat is the one
+            full surface with its own shell shape: its list has already
+            replaced the left sidebar, so this area is the thread alone
+            on a wide screen and one full chat surface on a phone. */}
 
       {panel === "chat" && (
-        <Sheet panelId="chat" title="Chat" onClose={closePanel} wide>
-          <ChatBoard
-            employees={employees}
-            npcs={npcs}
-            chat={chat}
-            activities={snap?.activities ?? {}}
-            playerName={profile.displayName}
-            onChanged={invalidate}
-            showToast={showToast}
-            onAddEmployee={openAddEmployee}
-            onOpenTasks={() => setPanel("tugas")}
-          />
-        </Sheet>
+        <div className="absolute inset-0 z-40" role="region" aria-label="Chat">
+          <div className={`${panelLeaving ? "page-out pointer-events-none" : "page-in"} ui-page absolute inset-0 flex flex-col overflow-hidden pt-[56px] md:p-3 md:pt-[68px] lg:p-4 lg:pt-[72px]`}>
+            {chatWorkspace.main}
+          </div>
+        </div>
       )}
 
       {panel === "tim" && (
@@ -2576,10 +2621,12 @@ export function App() {
         <ApprovalCards approvals={approvals} onChanged={invalidate} />
         </main>
 
-        {/* Phone bottom bar: the daily four plus Menu */}
+        {/* Phone bottom bar: the daily four plus Menu. Chat mode uses
+            the whole area under the top capsule for its list or thread,
+            with Kantor and back controls inside chat itself. */}
         <nav
           aria-label="Navigasi utama"
-          className={uiHidden ? "hidden" : `ui-mobile-capsule ui-shadow-card mx-2 mb-2 mt-2 flex shrink-0 items-stretch gap-1 p-1.5 pb-safe-offset-2 md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
+          className={uiHidden || panel === "chat" ? "hidden" : `ui-mobile-capsule ui-shadow-card mx-2 mb-2 mt-2 flex shrink-0 items-stretch gap-1 p-1.5 pb-safe-offset-2 md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
         >
           {MOBILE_PRIMARY_ITEMS.map(bottomItem)}
           <button
@@ -2823,7 +2870,7 @@ function ChatGroupEditor({
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-[22px] font-extrabold tracking-[-0.035em]">
-            {initial ? "Edit grup" : "Grup baru"}
+            {initial ? "Pengaturan grup" : "Grup baru"}
           </h3>
           <p className="mt-1 text-[13px] font-semibold leading-snug text-[var(--dim)]">
             Anggota grup tetap sampai kamu mengubahnya di sini. Karyawan hanya bangun oleh pesanmu.
@@ -3004,29 +3051,58 @@ type ChatConversation = {
   employee: Employee | null;
 };
 
-function ChatBoard({
+type ChatListItem = ChatConversation & { searchText: string };
+
+/**
+ * Chat mode as one workspace with two shell surfaces. The list is
+ * not a card inside a page any more: on a wide screen it replaces
+ * the menu sidebar, while the thread fills the main area. A phone
+ * receives the same list and thread one at a time. Keeping the state
+ * here means search, pins, the selected conversation, group editor,
+ * profile, composer, files, and voice note all agree by construction.
+ */
+function useChatWorkspace({
+  open,
   employees,
   npcs,
   chat,
   activities,
+  skills,
+  mcpServers,
   playerName,
   onChanged,
   showToast,
   onAddEmployee,
+  onEditEmployee,
   onOpenTasks,
+  onClose,
 }: {
+  open: boolean;
   employees: Employee[];
   npcs: NpcDef[];
   chat: ChatData;
   activities: Record<string, string>;
+  skills: Skill[];
+  mcpServers: McpServer[];
   playerName: string;
   onChanged: () => void;
   showToast: (message: string) => void;
   onAddEmployee: () => void;
+  onEditEmployee: (employee: Employee) => void;
   onOpenTasks: () => void;
-}) {
+  onClose: () => void;
+}): { sidebar: ReactNode; main: ReactNode } {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editor, setEditor] = useState<ChatGroup | "baru" | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
+    try {
+      return normalizePinnedConversationIds(localStorage.getItem(CHAT_PINNED_STORAGE_KEY));
+    } catch {
+      return [];
+    }
+  });
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [mode, setMode] = useState<"pesan" | "tugas">("pesan");
@@ -3066,6 +3142,52 @@ function ChatBoard({
   const employeeName = (id: string | null) =>
     employees.find((employee) => employee.id === id)?.name ?? "Karyawan lama";
   const npcFor = (id: string | null) => npcs.find((npc) => npc.id === id);
+  const lastMessage = (conversationId: string) => {
+    const own = chat.messages.filter((message) => message.conversationId === conversationId);
+    return own[own.length - 1];
+  };
+  const conversationPreview = (conversation: ChatConversation) => {
+    const last = lastMessage(conversation.id);
+    if (!last) return "Belum ada pesan";
+    const body = (last.text || "Berkas terlampir").replace(/\s+/g, " ").trim();
+    if (last.authorType === "bos") return `Kamu: ${body}`;
+    if (conversation.group && last.employeeId) return `${employeeName(last.employeeId)}: ${body}`;
+    return body;
+  };
+  const conversationStatus = (conversation: ChatConversation) =>
+    conversation.employee
+      ? displayChatStatus(chat, conversation.employee.id, activities[conversation.employee.id]).label
+      : conversation.group?.roomName
+        ? `${conversation.group.roomName} · ${conversation.memberIds.length} anggota tetap`
+        : `${conversation.memberIds.length} anggota tetap`;
+  const listItems: ChatListItem[] = conversations.map((conversation) => ({
+    ...conversation,
+    searchText: [
+      conversation.title,
+      conversation.employee?.role ?? "",
+      conversation.employee?.jobdesk ?? "",
+      conversation.group?.roomName ?? "",
+      ...conversation.memberIds.map((id) => employeeName(id)),
+      conversationStatus(conversation),
+      conversationPreview(conversation),
+    ].join(" "),
+  }));
+  const arranged = arrangeChatConversations(listItems, query, pinnedIds);
+  const changePinned = (id: string) => {
+    const next = togglePinnedConversation(pinnedIds, id)
+      .filter((candidate) => conversations.some((conversation) => conversation.id === candidate));
+    setPinnedIds(next);
+    try {
+      localStorage.setItem(CHAT_PINNED_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // The pin still applies now if this browser refuses storage.
+    }
+  };
+  const chooseConversation = (id: string) => {
+    setSelectedId(id);
+    setEditor(null);
+    setProfileOpen(false);
+  };
 
   useEffect(() => {
     setText("");
@@ -3074,10 +3196,34 @@ function ChatBoard({
     setVoiceReply(false);
     setNotice("");
     setError("");
+    setProfileOpen(false);
     setTaskEmployeeId(active?.memberIds[0] ?? "");
     // A conversation change is the boundary for an unsent composer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.id]);
+
+  useEffect(() => {
+    if (open) return;
+    setSelectedId(null);
+    setEditor(null);
+    setProfileOpen(false);
+    setQuery("");
+    setText("");
+    setFiles([]);
+    setMode("pesan");
+    setVoiceReply(false);
+    setNotice("");
+    setError("");
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recordingChunksRef.current = [];
+      recorderRef.current.stop();
+    }
+    recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    recordingStreamRef.current = null;
+    setRecording(false);
+    setSpeakingId(null);
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, [open]);
 
   useEffect(() => {
     if (active && !active.memberIds.includes(taskEmployeeId)) {
@@ -3086,18 +3232,19 @@ function ChatBoard({
   }, [active, taskEmployeeId]);
 
   useEffect(() => {
-    if (!active || !unreadActive || editor) return;
+    if (!open || !active || !unreadActive || editor || profileOpen) return;
     if (!selectedId && !window.matchMedia("(min-width: 768px)").matches) return;
     void api.readConversation(active.id).then(onChanged).catch(() => undefined);
     // The conversation id and unread count are the real triggers; a
     // polling render with the same values must not repeat the write.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active?.id, editor, selectedId, unreadActive]);
+  }, [active?.id, editor, open, profileOpen, selectedId, unreadActive]);
 
   useEffect(() => {
+    if (!open || editor || profileOpen) return;
     const element = scrollRef.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [active?.id, messages.length, queue.length]);
+  }, [active?.id, editor, messages.length, open, profileOpen, queue.length]);
 
   useEffect(() => () => {
     if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop();
@@ -3141,7 +3288,7 @@ function ChatBoard({
     mutationFn: (vars: { messageId: number; employeeId: string }) =>
       api.transferChatMessage(vars.messageId, vars.employeeId, playerName),
     onSuccess: (result) => {
-      setSelectedId(result.conversationId);
+      chooseConversation(result.conversationId);
       setNotice(result.notice);
       setError("");
       onChanged();
@@ -3238,117 +3385,319 @@ function ChatBoard({
     window.speechSynthesis.speak(utterance);
   };
 
-  if (!employees.length) {
-    return (
-      <section className="ui-chat-shell grid place-items-center rounded-[24px] border border-[var(--border)] bg-white p-6 text-center" aria-label="Chat kosong">
-        <div className="max-w-sm">
-          <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[var(--ink)] text-white" aria-hidden="true">
-            <Icon d={ICONS.chat} size={20} />
-          </span>
-          <h3 className="mt-4 text-[22px] font-extrabold tracking-[-0.035em]">Belum ada yang bisa diajak chat.</h3>
-          <p className="mt-2 text-sm font-semibold leading-snug text-[var(--dim)]">
-            Tambah karyawan pertama, tulis nama dan jobdesk-nya, lalu chat langsung dan grup akan muncul di sini.
-          </p>
-          <button type="button" onClick={onAddEmployee} className="ui-button-black mt-5 min-h-11 rounded-full px-5 py-2.5 text-sm font-extrabold active:scale-95">
-            Tambah karyawan
-          </button>
-        </div>
-      </section>
-    );
-  }
-  if (!active) return null;
+  const forgetPin = (id: string) => {
+    const next = pinnedIds.filter((candidate) => candidate !== id);
+    setPinnedIds(next);
+    try {
+      localStorage.setItem(CHAT_PINNED_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // A stale pin matches nothing if this browser refuses storage.
+    }
+  };
 
   const conversationRow = (conversation: ChatConversation) => {
     const ownMessages = chat.messages.filter((message) => message.conversationId === conversation.id);
-    const last = ownMessages[ownMessages.length - 1];
     const unread = ownMessages.filter((message) => message.authorType !== "bos" && !message.readAt).length;
     const directNpc = conversation.employee ? npcFor(conversation.employee.id) : undefined;
     const memberNpcs = conversation.memberIds
       .map((id) => npcFor(id))
       .filter((npc): npc is NpcDef => Boolean(npc));
-    const selected = active.id === conversation.id && !editor;
+    const selected = active?.id === conversation.id && !editor;
+    const pinned = pinnedIds.includes(conversation.id);
     return (
-      <button
+      <div
         key={conversation.id}
-        type="button"
-        aria-current={selected ? "page" : undefined}
-        aria-label={`${conversation.title}${unread ? `, ${unread} belum dibaca` : ""}`}
-        onClick={() => {
-          setSelectedId(conversation.id);
-          setEditor(null);
-        }}
-        className={`flex min-h-[78px] w-full items-center gap-3 rounded-[16px] px-3 py-2.5 text-left active:scale-[0.99] ${selected ? "bg-[var(--ink)] text-white" : "hover:bg-[var(--surface-soft)]"}`}
+        className={`flex min-w-0 items-center gap-1 rounded-[16px] p-1 ${selected ? "bg-[var(--ink)] text-white" : "hover:bg-[var(--surface-soft)]"}`}
       >
-        {directNpc ? (
-          <Avatar look={directNpc.look} bg={avatarBg(directNpc.id)} className="h-14 w-12 shrink-0 rounded-[16px]" />
-        ) : (
-          <span className="flex w-14 shrink-0 justify-center"><AvatarStack people={memberNpcs} limit={3} /></span>
-        )}
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-[14.5px] font-extrabold">{conversation.title}</span>
-            {unread > 0 && (
-              <span className={`grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-extrabold ${selected ? "bg-white text-[var(--ink)]" : "bg-[var(--ink)] text-white"}`}>
-                {unread}
-              </span>
-            )}
+        <button
+          type="button"
+          aria-current={selected ? "page" : undefined}
+          aria-label={`${conversation.title}${unread ? `, ${unread} belum dibaca` : ""}`}
+          onClick={() => chooseConversation(conversation.id)}
+          className="flex min-h-[74px] min-w-0 flex-1 items-center gap-3 rounded-[16px] px-2 py-2 text-left active:scale-[0.99]"
+        >
+          {directNpc ? (
+            <Avatar look={directNpc.look} bg={avatarBg(directNpc.id)} className="h-14 w-12 shrink-0 rounded-[16px]" />
+          ) : (
+            <span className="flex w-14 shrink-0 justify-center"><AvatarStack people={memberNpcs} limit={3} /></span>
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-[14.5px] font-extrabold">{conversation.title}</span>
+              {unread > 0 && (
+                <span className={`grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-extrabold ${selected ? "bg-white text-[var(--ink)]" : "bg-[var(--ink)] text-white"}`}>
+                  {unread}
+                </span>
+              )}
+            </span>
+            <span className={`mt-0.5 block min-w-0 truncate text-[11.5px] font-semibold ${selected ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>
+              {conversationStatus(conversation)}
+            </span>
+            <span className={`ui-chat-preview mt-0.5 text-[12px] font-semibold ${selected ? "text-white" : "text-[var(--gray-strong)]"}`}>
+              {conversationPreview(conversation)}
+            </span>
           </span>
-          <span className={`mt-0.5 block truncate text-[11.5px] font-semibold ${selected ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>
-            {conversation.employee
-              ? displayChatStatus(chat, conversation.employee.id, activities[conversation.employee.id]).label
-              : conversation.group?.roomName
-                ? `${conversation.group.roomName} · ${conversation.memberIds.length} anggota tetap`
-                : `${conversation.memberIds.length} anggota tetap`}
-          </span>
-          <span className={`mt-0.5 block truncate text-[12px] font-semibold ${selected ? "text-white" : "text-[var(--gray-strong)]"}`}>
-            {last ? last.text || "Berkas terlampir" : "Belum ada pesan"}
-          </span>
-        </span>
-      </button>
+        </button>
+        <button
+          type="button"
+          aria-label={pinned ? `Lepas sematan ${conversation.title}` : `Sematkan ${conversation.title}`}
+          aria-pressed={pinned}
+          title={pinned ? `Lepas sematan ${conversation.title}` : `Sematkan ${conversation.title}`}
+          onClick={() => changePinned(conversation.id)}
+          className={`grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95 ${
+            pinned
+              ? selected
+                ? "bg-white text-[var(--ink)]"
+                : "bg-[var(--ink)] text-white"
+              : selected
+                ? "text-[#c9c9c9] hover:bg-white/10 hover:text-white"
+                : "text-[var(--dim)] hover:bg-white hover:text-[var(--ink)]"
+          }`}
+        >
+          <Icon d={ICONS.semat} size={16} />
+        </button>
+      </div>
     );
   };
+
+  const listContent = (phone = false) => {
+    const searchId = phone ? "chat-search-phone" : "chat-search-sidebar";
+    const section = (label: string, items: ChatListItem[]) =>
+      items.length ? (
+        <div key={label} className="mt-4 first:mt-1">
+          <p className="px-2 pb-1.5 text-[12px] font-extrabold text-[var(--dim)]">{label}</p>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-1">{items.map(conversationRow)}</div>
+        </div>
+      ) : null;
+    return (
+      <>
+        <div className="shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Keluar chat dan kembali ke kantor"
+              className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--chip)] px-3.5 py-2.5 text-[12.5px] font-extrabold active:scale-95"
+            >
+              <Icon d={ICONS.kantor} size={15} />
+              Kantor
+            </button>
+            <button
+              type="button"
+              disabled={!employees.length}
+              onClick={() => {
+                setProfileOpen(false);
+                setEditor("baru");
+              }}
+              className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2.5 text-[12.5px] font-extrabold active:scale-95 disabled:opacity-45"
+            >
+              <Icon d={ICONS.tambah} size={14} />
+              Grup baru
+            </button>
+          </div>
+          <h2 className="mt-4 px-1 text-[22px] font-extrabold leading-none tracking-[-0.035em]">Percakapan</h2>
+          <p className="mt-1.5 px-1 text-[11.5px] font-semibold text-[var(--dim)]" role="status">
+            {chat.queue.length ? `${chat.queue.length} jawaban jalan atau antre` : "Riwayat tersimpan lokal"}
+          </p>
+          {employees.length > 0 && (
+            <>
+              <label htmlFor={searchId} className="mt-4 block px-1 text-[12px] font-extrabold">
+                Cari percakapan
+              </label>
+              <div className="relative mt-1.5">
+                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--dim)]" aria-hidden="true">
+                  <Icon d={ICONS.cari} size={16} />
+                </span>
+                <input
+                  id={searchId}
+                  type="text"
+                  inputMode="search"
+                  value={query}
+                  maxLength={120}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Nama, grup, ruangan, atau pesan"
+                  className="min-h-11 w-full min-w-0 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] py-2.5 pl-10 pr-12 text-[13.5px] font-semibold outline-none placeholder:text-[var(--dim)] focus:border-[var(--ink)] focus:ring-2 focus:ring-[var(--ink)]"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="Hapus pencarian percakapan"
+                    title="Hapus pencarian"
+                    onClick={() => setQuery("")}
+                    className="absolute right-1 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-white active:scale-95"
+                  >
+                    <Icon d={ICONS.tutup} size={13} />
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+        <div className="mt-2 min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto pr-0.5" aria-label="Daftar percakapan">
+          {!employees.length ? (
+            <div className="px-2 py-6">
+              <p className="text-[16px] font-extrabold leading-snug tracking-[-0.025em]">Belum ada yang bisa diajak chat.</p>
+              <p className="mt-2 text-[13px] font-semibold leading-snug text-[var(--dim)]">
+                Tambah karyawan pertama, tulis nama dan jobdesk-nya, lalu chat langsung dan grup akan muncul di sini.
+              </p>
+              <button type="button" onClick={onAddEmployee} className="ui-button-black mt-4 min-h-11 rounded-full px-5 py-2.5 text-sm font-extrabold active:scale-95">
+                Tambah karyawan
+              </button>
+            </div>
+          ) : arranged.total === 0 ? (
+            <div className="px-2 py-6">
+              <p className="text-[16px] font-extrabold leading-snug tracking-[-0.025em]">Tidak ada percakapan yang cocok.</p>
+              <p className="mt-2 text-[13px] font-semibold leading-snug text-[var(--dim)]">
+                Coba nama karyawan, nama grup, ruangan, jobdesk, atau kata dari pesan terakhir.
+              </p>
+              <button type="button" onClick={() => setQuery("")} className="mt-4 min-h-11 rounded-full bg-[var(--chip)] px-4 py-2.5 text-[13px] font-extrabold active:scale-95">
+                Hapus pencarian
+              </button>
+            </div>
+          ) : (
+            <>
+              {section("Disematkan", arranged.pinned)}
+              {section("Langsung", arranged.direct)}
+              {section("Grup", arranged.groups)}
+              {!query.trim() && chat.groups.length === 0 && (
+                <div className="mt-4">
+                  <p className="px-2 pb-1.5 text-[12px] font-extrabold text-[var(--dim)]">Grup</p>
+                  <p className="px-2 pb-3 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">
+                    Belum ada grup. Buat grup biasa atau grup ruangan, lalu pilih anggota tetapnya.
+                  </p>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </>
+    );
+  };
+
+  const sidebar = (
+    <div className="ui-sidebar flex h-full min-w-0 flex-col overflow-hidden px-3 pb-8 pt-8 lg:px-4">
+      {listContent()}
+    </div>
+  );
+
+  if (!active) {
+    return {
+      sidebar,
+      main: (
+        <section className="ui-chat-shell min-h-0 flex-1 overflow-hidden bg-white md:rounded-[24px] md:border md:border-[var(--border)]" aria-label="Chat kosong">
+          <div className="flex h-full min-h-0 flex-col px-3 pb-safe-offset-3 pt-3 md:hidden">{listContent(true)}</div>
+          <div className="hidden h-full place-items-center p-6 text-center md:grid">
+            <div className="max-w-sm">
+              <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[var(--ink)] text-white" aria-hidden="true">
+                <Icon d={ICONS.chat} size={20} />
+              </span>
+              <h3 className="mt-4 text-[22px] font-extrabold tracking-[-0.035em]">Belum ada yang bisa diajak chat.</h3>
+              <p className="mt-2 text-sm font-semibold leading-snug text-[var(--dim)]">
+                Tambah karyawan pertama dari daftar di kiri. Chat langsung dan grupnya akan mengisi ruangan ini.
+              </p>
+            </div>
+          </div>
+        </section>
+      ),
+    };
+  }
 
   const activeNpc = active.employee ? npcFor(active.employee.id) : undefined;
   const activeMemberNpcs = active.memberIds
     .map((id) => npcFor(id))
     .filter((npc): npc is NpcDef => Boolean(npc));
-  const detailVisible = Boolean(selectedId || editor);
-
-  return (
-    <section className="ui-chat-shell grid min-h-0 overflow-hidden rounded-[24px] border border-[var(--border)] bg-white md:grid-cols-[320px_minmax(0,1fr)]" aria-label="Chat dan grup">
-      <aside className={`${detailVisible ? "hidden md:flex" : "flex"} min-h-0 flex-col border-[var(--border)] md:border-r`} aria-label="Daftar percakapan">
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] p-4">
-          <div>
-            <h3 className="text-[18px] font-extrabold tracking-[-0.03em]">Percakapan</h3>
-            <p className="mt-0.5 text-[11.5px] font-semibold text-[var(--dim)]">
-              {chat.queue.length ? `${chat.queue.length} jawaban jalan atau antre` : "Riwayat tersimpan lokal"}
-            </p>
-          </div>
-          <button type="button" onClick={() => setEditor("baru")} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2.5 text-[12.5px] font-extrabold active:scale-95">
-            <Icon d={ICONS.tambah} size={14} />
-            Grup baru
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
-          <p className="px-2 pb-1.5 pt-1 text-[12px] font-extrabold text-[var(--dim)]">Langsung</p>
-          <div className="grid gap-1">
-            {conversations.filter((conversation) => !conversation.group).map(conversationRow)}
-          </div>
-          <p className="px-2 pb-1.5 pt-4 text-[12px] font-extrabold text-[var(--dim)]">Grup</p>
-          {chat.groups.length ? (
-            <div className="grid gap-1">
-              {conversations.filter((conversation) => conversation.group).map(conversationRow)}
-            </div>
-          ) : (
-            <p className="px-2 pb-3 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">
-              Belum ada grup. Buat grup biasa atau grup ruangan, lalu pilih anggota tetapnya.
-            </p>
+  const profileEmployee = profileOpen ? active.employee : null;
+  const profileCapabilities = profileEmployee ? chat.capabilities[profileEmployee.id] : undefined;
+  const profileSkills = profileEmployee
+    ? skills.filter((skill) => profileEmployee.skillIds.includes(skill.id))
+    : [];
+  const profileTools = profileEmployee ? effectiveMcpTools(profileEmployee, skills, mcpServers) : [];
+  const profileContent = profileEmployee ? (
+    <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-safe-offset-5 sm:p-6" aria-label={`Profil ${profileEmployee.name}`}>
+      <button
+        type="button"
+        onClick={() => setProfileOpen(false)}
+        className="flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--chip)] px-4 py-2.5 text-[13px] font-extrabold active:scale-95"
+      >
+        <Icon d={ICONS.kembali} size={15} />
+        Kembali ke chat
+      </button>
+      <div className="mx-auto mt-6 w-full max-w-2xl">
+        <div className="flex flex-wrap items-center gap-4">
+          {activeNpc && (
+            <Avatar look={activeNpc.look} bg={avatarBg(activeNpc.id)} className="h-32 w-28 shrink-0 rounded-[24px]" />
           )}
+          <div className="min-w-0 flex-1">
+            <p className="text-[12px] font-extrabold text-[var(--dim)]">Profil karyawan</p>
+            <h3 className="mt-1 break-words text-[28px] font-extrabold leading-none tracking-[-0.04em]">{profileEmployee.name}</h3>
+            <p className="mt-2"><span className="ui-pill ui-pill-black">{profileEmployee.role}</span></p>
+            <p className="mt-3">
+              <ChatStatusLabel status={displayChatStatus(chat, profileEmployee.id, activities[profileEmployee.id])} />
+            </p>
+            {activities[profileEmployee.id] && (
+              <p className="mt-1 text-[13px] font-semibold text-[var(--dim)]">{activities[profileEmployee.id]}</p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-1">
+              <CapabilityBadges capabilities={profileCapabilities} />
+            </div>
+          </div>
         </div>
-      </aside>
 
-      <div className={`${detailVisible ? "flex" : "hidden md:flex"} min-h-0 min-w-0 flex-col`}>
-        {editor ? (
+        <div className="mt-7 divide-y divide-[var(--border)] border-y border-[var(--border)]">
+          <section className="py-5" aria-label="Jobdesk">
+            <h4 className="text-[14px] font-extrabold">Jobdesk</h4>
+            <p className="mt-2 whitespace-pre-wrap break-words text-[14.5px] leading-relaxed text-[var(--gray-strong)]">{profileEmployee.jobdesk}</p>
+          </section>
+          <section className="py-5" aria-label="Otak dan kemampuan model">
+            <h4 className="text-[14px] font-extrabold">Otak dan model</h4>
+            <p className="mt-2 text-[14px] font-semibold leading-relaxed text-[var(--gray-strong)]">
+              {profileCapabilities
+                ? `${profileCapabilities.brainLabel}${profileCapabilities.model ? ` · ${profileCapabilities.model}` : ""}`
+                : activeNpc?.harnessLabel ?? "Harness kantor"}
+              {profileEmployee.harnessId ? "" : " · mengikuti harness utama kantor"}
+            </p>
+            {profileCapabilities?.note && (
+              <p className="mt-1 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">{profileCapabilities.note}</p>
+            )}
+          </section>
+          <section className="py-5" aria-label="Skill dan alat MCP">
+            <h4 className="text-[14px] font-extrabold">Skill &amp; alat</h4>
+            {profileSkills.length || profileTools.length ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {profileSkills.map((skill) => (
+                  <span key={skill.id} className="ui-pill ui-pill-outline">{skill.name}</span>
+                ))}
+                {profileTools.map((tool) => (
+                  <span key={tool.key} className="font-game ui-pill ui-pill-soft">{tool.serverName}: {tool.name}</span>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-[13px] font-semibold text-[var(--dim)]">Alat kantor saja. Belum ada skill atau alat MCP yang terpasang.</p>
+            )}
+          </section>
+          <section className="py-5" aria-label="Workspace dan memori">
+            <h4 className="text-[14px] font-extrabold">Workspace dan memori</h4>
+            <p className="font-game mt-2 break-all text-[12.5px] font-semibold leading-relaxed text-[var(--gray-strong)]">
+              {profileEmployee.workspace || "Workspace kantor bawaan"}
+            </p>
+            <p className="mt-1 text-[12.5px] font-semibold text-[var(--dim)]">
+              {profileEmployee.memory.trim() ? "Karyawan ini punya memori tersimpan." : "Belum ada memori karyawan yang tersimpan."}
+            </p>
+          </section>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onEditEmployee(profileEmployee)}
+          className="ui-button-black mt-6 min-h-12 rounded-full px-6 py-3 text-sm font-extrabold active:scale-95"
+        >
+          Edit karyawan
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  const threadContent = editor ? (
           <ChatGroupEditor
             key={editor === "baru" ? "baru" : editor.id}
             initial={editor === "baru" ? null : editor}
@@ -3357,53 +3706,77 @@ function ChatBoard({
             rooms={chat.rooms}
             onCancel={() => setEditor(null)}
             onSaved={(group) => {
-              setEditor(null);
-              setSelectedId(group.id);
+              chooseConversation(group.id);
               onChanged();
               showToast(`Grup ${group.name} tersimpan.`);
             }}
             onDeleted={() => {
+              if (editor !== "baru") forgetPin(editor.id);
               setEditor(null);
               setSelectedId(null);
+              setProfileOpen(false);
               onChanged();
               showToast("Grup dan riwayat chatnya dihapus.");
             }}
           />
-        ) : (
-          <>
-            <header className="flex shrink-0 items-center gap-3 border-b border-[var(--border)] px-3 py-3 sm:px-4">
-              <button type="button" onClick={() => setSelectedId(null)} aria-label="Kembali ke daftar percakapan" className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--chip)] active:scale-95 md:hidden">
+  ) : profileContent ? profileContent : (
+    <>
+            <header className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-3 sm:px-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedId(null);
+                  setProfileOpen(false);
+                }}
+                aria-label="Kembali ke daftar percakapan"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--chip)] active:scale-95 md:hidden"
+              >
                 <Icon d={ICONS.kembali} size={16} />
               </button>
-              {activeNpc ? (
-                <Avatar look={activeNpc.look} bg={avatarBg(activeNpc.id)} className="h-14 w-12 shrink-0 rounded-[16px]" />
-              ) : (
-                <AvatarStack people={activeMemberNpcs} limit={4} className="shrink-0" />
-              )}
-              <div className="min-w-0 flex-1">
-                <h3 className="truncate text-[18px] font-extrabold leading-tight tracking-[-0.03em]">{active.title}</h3>
-                {active.employee ? (
-                  <>
-                    <ChatStatusLabel compact status={displayChatStatus(chat, active.employee.id, activities[active.employee.id])} />
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      <CapabilityBadges capabilities={chat.capabilities[active.employee.id]} />
-                    </div>
-                  </>
+              <button
+                type="button"
+                onClick={() => {
+                  if (active.employee) setProfileOpen(true);
+                  else if (active.group) setEditor(active.group);
+                }}
+                aria-label={active.employee ? `Buka profil ${active.title}` : `Buka pengaturan grup ${active.title}`}
+                className="flex min-h-[68px] min-w-0 flex-1 items-center gap-3 rounded-[16px] px-2 py-1.5 text-left hover:bg-[var(--surface-soft)] active:scale-[0.99]"
+              >
+                {activeNpc ? (
+                  <Avatar look={activeNpc.look} bg={avatarBg(activeNpc.id)} className="h-14 w-12 shrink-0 rounded-[16px]" />
                 ) : (
-                  <p className="mt-0.5 truncate text-[11.5px] font-semibold text-[var(--dim)]">
-                    {active.group?.roomName ? `${active.group.roomName} · ` : ""}
-                    {active.memberIds.map((id) => employeeName(id)).join(", ")}
-                    {active.group?.autoReply.enabled
-                      ? ` · maksimal ${active.group.autoReply.maxResponders} penyahut, cooldown ${active.group.autoReply.cooldownSeconds} detik`
-                      : " · penyahut otomatis mati"}
-                  </p>
+                  <AvatarStack people={activeMemberNpcs} limit={3} className="shrink-0" />
                 )}
-              </div>
-              {active.group && (
-                <button type="button" onClick={() => setEditor(active.group)} className="min-h-11 shrink-0 rounded-full bg-[var(--chip)] px-4 py-2.5 text-[12.5px] font-extrabold active:scale-95">
-                  Edit grup
-                </button>
-              )}
+                <span className="min-w-0 flex-1">
+                  <span className="block min-w-0 truncate text-[18px] font-extrabold leading-tight tracking-[-0.03em]">{active.title}</span>
+                  {active.employee ? (
+                    <>
+                      <span className="mt-0.5 block min-w-0">
+                        <ChatStatusLabel compact status={displayChatStatus(chat, active.employee.id, activities[active.employee.id])} />
+                      </span>
+                      <span className="mt-1 flex flex-wrap gap-1">
+                        <CapabilityBadges capabilities={chat.capabilities[active.employee.id]} />
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="mt-0.5 block min-w-0 truncate text-[11.5px] font-semibold text-[var(--dim)]">
+                        {active.group?.roomName ? `${active.group.roomName} · ` : ""}
+                        {active.memberIds.map((id) => employeeName(id)).join(", ")}
+                      </span>
+                      <span className="mt-0.5 block min-w-0 truncate text-[11.5px] font-semibold text-[var(--dim)]">
+                        {active.group?.autoReply.enabled
+                          ? `Maksimal ${active.group.autoReply.maxResponders} penyahut, cooldown ${active.group.autoReply.cooldownSeconds} detik`
+                          : "Penyahut otomatis mati"}
+                      </span>
+                    </>
+                  )}
+                </span>
+                <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--chip)] px-3 py-2 text-[11.5px] font-extrabold">
+                  {active.employee ? "Profil" : "Pengaturan"}
+                  <Icon d={ICONS.lanjut} size={13} />
+                </span>
+              </button>
             </header>
 
             <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-[var(--surface-soft)] px-3 py-4 sm:px-5" aria-label={`Riwayat ${active.title}`}>
@@ -3493,7 +3866,7 @@ function ChatBoard({
             </div>
 
             <form
-              className="shrink-0 border-t border-[var(--border)] bg-white p-3 sm:p-4"
+              className="shrink-0 border-t border-[var(--border)] bg-white px-3 pb-safe-offset-3 pt-3 sm:px-4 sm:pt-4 md:pb-4"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!active.memberIds.length) {
@@ -3514,55 +3887,71 @@ function ChatBoard({
             >
               {notice && <p role="status" className="mb-2 rounded-[16px] bg-[var(--surface-soft)] px-3.5 py-2.5 text-[12.5px] font-bold leading-snug">{notice}</p>}
               {error && <p role="alert" className="mb-2 text-[13px] font-bold">{error}</p>}
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex rounded-full bg-[var(--chip)] p-1" role="group" aria-label="Mode kiriman chat">
-                  {(["pesan", "tugas"] as const).map((candidate) => (
-                    <button
-                      key={candidate}
-                      type="button"
-                      aria-pressed={mode === candidate}
-                      onClick={() => setMode(candidate)}
-                      className={`min-h-10 rounded-full px-4 py-2 text-[12.5px] font-extrabold active:scale-95 ${mode === candidate ? "bg-[var(--ink)] text-white" : "text-[var(--dim)]"}`}
-                    >
-                      {candidate === "pesan" ? "Pesan" : "Tugas"}
-                    </button>
-                  ))}
+              <div className="grid grid-cols-2 gap-1 rounded-[20px] bg-[var(--chip)] p-1" role="group" aria-label="Mode kiriman chat">
+                <button
+                  type="button"
+                  aria-pressed={mode === "pesan"}
+                  onClick={() => setMode("pesan")}
+                  className={`flex min-h-[56px] items-center gap-2.5 rounded-[16px] px-3.5 py-2.5 text-left active:scale-[0.98] ${mode === "pesan" ? "bg-[var(--ink)] text-white" : "text-[var(--dim)] hover:bg-white hover:text-[var(--ink)]"}`}
+                >
+                  <Icon d={ICONS.chat} size={18} />
+                  <span className="min-w-0">
+                    <span className="block text-[13.5px] font-extrabold leading-tight">Pesan</span>
+                    <span className={`block text-[11px] font-semibold leading-tight ${mode === "pesan" ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>Jawaban chat</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === "tugas"}
+                  onClick={() => setMode("tugas")}
+                  className={`flex min-h-[56px] items-center gap-2.5 rounded-[16px] px-3.5 py-2.5 text-left active:scale-[0.98] ${mode === "tugas" ? "bg-[var(--ink)] text-white" : "text-[var(--dim)] hover:bg-white hover:text-[var(--ink)]"}`}
+                >
+                  <Icon d={ICONS.tugas} size={18} />
+                  <span className="min-w-0">
+                    <span className="block text-[13.5px] font-extrabold leading-tight">Tugas</span>
+                    <span className={`block text-[11px] font-semibold leading-tight ${mode === "tugas" ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>Antrean + alat</span>
+                  </span>
+                </button>
+              </div>
+              <p className="mt-2 text-[12px] font-semibold leading-snug text-[var(--dim)]" role="status">
+                {mode === "pesan"
+                  ? "Jawaban chat biasa. Berkas tetap bisa dilampirkan, dan @mention grup tetap berlaku."
+                  : "Masuk antrean kerja dan boleh memakai alat, skill, serta MCP. Kartu izin tetap berlaku; hasil dan berkasnya kembali ke percakapan ini."}
+              </p>
+              {mode === "tugas" && (
+                <div className="mt-2 flex items-center gap-2">
+                  <label htmlFor="chat-task-employee" className="shrink-0 text-[12.5px] font-extrabold">Pelaksana</label>
+                  <select
+                    id="chat-task-employee"
+                    value={taskEmployeeId}
+                    onChange={(event) => setTaskEmployeeId(event.target.value)}
+                    className="min-h-11 min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3.5 text-[13px] font-extrabold outline-none focus:ring-2 focus:ring-[var(--ink)] sm:max-w-64"
+                  >
+                    {active.memberIds.map((id) => <option key={id} value={id}>{employeeName(id)}</option>)}
+                  </select>
                 </div>
-                {mode === "tugas" && (
-                  <>
-                    <label htmlFor="chat-task-employee" className="sr-only">Karyawan pelaksana tugas</label>
-                    <select
-                      id="chat-task-employee"
-                      value={taskEmployeeId}
-                      onChange={(event) => setTaskEmployeeId(event.target.value)}
-                      className="min-h-11 min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3.5 text-[13px] font-extrabold outline-none focus:ring-2 focus:ring-[var(--ink)] sm:flex-none"
-                    >
-                      {active.memberIds.map((id) => <option key={id} value={id}>{employeeName(id)}</option>)}
-                    </select>
-                  </>
-                )}
-                {mode === "pesan" && active.group && (
-                  <div className="flex min-w-0 flex-wrap gap-1" aria-label="Mention anggota grup">
-                    {active.memberIds.map((id) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setText((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}@${employeeName(id)} `)}
-                        className="min-h-10 rounded-full bg-[var(--surface-soft)] px-3 py-2 text-[11.5px] font-extrabold active:scale-95"
-                      >
-                        @{employeeName(id)}
-                      </button>
-                    ))}
+              )}
+              {mode === "pesan" && active.group && (
+                <div className="mt-2 flex min-w-0 flex-wrap gap-1" aria-label="Mention anggota grup">
+                  {active.memberIds.map((id) => (
                     <button
+                      key={id}
                       type="button"
-                      onClick={() => setText((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}@semua `)}
+                      onClick={() => setText((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}@${employeeName(id)} `)}
                       className="min-h-10 rounded-full bg-[var(--surface-soft)] px-3 py-2 text-[11.5px] font-extrabold active:scale-95"
                     >
-                      @semua
+                      @{employeeName(id)}
                     </button>
-                  </div>
-                )}
-              </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setText((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}@semua `)}
+                    className="min-h-10 rounded-full bg-[var(--surface-soft)] px-3 py-2 text-[11.5px] font-extrabold active:scale-95"
+                  >
+                    @semua
+                  </button>
+                </div>
+              )}
 
               {files.length > 0 && (
                 <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Berkas yang akan dikirim">
@@ -3577,8 +3966,8 @@ function ChatBoard({
                 </ul>
               )}
 
-              <label htmlFor="chat-message" className="sr-only">
-                {mode === "tugas" ? "Brief tugas" : `Pesan ke ${active.title}`}
+              <label htmlFor="chat-message" className="mt-3 block text-[12.5px] font-extrabold">
+                {mode === "tugas" ? "Brief tugas" : "Pesan"}
               </label>
               <textarea
                 id="chat-message"
@@ -3597,7 +3986,7 @@ function ChatBoard({
                   : active.group
                     ? "Tulis pesan. @nama wajib menjawab."
                     : `Tulis pesan ke ${active.title}.`}
-                className="mt-2 min-h-[68px] w-full resize-none rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-[15px] font-semibold leading-snug outline-none placeholder:text-[var(--dim)] focus:border-[var(--ink)] focus:ring-2 focus:ring-[var(--ink)]"
+                className="mt-1.5 min-h-[68px] w-full resize-none rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-[15px] font-semibold leading-snug outline-none placeholder:text-[var(--dim)] focus:border-[var(--ink)] focus:ring-2 focus:ring-[var(--ink)]"
               />
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <label className={`flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--chip)] px-3.5 py-2.5 text-[12.5px] font-extrabold active:scale-95 ${files.length >= 3 ? "pointer-events-none opacity-45" : ""}`}>
@@ -3643,15 +4032,31 @@ function ChatBoard({
                 </span>
                 <button type="submit" disabled={send.isPending || recording} className="ui-button-black ml-auto flex min-h-12 shrink-0 items-center gap-1.5 rounded-full px-5 py-3 text-sm font-extrabold active:scale-95 disabled:opacity-50">
                   <Icon d={ICONS.kirim} size={15} />
-                  {send.isPending ? "Mengirim…" : mode === "tugas" ? "Kirim tugas" : "Kirim"}
+                  {send.isPending ? "Mengirim…" : mode === "tugas" ? "Kirim tugas" : "Kirim pesan"}
                 </button>
               </div>
             </form>
-          </>
-        )}
-      </div>
-    </section>
+    </>
   );
+  const phoneSurface = chatPhoneSurface({
+    selectedId,
+    editorOpen: Boolean(editor),
+    profileOpen,
+  });
+
+  return {
+    sidebar,
+    main: (
+      <section className="ui-chat-shell min-h-0 flex-1 overflow-hidden bg-white md:rounded-[24px] md:border md:border-[var(--border)]" aria-label="Chat dan grup">
+        <div className={`${phoneSurface === "daftar" ? "flex" : "hidden"} h-full min-h-0 flex-col px-3 pb-safe-offset-3 pt-3 md:hidden`}>
+          {listContent(true)}
+        </div>
+        <div className={`${phoneSurface === "utas" ? "flex" : "hidden"} h-full min-h-0 min-w-0 flex-col md:flex`}>
+          {threadContent}
+        </div>
+      </section>
+    ),
+  };
 }
 
 function ChatSettingsPanel({

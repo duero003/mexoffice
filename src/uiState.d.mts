@@ -54,3 +54,28 @@ export function sidebarAfterAction(
   current: SidebarMode,
   action: "lipat" | "sembunyikan" | "tampilkan",
 ): SidebarMode;
+export type SidebarSurface = SidebarMode | "chat";
+export function sidebarSurface(
+  panel: PanelId | null | undefined,
+  sidebarMode: SidebarMode,
+): SidebarSurface;
+
+export const CHAT_PINNED_STORAGE_KEY: string;
+export function normalizePinnedConversationIds(value: unknown): string[];
+export function togglePinnedConversation(current: unknown, id: string): string[];
+export interface ChatConversationLike {
+  id: string;
+  title?: string;
+  searchText?: string;
+  group?: unknown;
+}
+export function arrangeChatConversations<T extends ChatConversationLike>(
+  conversations: T[],
+  query?: string,
+  pinnedIds?: string[],
+): { pinned: T[]; direct: T[]; groups: T[]; total: number };
+export function chatPhoneSurface(options?: {
+  selectedId?: string | null;
+  editorOpen?: boolean;
+  profileOpen?: boolean;
+}): "daftar" | "utas";

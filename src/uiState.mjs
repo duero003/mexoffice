@@ -18,6 +18,10 @@
 // v0.3.7 adds where each menu lives, in this same place: management
 // and long forms replace the office area as a full page, while the
 // quick, living menus float over an office that keeps moving.
+// v0.3.10 adds chat mode to the same place: Chat borrows the left
+// sidebar for its conversation list without rewriting the owner's
+// saved menu-sidebar shape, search and pins arrange that list, and a
+// phone shows the list before it shows a thread.
 
 /** Every panel the shell can open, one at a time. */
 export const PANEL_IDS = [
@@ -169,4 +173,83 @@ export function sidebarAfterAction(current, action) {
   if (action === "tampilkan") return "penuh";
   if (action === "lipat") return mode === "penuh" ? "rel" : "penuh";
   return mode;
+}
+
+/**
+ * What the left sidebar is right now. Chat mode replaces the menu
+ * sidebar with the wider conversation list, even when the saved menu
+ * shape is the icon rail or hidden. Leaving Chat returns that saved
+ * shape exactly, because chat mode never rewrites it.
+ */
+export function sidebarSurface(panel, sidebarMode) {
+  return panel === "chat" ? "chat" : normalizeSidebarMode(sidebarMode);
+}
+
+/** Where pinned chat conversations are kept, in this browser only. */
+export const CHAT_PINNED_STORAGE_KEY = "mexoffice.chatPinned.v1";
+
+/**
+ * Pinned conversation ids from local storage or from code. Broken
+ * JSON, non-text entries, blanks, and duplicates never become pins.
+ * An id whose conversation has gone is harmless: it matches nothing
+ * in the list.
+ */
+export function normalizePinnedConversationIds(value) {
+  let parsed = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return [
+    ...new Set(
+      parsed
+        .filter((id) => typeof id === "string" && id.trim())
+        .map((id) => id.trim()),
+    ),
+  ];
+}
+
+/** Pin one conversation, or take its pin away, without touching the rest. */
+export function togglePinnedConversation(current, id) {
+  const pinned = normalizePinnedConversationIds(current);
+  if (typeof id !== "string" || !id.trim()) return pinned;
+  const cleanId = id.trim();
+  return pinned.includes(cleanId)
+    ? pinned.filter((candidate) => candidate !== cleanId)
+    : [...pinned, cleanId];
+}
+
+/**
+ * The conversation list after search and pins. The browser prepares
+ * one honest search text per conversation from its title, people,
+ * room, job, and latest message. A pinned conversation appears once,
+ * in the pinned section, never again under direct chats or groups.
+ */
+export function arrangeChatConversations(conversations, query = "", pinnedIds = []) {
+  const pinned = new Set(normalizePinnedConversationIds(pinnedIds));
+  const needle = String(query ?? "").trim().toLocaleLowerCase("id-ID");
+  const visible = (Array.isArray(conversations) ? conversations : []).filter((conversation) =>
+    !needle ||
+    String(conversation?.searchText ?? conversation?.title ?? "")
+      .toLocaleLowerCase("id-ID")
+      .includes(needle));
+  return {
+    pinned: visible.filter((conversation) => pinned.has(conversation.id)),
+    direct: visible.filter((conversation) => !pinned.has(conversation.id) && !conversation.group),
+    groups: visible.filter((conversation) => !pinned.has(conversation.id) && conversation.group),
+    total: visible.length,
+  };
+}
+
+/**
+ * A phone has room for one chat surface at a time. It starts on the
+ * full conversation list; choosing a conversation, making a group,
+ * or opening a profile shows that thread surface with a way back.
+ */
+export function chatPhoneSurface({ selectedId = null, editorOpen = false, profileOpen = false } = {}) {
+  return selectedId || editorOpen || profileOpen ? "utas" : "daftar";
 }
