@@ -1,10 +1,20 @@
-# mexoffice v0.3.2 — kantor harness
+# mexoffice v0.3.3 — kantor harness
 
 mexoffice adalah **kantor harness**: seperti Hermes Agent, OpenClaw, atau OpenBot, bedanya harness-nya berbentuk kantor isometrik yang hidup. Tiap karyawan adalah agent sungguhan dengan otak, alat, memori, dan folder kerjanya sendiri. Kantornya yang mengatur siapa mengerjakan apa, rapatnya, kartu izinnya, dan hasil kerjanya.
 
 Saat pertama dibuka, kantornya **kosong**: belum ada karyawan, tugas, notulen, catatan, atau memori. Kamu yang memilih harness utama, memilih karakter, memberi nama, dan menulis jobdesk-nya sesuai pekerjaanmu.
 
 English version: [README.en.md](README.en.md)
+
+## v0.3.3 — panel bisa ditutup, kantor bisa dilihat bersih
+
+Di v0.3.2 panel terasa tidak bisa ditutup: menu yang sedang aktif diklik lagi malah membuka panel yang sama, di HP panel menutupi seluruh layar jadi tidak ada area luar untuk diketuk, tombol silangnya kecil dan nyaris sewarna latar, panel editor karyawan kembali ke Tim bukannya menutup, dan sidebar, bilah atas, serta kolom chat memang tidak punya tombol sembunyi sama sekali. Semuanya diperbaiki di akarnya; fiturnya sama persis dengan v0.3.2.
+
+- **Semua panel bisa ditutup dengan banyak jalan.** Tombol **Tutup** berlabel jelas dan kontras tinggi di kepala panel, klik atau ketuk kantor yang diredupkan di sebelah panel, tombol `Esc`, menu navigasi yang sama diklik sekali lagi, atau menu **Kantor**. Panel editor karyawan juga benar-benar menutup; tombol Batal di dalamnya tetap kembali ke Tim.
+- **Di HP** panel tidak lagi menelan seluruh layar: ada jalur kantor yang tetap bisa diketuk di sebelahnya, dan tombol **Tutup panel** besar di bawah panel, gampang dijangkau jempol dan aman dari bilah sistem.
+- **Mode lihat kantor bersih.** Tombol **Bersih** di bilah atas (di HP juga ada **Lihat kantor bersih tanpa UI** di sheet Menu), atau tombol `H` di keyboard, menyembunyikan seluruh UI — navigasi, bilah atas, bilah bawah, kolom chat, zoom, dan kartu panggung — jadi kantor tampil penuh tanpa gangguan. Kantornya tetap hidup dan tetap bisa diseret, dizoom, dan diketuk untuk berjalan. Satu tombol mata kecil di pojok kanan bawah memunculkan UI lagi; `H` dan `Esc` juga bisa. Mengklik karyawan atau papan catatan memunculkan UI kembali bersama obrolan atau panelnya.
+- **Kartu izin berbahaya tetap muncul di atas segalanya**, termasuk saat UI disembunyikan, dan `Esc` tidak bisa menyingkirkannya.
+- Navigasi rapi v0.3.2 dan visual ringan v0.3.1 tidak berubah: batas FPS, resolusi adaptif, mode Otomatis/Ringan/Tajam, render jeda saat tab sembunyi atau panel terbuka. Panel tetap melapisi canvas tanpa mengubah ukurannya; mode bersih mengubah ukuran panggung sekali saat masuk dan keluar, dan resize-nya tetap digabung seperti sebelumnya.
 
 ## v0.3.2 — satu navigasi, tombol tidak lagi di mana-mana
 
@@ -57,7 +67,8 @@ Bertahap per versi, yang penting jalan sungguhan:
 - **v0.2 — fondasi harness**: semua jalur otak, harness utama + ganti per karyawan, izin alat, memori karyawan dan kantor.
 - **v0.3 — kemampuan**: skill dan alat MCP per karyawan, delegasi antar karyawan dengan antrean dan pohon tugas, tindak lanjut rapat jadi tugas nyata.
 - **v0.3.1 — visual ringan**: batas FPS dan resolusi adaptif, jeda render, dan pengaturan kualitas visual.
-- **v0.3.2 — navigasi rapi** (versi ini): satu navigasi utama seperti harness lain — sidebar di layar lebar, bilah bawah + Menu di HP — panel laci yang konsisten, dan kantor yang bersih di tengah.
+- **v0.3.2 — navigasi rapi**: satu navigasi utama seperti harness lain — sidebar di layar lebar, bilah bawah + Menu di HP — panel laci yang konsisten, dan kantor yang bersih di tengah.
+- **v0.3.3 — panel bisa ditutup** (versi ini): semua panel ditutup tombol Tutup berlabel, klik di luar, `Esc`, atau menu yang sama sekali lagi, plus mode lihat kantor bersih tanpa UI.
 - **v0.4 — hidup sendiri**: tugas terjadwal otomatis, karyawan bisa dihubungi lewat WhatsApp/Telegram, catatan biaya dan log lengkap per karyawan.
 
 ## Cara menjalankan
@@ -209,7 +220,7 @@ Pengaturan kualitas visual tersimpan terpisah di `localStorage` browser. Folder 
 
 Secara bawaan server hanya mendengarkan `127.0.0.1`. mexoffice belum punya login atau multi-user, dan karyawan bisa menjalankan alat di komputermu sesuai izinmu — **jangan buka server ini langsung ke internet**.
 
-Upgrade dari v0.1: provider aktifmu menjadi harness utama dan kuncinya ikut terbawa; karyawan lama mengikuti harness utama sampai otaknya kamu ganti. Upgrade dari v0.2: karyawan lama mulai tanpa skill dan alat MCP, tugas lama menjadi akar pohonnya sendiri, dan tugas yang masih antre lanjut dari antreannya. Upgrade dari v0.3.0 tidak mengubah data; visual mulai di Otomatis sampai kamu memilih mode lain. Upgrade ke v0.3.2 juga tidak mengubah data apa pun — hanya kerangka UI-nya yang dirapikan.
+Upgrade dari v0.1: provider aktifmu menjadi harness utama dan kuncinya ikut terbawa; karyawan lama mengikuti harness utama sampai otaknya kamu ganti. Upgrade dari v0.2: karyawan lama mulai tanpa skill dan alat MCP, tugas lama menjadi akar pohonnya sendiri, dan tugas yang masih antre lanjut dari antreannya. Upgrade dari v0.3.0 tidak mengubah data; visual mulai di Otomatis sampai kamu memilih mode lain. Upgrade ke v0.3.2 juga tidak mengubah data apa pun — hanya kerangka UI-nya yang dirapikan. Upgrade ke v0.3.3 sama: tidak ada data yang berubah, hanya panel yang sekarang bisa ditutup dan mode lihat kantor bersih.
 
 ## Verifikasi
 
@@ -217,7 +228,7 @@ Upgrade dari v0.1: provider aktifmu menjadi harness utama dan kuncinya ikut terb
 node scripts/verify.mjs
 ```
 
-Menjalankan server dengan data sementara plus mock semua format HTTP, CLI palsu, OpenBot palsu, program MCP stdio lokal, dan endpoint MCP HTTP mock, lalu memeriksa regresi v0.2 dan v0.3: MCP stdio/HTTP dan kartu izinnya, karyawan tanpa alat yang ditolak, skill contoh dan sendiri, delegasi dua otak berbeda, antrean, pohon tugas, semua batas delegasi, tindak lanjut rapat, memori, dan tidak adanya rekam tur. Untuk v0.3.1, script yang sama mengimpor modul kualitas visual yang dipakai bundle dan membuktikan batas 30/20/60 FPS pada input 240 Hz, batas DPR dan total piksel, penurunan resolusi adaptif, jeda tab/panel, satu loop per scene, pembuangan interior. Untuk v0.3.2, pemeriksaan yang sama membuktikan satu navigasi utama berisi semua menu (sidebar dan bilah bawah dari definisi yang sama), tidak ada tombol fitur melayang tersebar di panggung kantor, satu panel laci yang konsisten, kartu izin di lapisan teratas, dan mode visual ringan tetap sama. Linux/macOS.
+Menjalankan server dengan data sementara plus mock semua format HTTP, CLI palsu, OpenBot palsu, program MCP stdio lokal, dan endpoint MCP HTTP mock, lalu memeriksa regresi v0.2 dan v0.3: MCP stdio/HTTP dan kartu izinnya, karyawan tanpa alat yang ditolak, skill contoh dan sendiri, delegasi dua otak berbeda, antrean, pohon tugas, semua batas delegasi, tindak lanjut rapat, memori, dan tidak adanya rekam tur. Untuk v0.3.1, script yang sama mengimpor modul kualitas visual yang dipakai bundle dan membuktikan batas 30/20/60 FPS pada input 240 Hz, batas DPR dan total piksel, penurunan resolusi adaptif, jeda tab/panel, satu loop per scene, pembuangan interior. Untuk v0.3.2, pemeriksaan yang sama membuktikan satu navigasi utama berisi semua menu (sidebar dan bilah bawah dari definisi yang sama), tidak ada tombol fitur melayang tersebar di panggung kantor, satu panel laci yang konsisten, kartu izin di lapisan teratas, dan mode visual ringan tetap sama. Untuk v0.3.3, script yang sama mengimpor modul status UI yang dipakai bundle dan membuktikan tiap panel ditutup menu yang sama, menu Kantor, dan `Esc`, mode bersih menutup semua lapisan UI, pintasan `H` tidak mengganggu kolom teks, dan source/bundle-nya membuktikan tombol Tutup berlabel, area luar yang bisa diketuk, tombol jempol di HP, satu tombol tampilkan UI, dan kartu izin yang tetap di atas. Linux/macOS.
 
 ## Membangun ulang dari source
 

@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3.2 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.3 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -22,6 +22,12 @@
 // utama (sidebar di layar lebar, bilah bawah + Menu di HP) berisi semua
 // menu, tidak ada tombol fitur melayang tersebar di panggung kantor,
 // satu panel laci yang konsisten, dan kartu izin di lapisan teratas.
+// v0.3.3 mengimpor modul status UI yang persis dipakai bundle: tiap
+// panel ditutup menu yang sama, menu Kantor, dan Esc, mode lihat
+// kantor bersih menutup semua lapisan UI, dan pintasan H tidak
+// mengganggu kolom teks — plus pemeriksaan source/bundle untuk tombol
+// Tutup berlabel, area luar yang bisa diketuk, tombol jempol di HP,
+// satu tombol tampilkan UI, dan kartu izin yang tetap di atas.
 // Akun, CLI, dan server MCP
 // pihak ketiga tetap harus dites dari kantor.
 
@@ -39,6 +45,13 @@ import {
   visualLoopState,
   visualProfile,
 } from "../src/visualQuality.mjs";
+import {
+  PANEL_IDS,
+  cleanViewState,
+  escapeUiAction,
+  isCleanViewKey,
+  panelAfterNav,
+} from "../src/uiState.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let passed = 0;
@@ -358,9 +371,9 @@ function brainDrafts() {
 }
 
 try {
-  console.log("mexoffice v0.3.2 — verifikasi dari data kosong");
+  console.log("mexoffice v0.3.3 — verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.2", health.version === "0.3.2");
+  check("server jalan, versi 0.3.3", health.version === "0.3.3");
 
   // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
   const automatic = visualProfile("otomatis");
@@ -413,6 +426,38 @@ try {
   check("interior 360 hidup tanpa menggambar kantor di bawahnya",
     visualLoopState({ interiorActive: true }).runLoop &&
     !visualLoopState({ interiorActive: true }).renderOffice);
+  // Panel dan mode bersih v0.3.3: fungsi yang sama persis dengan bundle.
+  const navPanels = PANEL_IDS.filter((id) => id !== "karyawan");
+  check("menu yang sama diklik lagi menutup panelnya, termasuk Pengaturan",
+    navPanels.every((id) => panelAfterNav(null, id) === id && panelAfterNav(id, id) === null) &&
+    panelAfterNav("pengaturan", "pengaturan") === null &&
+    panelAfterNav("pengaturan", "tim") === "tim" &&
+    panelAfterNav("karyawan", "tim") === "tim");
+  check("menu Kantor dan Esc menutup tiap panel tanpa kecuali",
+    PANEL_IDS.every((id) =>
+      panelAfterNav(id, "kantor") === null && escapeUiAction({ panel: id }) === "panel"));
+  check("Esc melepas satu lapisan, yang paling baru dulu",
+    escapeUiAction({ menuOpen: true, panel: "pengaturan" }) === "menu" &&
+    escapeUiAction({ emotesOpen: true, panel: "pengaturan" }) === "emote" &&
+    escapeUiAction({ dialogueOpen: true }) === "obrolan" &&
+    escapeUiAction({ debugOpen: true }) === "debug" &&
+    escapeUiAction({}) === null);
+  const clean = cleanViewState();
+  check("mode bersih menutup panel, menu, emote, obrolan, debug, dan interior",
+    clean.uiHidden === true && clean.panel === null && clean.menuOpen === false &&
+    clean.emotesOpen === false && clean.dialogueOpen === false &&
+    clean.debugOpen === false && clean.interiorOpen === false);
+  check("Esc memunculkan UI lagi, kecuali saat ruangan dizoom",
+    escapeUiAction({ uiHidden: true }) === "tampilkan-ui" &&
+    escapeUiAction({ uiHidden: true, roomFocused: true }) === null);
+  check("pintasan H jalan di kantor, tidak mengganggu kolom teks",
+    isCleanViewKey({ key: "h", target: { tagName: "BODY" } }) &&
+    isCleanViewKey({ key: "H", target: { tagName: "CANVAS" } }) &&
+    !isCleanViewKey({ key: "h", target: { tagName: "INPUT" } }) &&
+    !isCleanViewKey({ key: "h", target: { tagName: "TEXTAREA" } }) &&
+    !isCleanViewKey({ key: "h", target: { tagName: "SELECT" } }) &&
+    !isCleanViewKey({ key: "h", ctrlKey: true, target: { tagName: "BODY" } }) &&
+    !isCleanViewKey({ key: "g", target: { tagName: "BODY" } }));
   let state = await api("GET", "/api/office");
   check("kantor awal kosong", state.employees.length === 0 && state.tasks.length === 0 &&
     state.meetings.length === 0 && state.notes.length === 0 && !state.officeMemory);
@@ -744,7 +789,7 @@ try {
   check("satu navigasi utama berisi semua menu di bundle",
     ["Navigasi utama", "Kantor", "Tim", "Tugas", "Rapat", "Papan catatan",
       "Harness", "Skill & MCP", "Delegasi", "Pengaturan", "Karakter & kantor",
-      "Menu lain", "v0.3.2", "Pasang skill ke karyawan",
+      "Menu lain", "v0.3.3", "Pasang skill ke karyawan",
       "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)));
   check("menu didefinisikan sekali, sidebar dan bilah bawah memakainya",
     appSource.split('aria-label="Navigasi utama"').length - 1 === 2 &&
@@ -771,9 +816,9 @@ try {
     appSource.includes("Harness belum diatur") &&
     appSource.includes("Visual {VISUAL_LABEL[visualQuality]}") &&
     appSource.includes("Jam kantor ${clock}"));
-  check("satu panel laci konsisten, layar penuh di HP",
+  check("satu panel laci konsisten, nyaris layar penuh di HP",
     appSource.includes('className="fixed inset-0 z-40 sm:absolute"') &&
-    appSource.includes("panel-in absolute inset-y-0 right-0 flex w-full") &&
+    appSource.includes("panel-in absolute inset-y-0 right-0 flex w-[90%]") &&
     appSource.includes('section="skill"') && appSource.includes('section="mcp"') &&
     appSource.split("<Sheet ").length - 1 >= 8);
   check("kartu izin di atas semua panel dan sheet",
@@ -781,6 +826,30 @@ try {
     appSource.indexOf("<ApprovalCards approvals=") >
       appSource.indexOf('panel === "pengaturan"') &&
     appSource.includes("Tugas berbahaya — selalu minta izin"));
+  check("semua panel satu tombol Tutup berlabel dan area luar yang bisa diketuk",
+    appSource.split("onClose={closePanel}").length - 1 === 9 &&
+    appSource.includes('const closePanel = () => setPanel(null);') &&
+    !appSource.includes('onClose={() => setPanel("tim")}') &&
+    appSource.includes('aria-label="Tutup panel" onClick={onClose}') &&
+    appSource.includes("min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--text)]") &&
+    ["Tutup panel", "Lihat kantor bersih tanpa UI", "Tampilkan UI lagi", "Bersih"]
+      .every((text) => bundle.includes(text)));
+  check("panel HP menyisakan area luar dan punya tombol jempol di bawah",
+    appSource.includes("flex w-[90%]") &&
+    appSource.includes("sm:w-[min(560px,94%)]") &&
+    appSource.includes("min-h-[52px] w-full") &&
+    appSource.includes("pb-safe-offset-3 sm:hidden"));
+  check("mode bersih menyembunyikan navigasi, bilah atas, bilah bawah, dan chat",
+    appSource.split('uiHidden ? "hidden"').length - 1 === 3 &&
+    appSource.includes("{!uiHidden && !dialogue && !session && !focusedZone && !panel && !interiorRoom && !menuOpen") &&
+    appSource.includes("enterCleanView") &&
+    appSource.includes('aria-label="Lihat kantor bersih tanpa UI"'));
+  check("mode bersih menyisakan satu tombol kecil, kartu izin tetap di atasnya",
+    appSource.includes("{uiHidden && (") &&
+    appSource.includes("bottom-safe-offset-3 right-3 z-30") &&
+    appSource.indexOf("<ApprovalCards approvals=") > appSource.indexOf("Tampilkan UI lagi") &&
+    !appSource.includes("{!uiHidden && <ApprovalCards") &&
+    appSource.includes("z-[80]"));
   check("kolom chat satu di bawah panggung, emote di dalamnya",
     appSource.includes("Bilang sesuatu ke kantor") &&
     appSource.includes('aria-label="Emote"') &&

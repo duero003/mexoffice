@@ -58,6 +58,12 @@ import {
   type VisualQuality,
 } from "./visualQuality.mjs";
 import {
+  cleanViewState,
+  escapeUiAction,
+  isCleanViewKey,
+  panelAfterNav,
+} from "./uiState.mjs";
+import {
   PRAYER_CITIES,
   WORSHIP,
   WORSHIP_CHOICES,
@@ -180,6 +186,8 @@ const ICONS = {
   cpu: "M7 7h10v10H7z M10.5 10.5h3v3h-3z M9.5 7V3.5 M14.5 7V3.5 M9.5 20.5V17 M14.5 20.5V17 M7 9.5H3.5 M7 14.5H3.5 M20.5 9.5H17 M20.5 14.5H17",
   menu: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
   emote: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8.5 10h.01 M15.5 10h.01 M8 14.5c1 1.2 2.4 1.8 4 1.8s3-.6 4-1.8",
+  mata: "M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7S2.5 12 2.5 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  mataTutup: "M4 4l16 16 M9.9 5.2A9.6 9.6 0 0 1 12 5c6 0 9.5 7 9.5 7a17.6 17.6 0 0 1-2.7 3.2 M6.1 6.8A16.9 16.9 0 0 0 2.5 12S6 19 12 19c1.2 0 2.3-.3 3.3-.7 M9.9 9.9a3 3 0 0 0 4.2 4.2",
 };
 
 /**
@@ -364,6 +372,8 @@ export function App() {
   const gameRef = useRef<OfficeGame | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  /** Clean view: the office full-screen, no interface around it. */
+  const [uiHidden, setUiHidden] = useState(false);
   const [emotesOpen, setEmotesOpen] = useState(false);
   const [abilitiesTab, setAbilitiesTab] = useState<"skill" | "mcp">("skill");
   const [settingsTab, setSettingsTab] = useState<"kantor" | "visual">("kantor");
@@ -462,6 +472,7 @@ export function App() {
       onTalk: (id) => {
         const npc = npcsRef.current.find((n) => n.id === id);
         if (!npc) return;
+        setUiHidden(false);
         setChatError("");
         setAsk("");
         // First time we meet, they open with something of their own; after
@@ -473,8 +484,8 @@ export function App() {
         );
         setDialogue({ npc });
       },
-      onOpenNotes: () => setPanel("papan"),
-      onOpenMeeting: () => setPanel("rapat"),
+      onOpenNotes: () => { setUiHidden(false); setPanel("papan"); },
+      onOpenMeeting: () => { setUiHidden(false); setPanel("rapat"); },
       onToast: showToast,
       onRoomFocus: (id) => {
         setFocusedRoomId(id);
@@ -578,17 +589,48 @@ export function App() {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  /** Lihat kantor bersih: every panel closes and the shell hides. */
+  const enterCleanView = useCallback(() => {
+    const clean = cleanViewState();
+    setHintSeen(true);
+    setPanel(clean.panel);
+    setMenuOpen(clean.menuOpen);
+    setEmotesOpen(clean.emotesOpen);
+    setDialogue(null);
+    setDebugOpen(clean.debugOpen);
+    setInteriorRoom(null);
+    setUiHidden(clean.uiHidden);
+  }, []);
+
   useEffect(() => {
-    if (!panel && !menuOpen && !emotesOpen) return;
     const onKey = (event: KeyboardEvent) => {
+      if (isCleanViewKey(event)) {
+        if (uiHidden) setUiHidden(false);
+        else enterCleanView();
+        return;
+      }
       if (event.key !== "Escape") return;
-      if (menuOpen) setMenuOpen(false);
-      else if (emotesOpen) setEmotesOpen(false);
-      else setPanel(null);
+      // Inside a 360° room the interior owns Esc and exits first.
+      if (interiorRoom) return;
+      const action = escapeUiAction({
+        menuOpen,
+        emotesOpen,
+        panel,
+        dialogueOpen: Boolean(dialogue),
+        debugOpen,
+        uiHidden,
+        roomFocused: Boolean(focusedRoomId),
+      });
+      if (action === "menu") setMenuOpen(false);
+      else if (action === "emote") setEmotesOpen(false);
+      else if (action === "panel") setPanel(null);
+      else if (action === "obrolan") setDialogue(null);
+      else if (action === "debug") setDebugOpen(false);
+      else if (action === "tampilkan-ui") setUiHidden(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [panel, menuOpen, emotesOpen]);
+  }, [panel, menuOpen, emotesOpen, dialogue, debugOpen, uiHidden, focusedRoomId, interiorRoom, enterCleanView]);
 
   const enterRoom = (id: InteriorRoomId) => {
     setHintSeen(true);
@@ -794,15 +836,22 @@ export function App() {
   const navBadge = (id: NavId): number =>
     id === "tugas" ? runningTasks.length : id === "delegasi" ? activeDelegations.length : 0;
   const navWarning = (id: NavId): boolean => id === "harness" && !provider.configured;
-  /** Every panel opens from here, and only one is ever open. */
+  /**
+   * Every panel opens from here, and only one is ever open. The entry
+   * of the panel that is already open closes it again, and Kantor
+   * closes whatever is open — a panel can always be dismissed from
+   * the same navigation that opened it.
+   */
   const goNav = (id: NavId) => {
     setHintSeen(true);
     setMenuOpen(false);
     setEmotesOpen(false);
     setDialogue(null);
     setInteriorRoom(null);
-    setPanel(id === "kantor" ? null : id);
+    setPanel((current) => panelAfterNav(current, id));
   };
+  /** The one close every drawer uses: back to the office, never a detour. */
+  const closePanel = () => setPanel(null);
   const navBadgePill = (id: NavId, className: string) =>
     navBadge(id) > 0 ? (
       <span className={`rounded-full bg-[#62d7e8] px-1.5 py-px text-[10.5px] font-bold text-[#14242c] ${className}`}>
@@ -864,7 +913,7 @@ export function App() {
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-[#20282f]">
       {/* Sidebar: a slim rail on a tablet, labelled on a wide screen */}
-      <aside className="hidden w-[88px] shrink-0 flex-col border-r border-white/[0.08] bg-[#1b2229] md:flex lg:w-[218px]">
+      <aside className={uiHidden ? "hidden" : "hidden w-[88px] shrink-0 flex-col border-r border-white/[0.08] bg-[#1b2229] md:flex lg:w-[218px]"}>
         <div className="flex h-14 shrink-0 items-center justify-center gap-2.5 border-b border-white/[0.08] px-3 lg:justify-start lg:px-4">
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#62d7e8] text-[#14242c]">
             <Icon d={ICONS.kantor} size={18} />
@@ -890,14 +939,14 @@ export function App() {
           ))}
           <div className="mt-auto pt-4">
             {sidebarItem("pengaturan")}
-            <p className="hidden px-3.5 pt-2 text-[10.5px] font-semibold text-[#5f727d] lg:block">v0.3.2</p>
+            <p className="hidden px-3.5 pt-2 text-[10.5px] font-semibold text-[#5f727d] lg:block">v0.3.3</p>
           </div>
         </nav>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Thin top bar: which office, which harness, what time it is */}
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.08] bg-[#20282f] px-3 text-[var(--hud-text)] sm:px-4">
+        <header className={uiHidden ? "hidden" : "flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.08] bg-[#20282f] px-3 text-[var(--hud-text)] sm:px-4"}>
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-bold leading-tight">{profile.officeName}</p>
             <p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] leading-tight text-[var(--hud-dim)]">
@@ -916,6 +965,16 @@ export function App() {
             <span className="truncate text-[var(--hud-text)]">{snap?.room ?? "Atrium"}</span>
             <span className="shrink-0">· {npcs.length + 1} orang di kantor</span>
           </p>
+          <button
+            type="button"
+            onClick={enterCleanView}
+            aria-label="Lihat kantor bersih tanpa UI"
+            title="Lihat kantor bersih tanpa UI (H)"
+            className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-2 text-[12.5px] font-bold text-[var(--hud-text)] transition hover:bg-white/[0.16] active:scale-95"
+          >
+            <Icon d={ICONS.mataTutup} size={16} />
+            <span className="hidden sm:inline">Bersih</span>
+          </button>
           <button
             type="button"
             onClick={tapClock}
@@ -941,7 +1000,7 @@ export function App() {
           onPointerDown={() => setHintSeen(true)}
         />
 
-        {setupNeeded && !setupHidden && !dialogue && !panel && !interiorRoom && !session && !focusedZone && !debugOpen && (
+        {!uiHidden && setupNeeded && !setupHidden && !dialogue && !panel && !interiorRoom && !session && !focusedZone && !debugOpen && (
           <section
             aria-label="Panduan awal"
             className="sheet-up absolute left-3 top-3 z-20 w-[320px] max-w-[calc(100%-84px)] rounded-3xl bg-[#20282f]/97 p-4 text-[var(--hud-text)] shadow-2xl ring-1 ring-white/10 sm:max-w-[320px]"
@@ -996,7 +1055,7 @@ export function App() {
           </section>
         )}
 
-        {debugOpen && (
+        {!uiHidden && debugOpen && (
           <div className="sheet-up absolute left-3 top-3 z-40 w-[268px] max-w-[86vw] rounded-3xl bg-[#20282f]/96 p-4 text-[var(--hud-text)] shadow-2xl">
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-bold">Debug siang-malam</p>
@@ -1044,13 +1103,13 @@ export function App() {
           </div>
         )}
 
-        {!hintSeen && !(setupNeeded && !setupHidden) && !dialogue && !debugOpen && !focusedZone && (
+        {!uiHidden && !hintSeen && !(setupNeeded && !setupHidden) && !dialogue && !debugOpen && !focusedZone && (
           <p className="pointer-events-none absolute left-3 top-3 z-10 max-w-[230px] rounded-2xl bg-[#20282f]/94 px-3.5 py-2.5 text-[12.5px] leading-snug text-[#e6f2f4] shadow-lg">
             Seret layar buat geser kamera. Cubit atau tombol zoom buat zoom keluar sampai kantor penuh. Ketuk lantai buat jalan; ketuk ruangan yang sama 3 kali cepat buat zoom ke situ, lalu tombol Masuk buat lihat dalamnya 360°.
           </p>
         )}
 
-        {!dialogue && !session && !focusedZone && !panel && !interiorRoom && (
+        {!uiHidden && !dialogue && !session && !focusedZone && !panel && !interiorRoom && (
           <div
             aria-label="Zoom kantor"
             className="absolute right-3 top-3 z-20 flex flex-col gap-0.5 rounded-full bg-[#20282f]/92 p-1 text-[var(--hud-text)] shadow-lg ring-1 ring-white/10"
@@ -1088,7 +1147,7 @@ export function App() {
           </div>
         )}
 
-        {snap?.cameraManual && !dialogue && !session && !focusedZone && (
+        {!uiHidden && snap?.cameraManual && !dialogue && !session && !focusedZone && (
           <button
             type="button"
             aria-label="Ke karakterku"
@@ -1100,7 +1159,7 @@ export function App() {
           </button>
         )}
 
-        {snap?.nearby && !dialogue && !panel && !session && !focusedZone && (
+        {!uiHidden && snap?.nearby && !dialogue && !panel && !session && !focusedZone && (
           <button
             type="button"
             onClick={() => { setHintSeen(true); gameRef.current?.interact(); }}
@@ -1110,13 +1169,13 @@ export function App() {
           </button>
         )}
 
-        {toast && (
+        {!uiHidden && toast && (
           <p role="status" className="toast-in pointer-events-none absolute left-1/2 top-3 z-30 w-max max-w-[88%] -translate-x-1/2 rounded-2xl bg-[#f2f5f6] px-4 py-2.5 text-center text-sm font-semibold text-[#2b2119] shadow-xl">
             {toast}
           </p>
         )}
 
-        {focusedZone && !dialogue && !session && (
+        {!uiHidden && focusedZone && !dialogue && !session && (
           <RoomInfoPanel
             zone={focusedZone}
             people={snap?.focusedRoomId === focusedZone.id ? snap.roomPeople : []}
@@ -1134,7 +1193,7 @@ export function App() {
           />
         )}
 
-        {dialogue && (
+        {!uiHidden && dialogue && (
           <div className="sheet-up absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-3xl border-2 border-[#2b2119]/70 bg-[#f2f5f6] p-3 text-[#2b2119] shadow-2xl sm:p-4">
             <div className="flex items-center gap-3">
               <Avatar look={dialogue.npc.look} bg={avatarBg(dialogue.npc.id)} className="h-16 w-14 shrink-0 rounded-2xl" />
@@ -1240,7 +1299,7 @@ export function App() {
         )}
         {/* Say something — the nearest employee answers. The emotes
             live in this one composer, not down the side of the office. */}
-        {!dialogue && !session && !focusedZone && !panel && !interiorRoom && !menuOpen && (
+        {!uiHidden && !dialogue && !session && !focusedZone && !panel && !interiorRoom && !menuOpen && (
           <div className="absolute inset-x-2 bottom-2 z-20 mx-auto flex max-w-2xl items-center gap-1 rounded-full bg-[#20282f]/96 p-1.5 shadow-2xl ring-1 ring-white/10 sm:inset-x-3 sm:bottom-3">
             <div className="relative shrink-0">
               <button
@@ -1296,7 +1355,7 @@ export function App() {
             </form>
           </div>
         )}
-          {session && (
+          {!uiHidden && session && (
           <MeetingCard
             employees={npcs}
             session={session}
@@ -1338,7 +1397,7 @@ export function App() {
         {/* Panels: one drawer, same shape, whichever menu opened it */}
 
       {panel === "tim" && (
-        <Sheet title="Tim di kantor" onClose={() => setPanel(null)}>
+        <Sheet title="Tim di kantor" onClose={closePanel}>
           <div className="rounded-3xl bg-[#26313a] p-4 text-[#e6f2f4]">
             <div className="flex flex-wrap items-center gap-3">
               <div className="min-w-0 flex-1">
@@ -1571,7 +1630,7 @@ export function App() {
       )}
 
       {panel === "tugas" && (
-        <Sheet title="Tugas tim" onClose={() => setPanel(null)}>
+        <Sheet title="Tugas tim" onClose={closePanel}>
           <TasksBoard
             employees={npcs}
             provider={provider}
@@ -1594,7 +1653,7 @@ export function App() {
       )}
 
       {panel === "delegasi" && (
-        <Sheet title="Delegasi tugas" onClose={() => setPanel(null)}>
+        <Sheet title="Delegasi tugas" onClose={closePanel}>
           <TasksBoard
             mode="delegasi"
             employees={npcs}
@@ -1617,7 +1676,7 @@ export function App() {
       )}
 
       {panel === "rapat" && (
-        <Sheet title="Rapat tim" onClose={() => setPanel(null)}>
+        <Sheet title="Rapat tim" onClose={closePanel}>
           <MeetingsBoard
             key={openMeetingId ?? "rapat"}
             employees={npcs}
@@ -1639,7 +1698,7 @@ export function App() {
       )}
 
       {panel === "papan" && (
-        <Sheet title="Papan catatan" onClose={() => setPanel(null)}>
+        <Sheet title="Papan catatan" onClose={closePanel}>
           <NotesBoard notes={notes} onChanged={invalidate} showToast={showToast} />
         </Sheet>
       )}
@@ -1653,7 +1712,7 @@ export function App() {
                 ? "Edit karyawan"
                 : "Tambah karyawan"
           }
-          onClose={() => setPanel("tim")}
+          onClose={closePanel}
         >
           <EmployeeEditor
             key={`${editingEmployee?.id ?? "karyawan-baru"}-${employeeEditorFocus ?? "edit"}`}
@@ -1680,13 +1739,13 @@ export function App() {
       )}
 
       {panel === "harness" && (
-        <Sheet title="Harness kantor" onClose={() => setPanel(null)}>
+        <Sheet title="Harness kantor" onClose={closePanel}>
           <HarnessSettingsPanel onChanged={invalidate} showToast={showToast} />
         </Sheet>
       )}
 
       {panel === "kemampuan" && (
-        <Sheet title="Skill & MCP" onClose={() => setPanel(null)}>
+        <Sheet title="Skill & MCP" onClose={closePanel}>
           <PanelTabs
             label="Skill atau server MCP"
             value={abilitiesTab}
@@ -1722,7 +1781,7 @@ export function App() {
       )}
 
       {panel === "pengaturan" && (
-        <Sheet title="Pengaturan" onClose={() => setPanel(null)}>
+        <Sheet title="Pengaturan" onClose={closePanel}>
           <PanelTabs
             label="Pengaturan karakter atau visual"
             value={settingsTab}
@@ -1801,18 +1860,40 @@ export function App() {
                   );
                 })}
               </div>
+              <button
+                type="button"
+                onClick={enterCleanView}
+                className="mt-2 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#62d7e8] px-3.5 py-3 text-[14px] font-bold text-[#14242c] transition active:scale-[0.98]"
+              >
+                <Icon d={ICONS.mataTutup} size={18} />
+                Lihat kantor bersih tanpa UI
+              </button>
             </section>
           </div>
         )}
 
-        {/* A permission card outranks every panel and sheet */}
+        {/* Clean view leaves one small button; permission cards still
+            render below it in the tree and above it on screen. */}
+        {uiHidden && (
+          <button
+            type="button"
+            onClick={() => setUiHidden(false)}
+            aria-label="Tampilkan UI lagi"
+            title="Tampilkan UI lagi (H atau Esc)"
+            className="absolute bottom-safe-offset-3 right-3 z-30 grid h-11 w-11 place-items-center rounded-full bg-[#20282f]/72 text-[#e6f2f4] shadow-lg ring-1 ring-white/20 transition hover:bg-[#20282f]/95 active:scale-90"
+          >
+            <Icon d={ICONS.mata} size={19} />
+          </button>
+        )}
+
+        {/* A permission card outranks every panel and sheet, clean view included */}
         <ApprovalCards approvals={approvals} onChanged={invalidate} />
         </main>
 
         {/* Phone bottom bar: the daily four plus Menu */}
         <nav
           aria-label="Navigasi utama"
-          className="flex shrink-0 items-stretch border-t border-white/[0.08] bg-[#1b2229] px-1 pb-safe md:hidden"
+          className={uiHidden ? "hidden" : "flex shrink-0 items-stretch border-t border-white/[0.08] bg-[#1b2229] px-1 pb-safe md:hidden"}
         >
           {MOBILE_PRIMARY_ITEMS.map(bottomItem)}
           <button
@@ -2291,23 +2372,35 @@ function RoomInfoPanel({
 }
 
 /**
- * Every menu opens this same drawer: full screen on a phone, a panel
- * down the right of the stage on a wide screen, with the sidebar and top
- * bar still in reach. It overlays the canvas instead of resizing it, so
- * the paused office keeps its last frame and no GPU work is redone.
+ * Every menu opens this same drawer: nearly full screen on a phone, a
+ * panel down the right of the stage on a wide screen, with the sidebar
+ * and top bar still in reach. It overlays the canvas instead of
+ * resizing it, so the paused office keeps its last frame and no GPU
+ * work is redone. Closing is never a puzzle: a labelled Tutup button
+ * in the header, the dimmed office beside the panel (a phone panel
+ * deliberately leaves that strip tappable), a big thumb button at the
+ * bottom of a phone panel, Esc, and the navigation entry that opened
+ * it all close the same drawer.
  */
 function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
     <div className="fixed inset-0 z-40 sm:absolute" role="dialog" aria-label={title}>
       <button type="button" aria-label="Tutup panel" onClick={onClose} className="absolute inset-0 cursor-default bg-black/45" />
-      <div className="panel-in absolute inset-y-0 right-0 flex w-full flex-col bg-[var(--bg)] shadow-2xl sm:w-[min(560px,94%)] sm:border-l sm:border-black/20">
+      <div className="panel-in absolute inset-y-0 right-0 flex w-[90%] flex-col border-l border-black/20 bg-[var(--bg)] shadow-2xl sm:w-[min(560px,94%)]">
         <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5">
           <h2 className="min-w-0 truncate text-[17px] font-bold text-[var(--text)]">{title}</h2>
-          <button type="button" aria-label={`Tutup ${title.toLowerCase()}`} onClick={onClose} className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--chip)] text-[var(--text)] active:scale-95">
-            <Icon d={ICONS.tutup} />
+          <button type="button" aria-label={`Tutup ${title.toLowerCase()}`} onClick={onClose} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--text)] px-4 py-2 text-[13.5px] font-bold text-[var(--bg)] shadow transition active:scale-95">
+            <Icon d={ICONS.tutup} size={15} />
+            Tutup
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 pb-safe-offset-5">{children}</div>
+        <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] p-3 pb-safe-offset-3 sm:hidden">
+          <button type="button" aria-label={`Tutup panel ${title.toLowerCase()}`} onClick={onClose} className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-[var(--text)] px-4 py-3 text-[15px] font-bold text-[var(--bg)] shadow transition active:scale-[0.98]">
+            <Icon d={ICONS.tutup} size={16} />
+            Tutup panel
+          </button>
+        </div>
       </div>
     </div>
   );

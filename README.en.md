@@ -1,10 +1,20 @@
-# mexoffice v0.3.2 — a harness office
+# mexoffice v0.3.3 — a harness office
 
 mexoffice is a **harness office**: like Hermes Agent, OpenClaw, or OpenBot, except the harness is a living isometric office. Every employee is a real agent with their own brain, tools, memory, and workspace folder. The office coordinates who does what, the meetings, the permission cards, and the results.
 
 On first launch the office is **empty**: no employees, tasks, minutes, notes, or memory. You choose the main harness, pick the characters, name them, and write their job descriptions for your own work. The office interface is in Indonesian.
 
 Versi Bahasa Indonesia: [README.md](README.md)
+
+## v0.3.3 — panels close, and the office can be seen clean
+
+In v0.3.2 a panel felt impossible to close: clicking the active menu again reopened the same panel, a phone panel covered the whole screen so there was no outside left to tap, the cross was small and nearly the colour of its background, the employee editor went back to Tim instead of closing, and the sidebar, top bar, and chat had no way to be hidden at all. All of that is fixed at the root; the features are exactly the same as v0.3.2. The interface is in Indonesian, so labels below are the exact words you will see.
+
+- **Every panel closes several ways.** A labelled, high-contrast **Tutup** (close) button in the panel header, a click or tap on the dimmed office beside the panel, `Esc`, the same navigation entry clicked again, or **Kantor** (office). The employee editor really closes too; its Batal (cancel) button still returns to Tim.
+- **On a phone** the panel no longer swallows the whole screen: a strip of office stays tappable beside it, and a big **Tutup panel** button sits at the bottom of the panel, easy for a thumb and clear of the system bar.
+- **Clean office view.** The **Bersih** (clean) button in the top bar (on a phone, **Lihat kantor bersih tanpa UI** in the Menu sheet as well), or the `H` key, hides the whole interface — navigation, top bar, bottom bar, chat, zoom, and stage cards — so the office fills the screen with nothing in the way. The office stays alive and can still be dragged, zoomed, and tapped to walk. One small eye button in the bottom-right corner brings the interface back; `H` and `Esc` work too. Clicking an employee or the notes board brings the interface back with the conversation or panel.
+- **A dangerous permission card still appears above everything**, including while the interface is hidden, and `Esc` cannot dismiss it.
+- The tidy v0.3.2 navigation and light v0.3.1 visuals are unchanged: FPS caps, adaptive resolution, Otomatis/Ringan/Tajam, and render pauses while the tab is hidden or a panel is open. A panel still overlays the canvas without resizing it; clean view resizes the stage once on the way in and out, with the same coalesced resize as before.
 
 ## v0.3.2 — one navigation, buttons no longer everywhere
 
@@ -57,7 +67,8 @@ Version by version, each one really working:
 - **v0.2 — harness foundation**: every brain path, main harness plus per-employee brains, tool permissions, employee and office memory.
 - **v0.3 — capabilities**: skills and MCP tools per employee, delegation with queues and task trees, meeting follow-ups as real tasks.
 - **v0.3.1 — lighter visuals**: FPS caps and adaptive resolution, render pauses, and visual-quality settings.
-- **v0.3.2 — tidy navigation** (this release): one main navigation like other harnesses — a sidebar on a wide screen, a bottom bar plus Menu on a phone — consistent drawer panels, and a clean office in the middle.
+- **v0.3.2 — tidy navigation**: one main navigation like other harnesses — a sidebar on a wide screen, a bottom bar plus Menu on a phone — consistent drawer panels, and a clean office in the middle.
+- **v0.3.3 — panels close** (this release): every panel closes with a labelled Tutup button, a click outside, `Esc`, or the same menu again, plus a clean office view with no interface.
 - **v0.4 — alive on its own**: scheduled tasks, employees reachable over WhatsApp/Telegram, full cost and log records per employee.
 
 ## Running it
@@ -209,7 +220,7 @@ The visual-quality setting is stored separately in the browser's `localStorage`.
 
 By default the server only listens on `127.0.0.1`. mexoffice has no login or multi-user support, and employees can run tools on your computer within your permissions — **do not expose this server directly to the internet**.
 
-Upgrading from v0.1: your active provider becomes the main harness and its key carries over; existing employees follow the main harness until you give them a brain of their own. Upgrading from v0.2: existing employees start with no skills or MCP tools, old tasks become roots of their own trees, and queued tasks continue from their queue. Upgrading from v0.3.0 does not change your data; visuals start on Otomatis until you choose another mode. Upgrading to v0.3.2 changes no data either — only the interface shell is tidied.
+Upgrading from v0.1: your active provider becomes the main harness and its key carries over; existing employees follow the main harness until you give them a brain of their own. Upgrading from v0.2: existing employees start with no skills or MCP tools, old tasks become roots of their own trees, and queued tasks continue from their queue. Upgrading from v0.3.0 does not change your data; visuals start on Otomatis until you choose another mode. Upgrading to v0.3.2 changes no data either — only the interface shell is tidied. Upgrading to v0.3.3 is the same: no data changes, only panels that now close and the clean office view.
 
 ## Verification
 
@@ -217,7 +228,7 @@ Upgrading from v0.1: your active provider becomes the main harness and its key c
 node scripts/verify.mjs
 ```
 
-Runs the server with temporary data plus mocks of every HTTP format, fake CLIs, a fake OpenBot, a local stdio MCP program, and a mock HTTP MCP endpoint, then checks the v0.2 regression and v0.3: stdio/HTTP MCP and its permission cards, an employee without a tool being refused, example and custom skills, mixed-brain delegation, queues, task trees, every delegation limit, meeting follow-ups, memory, and the absence of the tour recording. For v0.3.1, the same script imports the visual-quality module used by the bundle and proves the 30/20/60 FPS caps under 240 Hz input, DPR and total-pixel ceilings, adaptive resolution steps, hidden-tab/panel pauses, one loop per scene, interior destruction. For v0.3.2, the same checks prove one main navigation holding every menu (sidebar and bottom bar from the same definition), no floating feature buttons scattered over the office stage, one consistent drawer panel, the permission card on the top layer, and the light visual modes unchanged. Linux/macOS.
+Runs the server with temporary data plus mocks of every HTTP format, fake CLIs, a fake OpenBot, a local stdio MCP program, and a mock HTTP MCP endpoint, then checks the v0.2 regression and v0.3: stdio/HTTP MCP and its permission cards, an employee without a tool being refused, example and custom skills, mixed-brain delegation, queues, task trees, every delegation limit, meeting follow-ups, memory, and the absence of the tour recording. For v0.3.1, the same script imports the visual-quality module used by the bundle and proves the 30/20/60 FPS caps under 240 Hz input, DPR and total-pixel ceilings, adaptive resolution steps, hidden-tab/panel pauses, one loop per scene, interior destruction. For v0.3.2, the same checks prove one main navigation holding every menu (sidebar and bottom bar from the same definition), no floating feature buttons scattered over the office stage, one consistent drawer panel, the permission card on the top layer, and the light visual modes unchanged. For v0.3.3, the same script imports the interface-state module used by the bundle and proves every panel closes from the same menu, Kantor, and `Esc`, clean view closes every interface layer, the `H` shortcut never fights a text field, and the source/bundle prove the labelled Tutup button, the tappable outside, the phone thumb button, the one show-interface button, and the permission card still on top. Linux/macOS.
 
 ## Rebuilding from source
 
