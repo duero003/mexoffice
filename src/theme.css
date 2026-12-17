@@ -148,27 +148,61 @@ button:disabled {
 .ui-shadow-card { box-shadow: var(--shadow-card); }
 .ui-shadow-soft { box-shadow: var(--shadow-soft); }
 
-/* ----- The v0.3.5 dashboard surfaces ------------------------------
-   One vocabulary everywhere: a white rounded sidebar, the office as
-   a large rounded stage, near-white floating panels, and white,
-   black, or black-framed white cards with small pills and big
-   tabular numbers. Borders are hairlines and shadows stay soft;
-   contrast and typography do the hierarchy, not colour or depth. */
+/* ----- The dashboard surfaces, capsule shell (v0.3.7) ------------
+   Only two pieces of chrome exist, and they are separate: the left
+   sidebar and the top bar. There is no frame and no stage card
+   around the office any more — the office fills everything to the
+   right of the sidebar and below the top bar, edge to edge. The
+   sidebar is a capsule inside a capsule, stuck to the left edge of
+   the screen: the black capsule behind is a half capsule (flat
+   where it meets the screen, round towards the office), and the
+   white capsule in front is a full capsule holding the menu. The
+   top bar is its own half capsule, flat against the top edge and
+   round towards the office; when the sidebar is hidden it simply
+   runs on to the left edge. Cards stay white, black, or black-framed
+   white with small pills and big tabular numbers. */
 .design-shell {
   background: var(--bg);
   color: var(--text);
 }
 
-.ui-sidebar {
-  background: #ffffff;
-  border: 1px solid rgba(17, 17, 17, 0.05);
-  border-radius: 34px;
-  box-shadow: 0 18px 48px rgba(17, 17, 17, 0.08);
+/* The capsule behind: a half capsule stuck to the left screen edge. */
+.ui-capsule-back {
+  background: var(--ink);
+  border-radius: 0 52px 52px 0;
 }
 
-.ui-stage {
-  border: 1px solid rgba(17, 17, 17, 0.06);
-  box-shadow: 0 18px 48px rgba(17, 17, 17, 0.1);
+/* The capsule in front: a full white capsule, menu and all. */
+.ui-sidebar {
+  background: #ffffff;
+  border-radius: 44px;
+}
+
+/* The top bar: a half capsule flat against the top screen edge. */
+.ui-top-capsule {
+  background: #ffffff;
+  border-radius: 0 0 36px 36px;
+  box-shadow: 0 14px 36px rgba(17, 17, 17, 0.14);
+}
+
+/* The icon rail never shows a scrollbar (v0.3.7). In v0.3.6 a real
+   Windows scrollbar sat on top of the rail, covering the menu icons
+   and cutting the black active pill at the edge. The rail is wider
+   now and its list keeps scrolling by wheel or keyboard when a very
+   short window needs it, but no scrollbar is ever drawn over it. */
+.ui-rail-scroll {
+  scrollbar-width: none;
+  overflow-x: hidden;
+}
+.ui-rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* A menu that replaces the office area: one opaque page, no scrim,
+   no office peeking around it. The canvas underneath is paused, not
+   unmounted, so returning never redraws the world from scratch. */
+.ui-page {
+  background: var(--panel);
 }
 
 .ui-panel {
@@ -270,9 +304,9 @@ button:disabled {
 
 /* ----- Surfaces arriving and leaving ------------------------------ */
 
-/* The one floating panel card: slides in from the right with its
-   scrim fading under it, and slides back out the same way. It
-   overlays the canvas; the canvas never resizes or repaints for it. */
+/* A floating menu card (Skill & MCP, Tugas, Rapat, Papan): slides in
+   from the right over an office that keeps living behind it, and
+   slides back out the same way. The canvas never resizes for it. */
 @keyframes panel-in {
   from { transform: translateX(44px) scale(0.995); opacity: 0; }
   to { transform: translateX(0) scale(1); opacity: 1; }
@@ -296,6 +330,21 @@ button:disabled {
   to { opacity: 0; }
 }
 .scrim-out { animation: scrim-out var(--motion-exit) var(--ease-in-out) both; }
+
+/* A full page replacing the office area (Tim, Delegasi, Harness,
+   Pengaturan): it rises into the office's place and sinks back out.
+   Transform and opacity only, like everything else here. */
+@keyframes page-in {
+  from { transform: translateY(14px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.page-in { animation: page-in var(--motion-panel) var(--ease-out) both; }
+
+@keyframes page-out {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(10px); opacity: 0; }
+}
+.page-out { animation: page-out var(--motion-exit) var(--ease-in-out) both; }
 
 /* Panel content settles a breath after the panel itself, so the eye
    lands on the title first and the work second. */

@@ -15,8 +15,11 @@
 // v0.3.6 adds the sidebar's three shapes to the same place: the full
 // labelled sidebar, a slim icon rail, or hidden outright with one
 // small button to bring it back — the choice is kept locally.
+// v0.3.7 adds where each menu lives, in this same place: management
+// and long forms replace the office area as a full page, while the
+// quick, living menus float over an office that keeps moving.
 
-/** Every drawer panel the shell can open, one at a time. */
+/** Every panel the shell can open, one at a time. */
 export const PANEL_IDS = [
   "tim",
   "tugas",
@@ -104,6 +107,40 @@ export function isCleanViewKey(event) {
     return false;
   }
   return String(event.key ?? "").toLowerCase() === "h";
+}
+
+/**
+ * The menus that replace the office area (v0.3.7, the owner's split):
+ * Tim, Delegasi, Harness, and Pengaturan are management and long
+ * forms, so they get the whole office area as a page. The employee
+ * editor is not a menu, but it is Tim's own long form and follows Tim.
+ */
+export const PAGE_MENU_IDS = ["tim", "delegasi", "harness", "pengaturan"];
+
+/**
+ * The menus that float over the office: Skill & MCP, Tugas, Rapat,
+ * and Papan. A meeting is exactly when the owner wants to watch the
+ * employees, the board is only sticky notes, and a task is a quick
+ * card — none of them may take the office away.
+ */
+export const FLOATING_MENU_IDS = ["kemampuan", "tugas", "rapat", "papan"];
+
+/** Where one open panel lives: "halaman" (full page) or "melayang" (floating). */
+export function panelSurface(id) {
+  if (PAGE_MENU_IDS.includes(id) || id === "karyawan") return "halaman";
+  if (FLOATING_MENU_IDS.includes(id)) return "melayang";
+  return null;
+}
+
+/**
+ * Whether the office canvas stops for what is open. A full page has
+ * replaced the office, so drawing it underneath would be pure waste;
+ * a floating panel must never pause it — the employees stay alive
+ * behind Rapat, Tugas, Papan, and Skill & MCP. The phone Menu sheet
+ * still pauses it briefly, as it always did.
+ */
+export function officePausedForUi(panel, menuOpen = false) {
+  return panelSurface(panel) === "halaman" || Boolean(menuOpen);
 }
 
 /** Where the sidebar shape is kept, in this browser only. */

@@ -65,8 +65,11 @@ import {
   escapeUiAction,
   isCleanViewKey,
   normalizeSidebarMode,
+  officePausedForUi,
   panelAfterNav,
+  panelSurface,
   sidebarAfterAction,
+  type PanelId,
   type SidebarMode,
 } from "./uiState.mjs";
 import {
@@ -859,10 +862,12 @@ export function App() {
     gameRef.current?.setInteriorActive(Boolean(interiorRoom));
   }, [interiorRoom, ready]);
 
-  // A large sheet covers the office, so its canvas loop stops outright
-  // until the sheet closes. Server work and permission cards continue.
+  // A full page (Tim, Delegasi, Harness, Pengaturan) has replaced the
+  // office, so its canvas loop stops until the page closes. A floating
+  // menu never pauses it: the employees stay alive behind Rapat, Tugas,
+  // Papan, and Skill & MCP. Server work and permission cards continue.
   useEffect(() => {
-    gameRef.current?.setRenderPaused(Boolean(panel) || Boolean(menuPresence.value));
+    gameRef.current?.setRenderPaused(officePausedForUi(panel, Boolean(menuPresence.value)));
   }, [panel, menuPresence.value, ready]);
 
   useEffect(() => {
@@ -1174,7 +1179,7 @@ export function App() {
         aria-current={active ? "page" : undefined}
         title={item.label}
         onClick={() => goNav(id)}
-        className={`relative mx-auto grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-90 ${
+        className={`relative mx-auto grid h-10 w-10 shrink-0 place-items-center rounded-full active:scale-90 [@media(min-height:840px)]:h-11 [@media(min-height:840px)]:w-11 ${
           id === "harness" ? "mt-3" : ""
         } ${
           active
@@ -1222,19 +1227,27 @@ export function App() {
 
   return (
     <MotionShellContext.Provider value={{ reduced: reducedMotion, panelLeaving }}>
-    <div className="design-shell flex h-dvh w-full gap-2 overflow-hidden p-2 pt-1.5 md:gap-3 md:p-3 md:pt-2 lg:gap-4 lg:p-4 lg:pt-2.5">
-      {/* The white dashboard sidebar, in the shape its owner left it:
-          full with labels, or folded to a slim icon rail. Hidden
-          outright, it is not rendered at all and the top bar carries
-          the one small button that brings it back. Clean view hides
-          this sidebar too — never the top bar. */}
+    <div className="design-shell flex h-dvh w-full overflow-hidden bg-[#333333]">
+      {/* The left sidebar (v0.3.7): a capsule inside a capsule, stuck
+          to the left edge of the screen and separate from the top bar.
+          The black capsule behind is a half capsule — flat at the
+          screen edge, round towards the office — and the white capsule
+          in front is a full capsule holding the menu, in the shape its
+          owner left it: full with labels, or folded to an icon rail.
+          Hidden outright, it is not rendered at all, the top bar runs
+          on to the left edge, and one small button brings it back.
+          Clean view hides this sidebar too — never the top bar. There
+          is no frame around the office: it fills the rest. */}
       {sidebarMode !== "sembunyi" && (
       <aside
         key={sidebarMode}
-        className={uiHidden ? "hidden" : `ui-sidebar hidden shrink-0 flex-col overflow-hidden md:flex ${
-          sidebarMode === "rel" ? "w-[76px] p-2.5" : "w-[212px] p-3 lg:w-[248px] lg:p-4"
+        className={uiHidden ? "hidden" : `ui-capsule-back hidden shrink-0 p-3 md:block ${
+          sidebarMode === "rel" ? "w-[100px]" : "w-[236px] lg:w-[272px]"
         } ${uiLeaving ? "chrome-left-out" : "chrome-left-in"}`}
       >
+      <div className={`ui-sidebar flex h-full flex-col overflow-hidden ${
+        sidebarMode === "rel" ? "p-2" : "p-3 lg:p-4"
+      }`}>
         {sidebarMode === "rel" ? (
           <div className="flex shrink-0 flex-col items-center gap-2 pb-3 pt-1">
             <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[16px] bg-[var(--ink)] text-white">
@@ -1259,7 +1272,7 @@ export function App() {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[18px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] lg:text-[20px]">mexoffice</span>
-              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]"><span className="hidden lg:inline">kantor harness · </span>v0.3.6</span>
+              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]"><span className="hidden lg:inline">kantor harness · </span>v0.3.7</span>
             </span>
             <button
               type="button"
@@ -1272,7 +1285,12 @@ export function App() {
             </button>
           </div>
         )}
-        <nav aria-label="Navigasi utama" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-0.5 py-1">
+        <nav
+          aria-label="Navigasi utama"
+          className={`flex min-h-0 flex-1 flex-col overflow-y-auto px-0.5 py-1 ${
+            sidebarMode === "rel" ? "ui-rail-scroll" : ""
+          }`}
+        >
           {NAV_SECTIONS.map((section, index) => (
             <div key={section.label ?? "kantor"} className={index ? "mt-4" : ""}>
               {section.label && sidebarMode !== "rel" && (
@@ -1386,23 +1404,30 @@ export function App() {
           </div>
         </section>
         )}
+      </div>
       </aside>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 md:gap-2">
-        {/* The slim top bar, one line at the very top of the stage:
-            office name, real harness and visual status, room, clock.
-            It is never hidden — not when the sidebar is folded or
-            hidden, and not in clean view, where it carries the one
+      {/* Everything that is not the sidebar: the top half capsule, then
+          the office filling the rest to every screen edge. When the
+          sidebar is hidden this column starts at the left edge, so the
+          top bar extends left with it. */}
+      <div className="flex min-w-0 flex-1 flex-col bg-[#333333]">
+        {/* The top bar (v0.3.7): its own half capsule, flat against the
+            top edge of the screen and round towards the office, separate
+            from the sidebar capsule. One line: office name, real harness
+            and visual status, room, clock. It is never hidden — not when
+            the sidebar is folded or hidden (then it extends left to the
+            screen edge), and not in clean view, where it carries the one
             small button that brings the interface back. */}
-        <header className="flex min-h-11 shrink-0 items-center gap-2 px-0.5 lg:px-1">
+        <header className="ui-top-capsule relative z-30 flex min-h-14 shrink-0 items-center gap-2 px-4 lg:px-6">
           {uiHidden ? (
             <button
               type="button"
               onClick={() => setUiHidden(false)}
               aria-label="Tampilkan UI lagi"
               title="Tampilkan UI lagi (H atau Esc)"
-              className="motion-pop ui-shadow-soft grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-90"
+              className="motion-pop grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--chip)] text-[var(--ink)] active:scale-90"
             >
               <Icon d={ICONS.mata} size={17} />
             </button>
@@ -1412,7 +1437,7 @@ export function App() {
               onClick={() => changeSidebar("tampilkan")}
               aria-label="Tampilkan sidebar"
               title="Tampilkan sidebar"
-              className="motion-pop ui-shadow-soft hidden h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-90 md:grid"
+              className="motion-pop hidden h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--chip)] text-[var(--ink)] active:scale-90 md:grid"
             >
               <Icon d={ICONS.panelKiri} size={17} />
             </button>
@@ -1431,7 +1456,7 @@ export function App() {
               <span className="hidden shrink-0 lg:inline">· Visual {VISUAL_LABEL[visualQuality]}</span>
             </p>
           </div>
-          <p className="ui-shadow-soft hidden min-w-0 items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[11.5px] font-bold leading-none text-[var(--dim)] xl:flex">
+          <p className="hidden min-w-0 items-center gap-1.5 rounded-full bg-[var(--surface-soft)] px-3 py-1.5 text-[11.5px] font-bold leading-none text-[var(--dim)] xl:flex">
             <span className="shrink-0 text-[var(--ink)]"><Icon d={ICONS.pin} size={13} /></span>
             <span className="max-w-[180px] truncate text-[var(--ink)]">{snap?.room ?? "Atrium"}</span>
             <span className="shrink-0">· {npcs.length + 1} orang di kantor</span>
@@ -1442,7 +1467,7 @@ export function App() {
               onClick={enterCleanView}
               aria-label="Lihat kantor bersih"
               title="Lihat kantor bersih (H)"
-              className={`ui-shadow-soft grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-95 ${
+              className={`grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--chip)] text-[var(--ink)] active:scale-95 ${
                 sidebarMode === "sembunyi" ? "" : "md:hidden"
               }`}
             >
@@ -1453,19 +1478,22 @@ export function App() {
             type="button"
             onClick={tapClock}
             aria-label={`Jam kantor ${clock}, ${dayPhaseLabel(shownHour).toLowerCase()}`}
-            className="ui-shadow-soft flex h-9 shrink-0 items-center gap-2 rounded-full bg-white px-3.5 active:scale-[0.98]"
+            className="flex h-9 shrink-0 items-center gap-2 rounded-full bg-[var(--ink)] px-3.5 text-white active:scale-[0.98]"
           >
-            <span className="font-game text-[13.5px] font-extrabold leading-none text-[var(--ink)]">{clock}</span>
-            <span className="text-[10.5px] font-semibold leading-none text-[var(--dim)]">
+            <span className="font-game text-[13.5px] font-extrabold leading-none text-white">{clock}</span>
+            <span className="text-[10.5px] font-semibold leading-none text-[#bdbdbd]">
               <span className="hidden sm:inline">{day} · </span>
               {dayPhaseLabel(shownHour)}
-              {forcedHour !== null && <span className="font-extrabold text-[var(--ink)]"> · debug</span>}
+              {forcedHour !== null && <span className="font-extrabold text-white"> · debug</span>}
             </span>
           </button>
         </header>
 
-        {/* The office stage: the canvas, and only what belongs to it */}
-        <main className={`ui-stage relative min-h-0 flex-1 overflow-hidden rounded-[28px] bg-[#333333] md:rounded-[34px] ${uiLeaving ? "stage-ui-leaving" : ""}`}>
+        {/* The office itself, with no frame and no stage card around it:
+            the canvas fills everything right of the sidebar and below
+            the top capsule, to every screen edge. Full-page menus
+            replace this area; floating menus live over it. */}
+        <main className={`relative min-h-0 flex-1 overflow-hidden bg-[#333333] ${uiLeaving ? "stage-ui-leaving" : ""}`}>
         <canvas
           ref={canvasRef}
           className="absolute inset-0 block h-full w-full touch-none"
@@ -1854,10 +1882,13 @@ export function App() {
           />
         )}
 
-        {/* Panels: one drawer, same shape, whichever menu opened it */}
+        {/* Menus (v0.3.7): Tim, Delegasi, Harness, and Pengaturan replace
+            this office area as a full page; Skill & MCP, Tugas, Rapat,
+            and Papan float over it while the employees keep living
+            behind them. panelSurface in uiState.mjs owns the split. */}
 
       {panel === "tim" && (
-        <Sheet title="Tim di kantor" onClose={closePanel}>
+        <Sheet panelId="tim" title="Tim di kantor" onClose={closePanel}>
           <div className="grid gap-3 sm:grid-cols-[1.35fr_0.85fr]">
             <section aria-label="Ringkasan tim" className="ui-card-outline p-5">
               <div className="flex items-start justify-between gap-3">
@@ -2126,7 +2157,7 @@ export function App() {
       )}
 
       {panel === "tugas" && (
-        <Sheet title="Tugas tim" onClose={closePanel}>
+        <Sheet panelId="tugas" title="Tugas tim" onClose={closePanel}>
           <TasksBoard
             employees={npcs}
             provider={provider}
@@ -2149,7 +2180,7 @@ export function App() {
       )}
 
       {panel === "delegasi" && (
-        <Sheet title="Delegasi tugas" onClose={closePanel}>
+        <Sheet panelId="delegasi" title="Delegasi tugas" onClose={closePanel}>
           <TasksBoard
             mode="delegasi"
             employees={npcs}
@@ -2172,7 +2203,7 @@ export function App() {
       )}
 
       {panel === "rapat" && (
-        <Sheet title="Rapat tim" onClose={closePanel}>
+        <Sheet panelId="rapat" title="Rapat tim" onClose={closePanel}>
           <MeetingsBoard
             key={openMeetingId ?? "rapat"}
             employees={npcs}
@@ -2194,13 +2225,14 @@ export function App() {
       )}
 
       {panel === "papan" && (
-        <Sheet title="Papan catatan" onClose={closePanel}>
+        <Sheet panelId="papan" title="Papan catatan" onClose={closePanel}>
           <NotesBoard notes={notes} onChanged={invalidate} showToast={showToast} />
         </Sheet>
       )}
 
       {panel === "karyawan" && (
         <Sheet
+          panelId="karyawan"
           title={
             editingEmployee && employeeEditorFocus === "skill"
               ? `Skill & alat ${editingEmployee.name}`
@@ -2235,13 +2267,13 @@ export function App() {
       )}
 
       {panel === "harness" && (
-        <Sheet title="Harness kantor" onClose={closePanel}>
+        <Sheet panelId="harness" title="Harness kantor" onClose={closePanel}>
           <HarnessSettingsPanel onChanged={invalidate} showToast={showToast} />
         </Sheet>
       )}
 
       {panel === "kemampuan" && (
-        <Sheet title="Skill & MCP" onClose={closePanel}>
+        <Sheet panelId="kemampuan" title="Skill & MCP" onClose={closePanel}>
           <PanelTabs
             label="Skill atau server MCP"
             value={abilitiesTab}
@@ -2277,7 +2309,7 @@ export function App() {
       )}
 
       {panel === "pengaturan" && (
-        <Sheet title="Pengaturan" onClose={closePanel}>
+        <Sheet panelId="pengaturan" title="Pengaturan" onClose={closePanel}>
           <PanelTabs
             label="Pengaturan karakter atau visual"
             value={settingsTab}
@@ -2381,7 +2413,7 @@ export function App() {
         {/* Phone bottom bar: the daily four plus Menu */}
         <nav
           aria-label="Navigasi utama"
-          className={uiHidden ? "hidden" : `ui-shadow-card flex shrink-0 items-stretch gap-1 rounded-[28px] bg-white p-1.5 pb-safe-offset-2 md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
+          className={uiHidden ? "hidden" : `ui-shadow-card mx-2 mb-2 mt-2 flex shrink-0 items-stretch gap-1 rounded-[28px] bg-white p-1.5 pb-safe-offset-2 md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
         >
           {MOBILE_PRIMARY_ITEMS.map(bottomItem)}
           <button
@@ -2920,22 +2952,53 @@ function RoomInfoPanel({
 }
 
 /**
- * Every menu opens this same floating panel card: nearly full screen
- * on a phone, a large rounded card down the right of the stage on a
- * wide screen, with the sidebar and title still in reach. It overlays
- * the canvas instead of resizing it, so the paused office keeps its
- * last frame and no GPU work is redone. Closing is never a puzzle: a
- * labelled Tutup button in the header, the dimmed office beside the
- * panel (a phone panel deliberately leaves that strip tappable), a
- * big thumb button at the bottom of a phone panel, Esc, and the
- * navigation entry that opened it all close the same panel.
+ * Where a menu lives (v0.3.7, the owner's split, owned by
+ * panelSurface in uiState.mjs). Tim, Delegasi, Harness, and
+ * Pengaturan — and Tim's employee editor — replace the office area
+ * as one opaque full page: no scrim, no office peeking around it, the
+ * canvas paused underneath instead of unmounted, and a labelled
+ * Kantor button (plus the navigation and Esc) leading back. Skill &
+ * MCP, Tugas, Rapat, and Papan float as a card over the office, which
+ * keeps living behind them undimmed on a wide screen — a meeting is
+ * exactly when the owner wants to watch the employees. On a phone a
+ * floating card leaves a strip of office above it and the bottom bar
+ * below it; a page takes the whole office area between the top
+ * capsule and that bar. Closing is never a puzzle either way.
  */
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+function Sheet({
+  panelId,
+  title,
+  onClose,
+  children,
+}: {
+  panelId: PanelId;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   const { panelLeaving } = useContext(MotionShellContext);
+  if (panelSurface(panelId) === "halaman") {
+    return (
+      <div className="absolute inset-0 z-40" role="region" aria-label={title}>
+        <div className={`${panelLeaving ? "page-out pointer-events-none" : "page-in"} ui-page absolute inset-0 flex flex-col overflow-hidden`}>
+          <div className="mx-auto flex w-full max-w-[880px] shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-6 sm:px-8 sm:pt-8">
+            <h2 className="min-w-0 truncate text-[30px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] sm:text-[36px]">{title}</h2>
+            <button type="button" aria-label={`Kembali ke kantor dari ${title.toLowerCase()}`} onClick={onClose} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13.5px] font-extrabold active:scale-95">
+              <Icon d={ICONS.kembali} size={15} />
+              Kantor
+            </button>
+          </div>
+          <div className="panel-content-in min-h-0 flex-1 overflow-y-auto">
+            <div className="mx-auto w-full max-w-[880px] px-4 pb-safe-offset-6 pt-2 sm:px-8">{children}</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className="fixed inset-0 z-40 sm:absolute" role="dialog" aria-label={title}>
-      <button type="button" aria-label="Tutup panel" onClick={onClose} className={`${panelLeaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/25`} />
-      <div className={`${panelLeaving ? "panel-out pointer-events-none" : "panel-in"} ui-panel absolute inset-2 flex flex-col overflow-hidden rounded-[30px] sm:inset-y-3 sm:left-auto sm:right-3 sm:w-[min(560px,calc(100%-24px))] sm:rounded-[34px]`}>
+    <div className="absolute inset-0 z-40" role="dialog" aria-label={title}>
+      <button type="button" aria-label="Tutup panel" onClick={onClose} className={`${panelLeaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/10 sm:bg-transparent`} />
+      <div className={`${panelLeaving ? "panel-out pointer-events-none" : "panel-in"} ui-panel absolute inset-x-2 bottom-2 top-16 flex flex-col overflow-hidden rounded-[30px] sm:inset-x-auto sm:bottom-3 sm:right-3 sm:top-3 sm:w-[min(540px,calc(100%-24px))] sm:rounded-[34px]`}>
         <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-5 sm:px-6 sm:pt-6">
           <h2 className="min-w-0 truncate text-[26px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)]">{title}</h2>
           <button type="button" aria-label={`Tutup ${title.toLowerCase()}`} onClick={onClose} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13.5px] font-extrabold active:scale-95">

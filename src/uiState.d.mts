@@ -40,6 +40,10 @@ export function cleanViewState(): {
   topBarVisible: true;
 };
 export function isCleanViewKey(event: KeyboardEvent): boolean;
+export const PAGE_MENU_IDS: PanelId[];
+export const FLOATING_MENU_IDS: PanelId[];
+export function panelSurface(id: PanelId | null | undefined): "halaman" | "melayang" | null;
+export function officePausedForUi(panel: PanelId | null | undefined, menuOpen?: boolean): boolean;
 
 export type SidebarMode = "penuh" | "rel" | "sembunyi";
 export const SIDEBAR_STORAGE_KEY: string;
