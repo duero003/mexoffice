@@ -14,6 +14,7 @@ import {
   type VisualQuality,
 } from "./visualQuality.mjs";
 import { WORSHIP, prayerState, type PrayerCityId, type WorshipKind } from "./worship";
+import { bubbleMotion, typingDotOffsets } from "./motion.mjs";
 
 export type { VisualQuality } from "./visualQuality.mjs";
 
@@ -5164,6 +5165,10 @@ interface Person {
   coffeeUntil: number;
   bubbleText: string;
   bubbleUntil: number;
+  /** When the bubble on screen was first drawn, for its short entrance. */
+  bubbleStartedAt: number;
+  bubbleSeenText: string;
+  bubbleSeenUntil: number;
   blinkSeed: number;
   activity: string;
 }
@@ -5431,6 +5436,8 @@ export class OfficeGame {
   private documentHidden = typeof document !== "undefined" && document.hidden;
   /** A large sheet covers the office: its loop stops until the sheet closes. */
   private panelPaused = false;
+  /** The shell's motion setting: bubbles stand still when this is on. */
+  private reducedMotion = false;
   private renderDirty = true;
   private bakePending = true;
   private lastRenderAt = 0;
@@ -5441,7 +5448,7 @@ export class OfficeGame {
 
   player: Person = {
     x: 800, y: 612, dir: "down", phase: 0, vel: 0, gait: 0, path: [], sitting: false, typing: false,
-    coffeeUntil: 0, bubbleText: "", bubbleUntil: 0, blinkSeed: 1.3, activity: "Baru sampai kantor",
+    coffeeUntil: 0, bubbleText: "", bubbleUntil: 0, bubbleStartedAt: 0, bubbleSeenText: "", bubbleSeenUntil: 0, blinkSeed: 1.3, activity: "Baru sampai kantor",
   };
   npcs: Npc[] = [];
 
@@ -5547,7 +5554,13 @@ export class OfficeGame {
       Math.abs(this.focusAlpha - before.focusAlpha) > 0.002
     ) return true;
     return [this.player, ...this.npcs].some(
-      (person) => person.path.length > 0 || Math.abs(person.vel) > 0.5 || person.gait > 0.02,
+      (person) =>
+        person.path.length > 0 ||
+        Math.abs(person.vel) > 0.5 ||
+        person.gait > 0.02 ||
+        // A bubble's entrance or exit only: two short bounded windows,
+        // never the readable middle, so idle cadence still rules.
+        this.bubbleMoving(person),
     );
   }
 
@@ -5599,6 +5612,26 @@ export class OfficeGame {
     }
     this.scheduleLoop();
   };
+
+  private bubbleMoving(person: Person): boolean {
+    if (this.reducedMotion || !person.bubbleText || this.t >= person.bubbleUntil) return false;
+    if (person.bubbleSeenText !== person.bubbleText || person.bubbleSeenUntil !== person.bubbleUntil) {
+      return true;
+    }
+    return bubbleMotion({
+      now: this.t,
+      startedAt: person.bubbleStartedAt,
+      until: person.bubbleUntil,
+    }).moving;
+  }
+
+  /** The owner's motion setting, from the shell. The office itself keeps
+   *  living; only the bubble pop and typing dots stand still. */
+  setReducedMotion(reduced: boolean) {
+    if (this.reducedMotion === reduced) return;
+    this.reducedMotion = reduced;
+    this.renderDirty = true;
+  }
 
   /** A large panel covers the office, so the office loop stops outright. */
   setRenderPaused(paused: boolean) {
@@ -5656,6 +5689,9 @@ export class OfficeGame {
       coffeeUntil: 0,
       bubbleText: "",
       bubbleUntil: 0,
+      bubbleStartedAt: 0,
+      bubbleSeenText: "",
+      bubbleSeenUntil: 0,
       blinkSeed: index * 0.9 + 0.4,
       activity: atHome ? home.activity : "Baru masuk kantor",
       timer: 14 + index * 6,
@@ -7486,7 +7522,13 @@ export class OfficeGame {
 
   private drawBubble(c: Ctx, p: Person, lift = 90) {
     const text = p.bubbleText;
-    const isEmote = text.length <= 3 && !/[a-zA-Z0-9]/.test(text);
+    if (p.bubbleSeenText !== text || p.bubbleSeenUntil !== p.bubbleUntil) {
+      p.bubbleSeenText = text;
+      p.bubbleSeenUntil = p.bubbleUntil;
+      p.bubbleStartedAt = this.t;
+    }
+    const typing = text === "…";
+    const isEmote = !typing && text.length <= 3 && !/[a-zA-Z0-9]/.test(text);
     const fontSize = isEmote ? 19 : 12.5;
     c.font = `600 ${fontSize}px "Trebuchet MS", Verdana, system-ui, sans-serif`;
     const maxW = 196;
@@ -7502,15 +7544,24 @@ export class OfficeGame {
     }
     if (line) lines.push(line);
     const textW = Math.max(...lines.map((l) => c.measureText(l).width));
-    const w = textW + 20;
-    const h = lines.length * (fontSize + 4) + 12;
-    const pop = Math.min(1, Math.max(0, (p.bubbleUntil - this.t) / 0.18));
+    const w = typing ? 54 : textW + 20;
+    const h = typing ? 28 : lines.length * (fontSize + 4) + 12;
+    const motion = bubbleMotion({
+      now: this.t,
+      startedAt: p.bubbleStartedAt,
+      until: p.bubbleUntil,
+      reduced: this.reducedMotion,
+    });
     const q = iso(p.x, p.y);
-    const baseY = q.y - lift;
+    const baseY = q.y - lift + motion.rise;
     const x = Math.min(ISO_BOUNDS.maxX - w - 4, Math.max(ISO_BOUNDS.minX + 4, q.x - w / 2));
     const y = baseY - h;
     c.save();
-    c.globalAlpha *= pop;
+    c.globalAlpha *= motion.alpha;
+    // Grow from the tail, the way a speech bubble should.
+    c.translate(q.x, y + h + 8);
+    c.scale(motion.scale, motion.scale);
+    c.translate(-q.x, -(y + h + 8));
     box(c, x + 2, y + 3, w, h, "rgba(20,16,12,0.25)", 10);
     box(c, x, y, w, h, "#f4f8f9", 8, "rgba(25,33,40,0.6)");
     c.beginPath();
@@ -7521,9 +7572,16 @@ export class OfficeGame {
     c.fillStyle = "#f4f8f9"; c.fill();
     c.strokeStyle = "rgba(43,33,25,0.55)"; c.lineWidth = 1.6;
     c.beginPath(); c.moveTo(q.x - 6, y + h); c.lineTo(q.x, y + h + 8); c.lineTo(q.x + 6, y + h); c.stroke();
-    lines.forEach((l, i) => {
-      label(c, l, x + w / 2, y + 8 + (fontSize + 4) * (i + 0.5), fontSize, "#2b2119", "center", 600);
-    });
+    if (typing) {
+      // The same three-dot rhythm as the chat card, on the idle cadence.
+      typingDotOffsets(this.t, this.reducedMotion).forEach((offset, i) => {
+        ellipse(c, x + w / 2 + (i - 1) * 11, y + h / 2 + 1 + offset, 3, 3, "#61706a");
+      });
+    } else {
+      lines.forEach((l, i) => {
+        label(c, l, x + w / 2, y + 8 + (fontSize + 4) * (i + 0.5), fontSize, "#2b2119", "center", 600);
+      });
+    }
     c.restore();
   }
 }

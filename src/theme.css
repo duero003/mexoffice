@@ -24,39 +24,74 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #dfe5e8;
-  --surface: #f4f7f8;
-  --text: #222b32;
-  --dim: #5b6a72;
-  --border: #bfcbd0;
-  --accent: #147d96;
+  --bg: #e7ecee;
+  --surface: #fbfcfc;
+  --text: #1d272e;
+  --dim: #56666f;
+  --border: #ccd7dc;
+  --accent: #0f7189;
   --on-accent: #ffffff;
   --hud: #20282f;
-  --hud-text: #e6f2f4;
-  --hud-dim: #9fb4bc;
-  --chip: #dde6e9;
-  --radius: 14px;
+  --hud-text: #e8f3f5;
+  --hud-dim: #a5b8c0;
+  --chip: #dce5e8;
+  --radius: 16px;
+  --shadow-panel: -18px 0 48px rgba(13, 22, 28, 0.28), -2px 0 10px rgba(13, 22, 28, 0.14);
+  --shadow-card: 0 14px 38px rgba(13, 22, 28, 0.26), 0 2px 8px rgba(13, 22, 28, 0.16);
+  --shadow-soft: 0 1px 2px rgba(13, 22, 28, 0.07), 0 6px 18px rgba(13, 22, 28, 0.07);
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface);
   --space-muted: var(--dim);
   --space-border: var(--border);
   --space-accent: var(--accent);
+
+  /* The one motion language (v0.3.4), mirrored in src/motion.mjs so
+     the timers that keep a leaving surface mounted and the CSS that
+     moves it can never disagree. Entrances settle on a long ease-out;
+     exits are shorter and a touch more businesslike. Everything below
+     animates transform and opacity only — never layout, colour,
+     shadow, or filter — so the office canvas under a moving panel is
+     composited, not repainted. */
+  --motion-fast: 140ms;
+  --motion-base: 220ms;
+  --motion-panel: 300ms;
+  --motion-exit: 180ms;
+  --motion-chrome: 260ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #2b333b;
-    --surface: #333e47;
-    --text: #e8f2f4;
-    --dim: #a7b8bf;
-    --border: #47545e;
+    --bg: #252e35;
+    --surface: #303b43;
+    --text: #eaf3f5;
+    --dim: #acbec5;
+    --border: #43515a;
     --accent: #62d7e8;
     --on-accent: #14242c;
     --hud: #1b2229;
-    --hud-text: #e6f2f4;
-    --hud-dim: #93a8b1;
-    --chip: #3d4a54;
+    --hud-text: #e8f3f5;
+    --hud-dim: #99aeb7;
+    --chip: #39464f;
+    --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.22), 0 6px 18px rgba(0, 0, 0, 0.18);
   }
+}
+
+/* Night in the office (19.00-05.00 on its own clock): panels go dark
+   with the building, whatever the system theme says. By day the
+   system theme rules again. */
+:root[data-office="malam"] {
+  --bg: #252e35;
+  --surface: #303b43;
+  --text: #eaf3f5;
+  --dim: #acbec5;
+  --border: #43515a;
+  --accent: #62d7e8;
+  --on-accent: #14242c;
+  --chip: #39464f;
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.22), 0 6px 18px rgba(0, 0, 0, 0.18);
 }
 
 html,
@@ -69,11 +104,42 @@ body {
   margin: 0;
   overflow: hidden;
   overscroll-behavior: none;
-  font-family: "Trebuchet MS", Verdana, system-ui, sans-serif;
+  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3 {
+  letter-spacing: -0.014em;
+}
+
+::selection {
+  background: #62d7e8;
+  color: #14242c;
+}
+
+/* A visible, consistent keyboard focus — premium is also usable. */
+:focus-visible {
+  outline: 2px solid #62d7e8;
+  outline-offset: 2px;
+}
+
+/* Quiet scrollbars inside panels, so a drawer reads as one surface. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(130, 152, 162, 0.55) transparent;
 }
 
 button {
   cursor: pointer;
+  /* Every button in the office answers a press the same way, even the
+     ones whose class list never mentioned motion. */
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    translate var(--motion-fast) var(--ease-out),
+    scale var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
 }
 
 button:disabled {
@@ -83,36 +149,272 @@ button:disabled {
 .font-game {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
-@keyframes sheet-up {
-  from { transform: translateY(18px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-.sheet-up { animation: sheet-up 180ms ease-out; }
+.ui-shadow-panel { box-shadow: var(--shadow-panel); }
+.ui-shadow-card { box-shadow: var(--shadow-card); }
+.ui-shadow-soft { box-shadow: var(--shadow-soft); }
 
-/* The one panel drawer slides in once; the canvas under it never moves. */
+/* The shared transition for anything that is not a button: progress
+   bars, status pills, cards under a pointer. Transform and opacity,
+   like everything else. */
+.ui-motion {
+  transition:
+    transform var(--motion-base) var(--ease-out),
+    translate var(--motion-base) var(--ease-out),
+    scale var(--motion-base) var(--ease-out),
+    opacity var(--motion-base) var(--ease-out);
+}
+
+/* ----- Surfaces arriving and leaving ------------------------------ */
+
+/* The one drawer: slides in from the right edge with its scrim fading
+   under it, and slides back out the same way. It overlays the canvas;
+   the canvas never resizes or repaints for it. */
 @keyframes panel-in {
-  from { transform: translateX(24px); opacity: 0; }
+  from { transform: translateX(56px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
 }
-.panel-in { animation: panel-in 180ms ease-out; }
+.panel-in { animation: panel-in var(--motion-panel) var(--ease-out) both; }
+
+@keyframes panel-out {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(64px); opacity: 0; }
+}
+.panel-out { animation: panel-out var(--motion-exit) var(--ease-in-out) both; }
+
+@keyframes scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.scrim-in { animation: scrim-in var(--motion-base) var(--ease-out) both; }
+
+@keyframes scrim-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.scrim-out { animation: scrim-out var(--motion-exit) var(--ease-in-out) both; }
+
+/* Panel content settles a breath after the drawer itself, so the eye
+   lands on the title first and the work second. */
+@keyframes panel-content-in {
+  from { transform: translateY(10px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.panel-content-in { animation: panel-content-in var(--motion-panel) var(--ease-out) 50ms both; }
+
+/* Cards that rise from the bottom of the stage: a conversation, the
+   meeting, a room, the phone Menu sheet. */
+@keyframes sheet-up {
+  from { transform: translateY(22px) scale(0.985); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+.sheet-up { animation: sheet-up var(--motion-panel) var(--ease-out) both; }
+
+@keyframes sheet-down {
+  from { transform: translateY(0) scale(1); opacity: 1; }
+  to { transform: translateY(18px) scale(0.99); opacity: 0; }
+}
+.sheet-down { animation: sheet-down var(--motion-exit) var(--ease-in-out) both; }
+
+/* Small things that pop where they stand: popovers, badges, the emote
+   row, a status that just changed. */
+@keyframes motion-pop {
+  from { transform: scale(0.9) translateY(4px); opacity: 0; }
+  to { transform: scale(1) translateY(0); opacity: 1; }
+}
+.motion-pop { animation: motion-pop var(--motion-base) var(--ease-spring) both; }
+
+@keyframes motion-pop-out {
+  from { transform: scale(1); opacity: 1; }
+  to { transform: scale(0.94); opacity: 0; }
+}
+.motion-pop-out { animation: motion-pop-out var(--motion-exit) var(--ease-in-out) both; }
+
+@keyframes motion-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.motion-fade-in { animation: motion-fade-in var(--motion-base) var(--ease-out) both; }
+
+@keyframes motion-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.motion-fade-out { animation: motion-fade-out var(--motion-exit) var(--ease-in-out) both; }
+
+/* A tab's contents, a list row, a chat message: a short rise, no drama. */
+@keyframes motion-rise {
+  from { transform: translateY(8px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.motion-rise { animation: motion-rise var(--motion-base) var(--ease-out) backwards; }
+
+/* Rows in a list arrive one after another, a few at a time. The delay
+   stops growing quickly: a long task board should feel alive, not
+   like it is being dealt out card by card. */
+.motion-stagger > * { animation: motion-rise var(--motion-base) var(--ease-out) backwards; }
+.motion-stagger > *:nth-child(2) { animation-delay: 35ms; }
+.motion-stagger > *:nth-child(3) { animation-delay: 70ms; }
+.motion-stagger > *:nth-child(4) { animation-delay: 105ms; }
+.motion-stagger > *:nth-child(5) { animation-delay: 140ms; }
+.motion-stagger > *:nth-child(n + 6) { animation-delay: 170ms; }
+
+/* The active navigation pill and tab pill grow into their new home
+   instead of teleporting there. */
+@keyframes motion-pill {
+  from { transform: scale(0.92); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.motion-pill { animation: motion-pill var(--motion-base) var(--ease-out) both; }
+
+@keyframes motion-indicator {
+  from { transform: scaleX(0.3); opacity: 0; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+.motion-indicator { animation: motion-indicator var(--motion-base) var(--ease-spring) both; }
+
+/* ----- The shell chrome, and clean view --------------------------- */
+
+@keyframes chrome-left-in {
+  from { transform: translateX(-18px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+.chrome-left-in { animation: chrome-left-in var(--motion-chrome) var(--ease-out) both; }
+
+@keyframes chrome-top-in {
+  from { transform: translateY(-14px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.chrome-top-in { animation: chrome-top-in var(--motion-chrome) var(--ease-out) both; }
+
+@keyframes chrome-bottom-in {
+  from { transform: translateY(16px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.chrome-bottom-in { animation: chrome-bottom-in var(--motion-chrome) var(--ease-out) both; }
+
+/* Entering clean view, the chrome steps back the way it came in and
+   the stage overlays fade where they stand. The layout itself changes
+   once, after the fade, so the canvas resizes exactly once — the same
+   single resize clean view always made. Permission cards are excluded
+   on purpose: they outrank clean view. */
+@keyframes chrome-left-out {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(-18px); opacity: 0; }
+}
+.chrome-left-out { animation: chrome-left-out var(--motion-exit) var(--ease-in-out) both; }
+
+@keyframes chrome-top-out {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(-14px); opacity: 0; }
+}
+.chrome-top-out { animation: chrome-top-out var(--motion-exit) var(--ease-in-out) both; }
+
+@keyframes chrome-bottom-out {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(16px); opacity: 0; }
+}
+.chrome-bottom-out { animation: chrome-bottom-out var(--motion-exit) var(--ease-in-out) both; }
+
+.stage-ui-leaving > *:not(canvas):not(.approval-layer) {
+  animation: motion-fade-out var(--motion-exit) var(--ease-in-out) both;
+  pointer-events: none;
+}
+
+/* ----- Living indicators ------------------------------------------ */
 
 @keyframes toast-in {
-  from { transform: translate(-50%, 8px); opacity: 0; }
-  to { transform: translate(-50%, 0); opacity: 1; }
+  from { transform: translateY(-10px) scale(0.97); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
 }
-.toast-in { animation: toast-in 160ms ease-out; }
+.toast-in { animation: toast-in var(--motion-base) var(--ease-spring) both; }
 
-/* A gentle scanning bar for work whose percentage nobody knows. */
+@keyframes toast-out {
+  from { transform: translateY(0) scale(1); opacity: 1; }
+  to { transform: translateY(-8px) scale(0.98); opacity: 0; }
+}
+.toast-out { animation: toast-out var(--motion-exit) var(--ease-in-out) both; }
+
+/* Somebody is typing: three dots on one slow rhythm, the same rhythm
+   the canvas bubble uses. */
+@keyframes typing-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
+.typing-dot { animation: typing-dot 1.15s var(--ease-in-out) infinite; }
+.typing-dot:nth-child(2) { animation-delay: 150ms; }
+.typing-dot:nth-child(3) { animation-delay: 300ms; }
+
+/* Somebody is working. The bar scans; it never fills to a percentage
+   nobody knows. */
 @keyframes lab-scan {
   from { transform: translateX(0); }
   to { transform: translateX(240%); }
 }
 .lab-scan { animation: lab-scan 1.6s ease-in-out infinite alternate; }
 
+/* A status dot that is alive, not alarming. */
+@keyframes status-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.65; }
+}
+.status-pulse { animation: status-pulse 1.8s var(--ease-in-out) infinite; }
+
+/* The permission card arrives with a little more weight than a toast,
+   because it is asking a real question. */
+@keyframes approval-in {
+  from { transform: translateY(28px) scale(0.98); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+.approval-in { animation: approval-in var(--motion-panel) var(--ease-spring) both; }
+
+/* The 360° interior and its controls. The scene fades in once; its
+   own frame loop and FPS cap are untouched. */
+@keyframes interior-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.interior-in { animation: interior-in var(--motion-chrome) var(--ease-out) both; }
+.interior-out { animation: motion-fade-out var(--motion-exit) var(--ease-in-out) both; }
+
+/* The opening office, breathing gently while the server answers. */
+@keyframes office-breathe {
+  0%, 100% { transform: translateY(0) scale(1); opacity: 0.92; }
+  50% { transform: translateY(-5px) scale(1.03); opacity: 1; }
+}
+.office-breathe { animation: office-breathe 2.2s var(--ease-in-out) infinite; }
+
+/* Cards lift a hair under a real pointer. Touch never sees this, and
+   transform is the only thing that moves. */
+@media (hover: hover) and (pointer: fine) {
+  .motion-card {
+    transition:
+      transform var(--motion-base) var(--ease-out),
+      opacity var(--motion-base) var(--ease-out);
+  }
+  .motion-card:hover { transform: translateY(-2px); }
+}
+
+/* ----- Reduced motion ---------------------------------------------
+   The office setting (data-motion on the root) and the operating
+   system both land here, and both mean the same thing: no animation
+   at all, not a faster one. The timers in motion.mjs collapse to
+   zero at the same time, so nothing waits for an exit that will
+   never play. */
+:root[data-motion="dikurangi"] *,
+:root[data-motion="dikurangi"] *::before,
+:root[data-motion="dikurangi"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .sheet-up, .toast-in, .lab-scan, .panel-in { animation: none; }
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* Phone tap targets: at least 32px tall. */

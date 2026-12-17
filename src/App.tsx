@@ -1,5 +1,7 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -63,6 +65,13 @@ import {
   isCleanViewKey,
   panelAfterNav,
 } from "./uiState.mjs";
+import {
+  MOTION_STORAGE_KEY,
+  motionDuration,
+  motionIsReduced,
+  normalizeMotionPreference,
+  type MotionPreference,
+} from "./motion.mjs";
 import {
   PRAYER_CITIES,
   WORSHIP,
@@ -221,6 +230,64 @@ const VISUAL_LABEL: Record<VisualQuality, string> = {
   tajam: "Tajam",
 };
 
+/**
+ * The shell's motion, in one place (v0.3.4): whether motion is reduced
+ * right now, and whether the open drawer is playing its exit. The
+ * drawer and the permission cards read this instead of each inventing
+ * their own timing.
+ */
+const MotionShellContext = createContext({ reduced: false, panelLeaving: false });
+
+/**
+ * Keeps a surface mounted for exactly its exit animation after its
+ * state has gone, so nothing in the office vanishes mid-sentence.
+ * A new value replaces the old one at once (its entrance plays), and
+ * reduced motion keeps nothing waiting: the duration is zero.
+ */
+function usePresence<T>(value: T | null, reduced: boolean): { value: T | null; leaving: boolean } {
+  const last = useRef<T | null>(value);
+  if (value !== null) last.current = value;
+  const [mounted, setMounted] = useState(value !== null);
+  const absent = value === null;
+  useEffect(() => {
+    if (!absent) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    if (reduced) {
+      setMounted(false);
+      return;
+    }
+    const id = setTimeout(() => setMounted(false), motionDuration("exit", reduced));
+    return () => clearTimeout(id);
+  }, [absent, mounted, reduced]);
+  return {
+    value: value ?? (mounted ? last.current : null),
+    leaving: absent && mounted && !reduced,
+  };
+}
+
+/** Somebody is typing — three dots, one rhythm, no percentage invented. */
+function TypingDots({ className = "" }: { className?: string }) {
+  return (
+    <span className={`inline-flex items-center gap-1 ${className}`} aria-hidden="true">
+      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" />
+      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" />
+      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-current" />
+    </span>
+  );
+}
+
+/** Somebody is working: a scanning bar, never a made-up percentage. */
+function WorkingBar() {
+  return (
+    <span className="block h-1 overflow-hidden rounded-full bg-[#62d7e8]/25" aria-hidden="true">
+      <span className="lab-scan block h-full w-[30%] rounded-full bg-[#1d8aa8]" />
+    </span>
+  );
+}
+
 /** The tabs inside a shared panel — Skill | Server MCP, Karakter | Visual. */
 function PanelTabs<T extends string>({
   options,
@@ -241,13 +308,16 @@ function PanelTabs<T extends string>({
           type="button"
           aria-pressed={value === option.id}
           onClick={() => onChange(option.id)}
-          className={`min-h-10 flex-1 rounded-full px-3 py-2 text-[13.5px] font-bold transition active:scale-[0.98] ${
+          className={`relative min-h-10 flex-1 rounded-full px-3 py-2 text-[13.5px] font-bold active:scale-[0.98] ${
             value === option.id
-              ? "bg-[var(--surface)] text-[var(--text)] shadow"
+              ? "text-[var(--text)]"
               : "text-[var(--dim)] hover:text-[var(--text)]"
           }`}
         >
-          {option.label}
+          {value === option.id && (
+            <span className="motion-pill ui-shadow-soft absolute inset-0 rounded-full bg-[var(--surface)]" aria-hidden="true" />
+          )}
+          <span className="relative">{option.label}</span>
         </button>
       ))}
     </div>
@@ -370,10 +440,106 @@ export function App() {
   });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gameRef = useRef<OfficeGame | null>(null);
-  const [panel, setPanel] = useState<Panel>(null);
+  /**
+   * Motion (v0.3.4): the owner's own setting, stored in this browser,
+   * under the operating system's prefers-reduced-motion — the system
+   * always wins. Reduced means no animation at all, in the CSS and in
+   * every timer below.
+   */
+  const [motionPreference, setMotionPreference] = useState<MotionPreference>(() => {
+    try {
+      return normalizeMotionPreference(localStorage.getItem(MOTION_STORAGE_KEY));
+    } catch {
+      return "hidup";
+    }
+  });
+  const [systemReduced, setSystemReduced] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const reducedMotion = motionIsReduced(motionPreference, systemReduced);
+  const reducedRef = useRef(reducedMotion);
+  reducedRef.current = reducedMotion;
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => setSystemReduced(query.matches);
+    onChange();
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.motion = reducedMotion ? "dikurangi" : "hidup";
+  }, [reducedMotion]);
+
+  const [panel, setPanelState] = useState<Panel>(null);
+  const [panelLeaving, setPanelLeaving] = useState(false);
+  const panelRef = useRef<Panel>(null);
+  panelRef.current = panel;
+  const panelTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * Every panel change in the office goes through here, so the drawer
+   * always slides out before it is replaced or closed — navigation,
+   * Esc, the scrim, a saved form, clean view, all the same motion.
+   * The panel stays mounted (and the canvas loop stays paused) for
+   * exactly the exit, then the next panel, if any, slides in. Reduced
+   * motion swaps at once.
+   */
+  const setPanel = useCallback((next: Panel | ((current: Panel) => Panel)) => {
+    const current = panelRef.current;
+    const target = typeof next === "function" ? next(current) : next;
+    if (panelTimer.current) clearTimeout(panelTimer.current);
+    if (target === current) {
+      setPanelLeaving(false);
+      return;
+    }
+    if (current === null || reducedRef.current) {
+      panelRef.current = target;
+      setPanelLeaving(false);
+      setPanelState(target);
+      return;
+    }
+    setPanelLeaving(true);
+    panelTimer.current = setTimeout(() => {
+      panelRef.current = target;
+      setPanelState(target);
+      setPanelLeaving(false);
+    }, motionDuration("exit"));
+  }, []);
   const [menuOpen, setMenuOpen] = useState(false);
-  /** Clean view: the office full-screen, no interface around it. */
-  const [uiHidden, setUiHidden] = useState(false);
+  /** Clean view: the office full-screen, no interface around it. The
+   *  chrome fades and steps back first; the layout (and the canvas
+   *  size) changes once, after the fade — and the same in reverse. */
+  const [uiHidden, setUiHiddenState] = useState(false);
+  const [uiLeaving, setUiLeaving] = useState(false);
+  const [uiEntering, setUiEntering] = useState(true);
+  const uiTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setUiHidden = useCallback((hidden: boolean) => {
+    if (uiTimer.current) clearTimeout(uiTimer.current);
+    if (hidden) {
+      setUiEntering(false);
+      if (reducedRef.current) {
+        setUiLeaving(false);
+        setUiHiddenState(true);
+        return;
+      }
+      setUiLeaving(true);
+      uiTimer.current = setTimeout(() => {
+        setUiHiddenState(true);
+        setUiLeaving(false);
+      }, motionDuration("exit"));
+      return;
+    }
+    setUiLeaving(false);
+    setUiHiddenState(false);
+    if (!reducedRef.current) {
+      setUiEntering(true);
+      uiTimer.current = setTimeout(() => setUiEntering(false), motionDuration("chrome") + 60);
+    }
+  }, []);
+  // The shell arrives once, gently, when the office first opens.
+  useEffect(() => {
+    const id = setTimeout(() => setUiEntering(false), motionDuration("chrome") + 60);
+    return () => clearTimeout(id);
+  }, []);
   const [emotesOpen, setEmotesOpen] = useState(false);
   const [abilitiesTab, setAbilitiesTab] = useState<"skill" | "mcp">("skill");
   const [settingsTab, setSettingsTab] = useState<"kantor" | "visual">("kantor");
@@ -445,6 +611,51 @@ export function App() {
   const mcpServers = office.data?.mcpServers ?? [];
   const runningTasks = tasks.filter((t) => t.status === "dikerjakan" || t.status === "antrean");
   const ready = Boolean(office.data);
+  const focusedRaw = ROOM_ZONES.find((zone) => zone.id === focusedRoomId) ?? null;
+  const focusedZone = focusedRaw ? displayZone(focusedRaw, profile.worship) : null;
+  const setupNeeded = !provider.configured || employees.length === 0;
+  /**
+   * Every stage surface keeps its place for one short exit after its
+   * state has gone (usePresence), so a conversation, a room card, the
+   * Menu sheet, a toast, and the 360° interior all leave the way they
+   * arrived instead of blinking out. The conditions are the ones the
+   * office always used; only the leaving is new.
+   */
+  const stageFree = !uiHidden && !dialogue && !session && !focusedZone && !panel && !interiorRoom;
+  const menuPresence = usePresence(menuOpen ? true : null, reducedMotion);
+  const dialoguePresence = usePresence(!uiHidden ? dialogue : null, reducedMotion);
+  const sessionPresence = usePresence(!uiHidden ? session : null, reducedMotion);
+  const roomPresence = usePresence(
+    !uiHidden && !dialogue && !session ? focusedZone : null,
+    reducedMotion,
+  );
+  const toastPresence = usePresence(!uiHidden && toast ? toast : null, reducedMotion);
+  const debugPresence = usePresence(!uiHidden && debugOpen ? true : null, reducedMotion);
+  const setupPresence = usePresence(
+    !uiHidden && setupNeeded && !setupHidden && !dialogue && !panel && !interiorRoom &&
+      !session && !focusedZone && !debugOpen
+      ? true
+      : null,
+    reducedMotion,
+  );
+  const hintPresence = usePresence(
+    !uiHidden && !hintSeen && !(setupNeeded && !setupHidden) && !dialogue && !debugOpen && !focusedZone
+      ? true
+      : null,
+    reducedMotion,
+  );
+  const zoomPresence = usePresence(stageFree ? true : null, reducedMotion);
+  const composerPresence = usePresence(stageFree && !menuOpen ? true : null, reducedMotion);
+  const emotesPresence = usePresence(emotesOpen ? true : null, reducedMotion);
+  const nearbyPresence = usePresence(
+    !uiHidden && !dialogue && !panel && !session && !focusedZone ? (snap?.nearby ?? null) : null,
+    reducedMotion,
+  );
+  const cameraPresence = usePresence(
+    !uiHidden && snap?.cameraManual && !dialogue && !session && !focusedZone ? true : null,
+    reducedMotion,
+  );
+  const interiorPresence = usePresence(interiorRoom, reducedMotion);
   const openAddEmployee = () => {
     setEditingEmployee(null);
     setEmployeeEditorFocus(null);
@@ -454,6 +665,14 @@ export function App() {
     setEditingEmployee(employee);
     setEmployeeEditorFocus("skill");
     setPanel("karyawan");
+  };
+  const changeMotionPreference = (next: MotionPreference) => {
+    setMotionPreference(next);
+    try {
+      localStorage.setItem(MOTION_STORAGE_KEY, next);
+    } catch {
+      // The setting still applies now if this browser refuses storage.
+    }
   };
   const changeVisualQuality = (next: VisualQuality) => {
     setVisualQuality(next);
@@ -565,6 +784,13 @@ export function App() {
     gameRef.current?.setForcedHour(forcedHour);
   }, [forcedHour, ready]);
 
+  // Panels follow the office clock into the night (19.00-05.00, the
+  // same hours the canvas darkens); by day the system theme rules.
+  useEffect(() => {
+    const hour = forcedHour ?? now.getHours() + now.getMinutes() / 60;
+    document.documentElement.dataset.office = hour >= 19 || hour < 5 ? "malam" : "terang";
+  }, [now, forcedHour]);
+
   // Inside a room the office keeps living, but only the 3D scene is drawn.
   useEffect(() => {
     gameRef.current?.setInteriorActive(Boolean(interiorRoom));
@@ -573,12 +799,17 @@ export function App() {
   // A large sheet covers the office, so its canvas loop stops outright
   // until the sheet closes. Server work and permission cards continue.
   useEffect(() => {
-    gameRef.current?.setRenderPaused(Boolean(panel) || menuOpen);
-  }, [panel, menuOpen, ready]);
+    gameRef.current?.setRenderPaused(Boolean(panel) || Boolean(menuPresence.value));
+  }, [panel, menuPresence.value, ready]);
 
   useEffect(() => {
     gameRef.current?.setVisualQuality(visualQuality);
   }, [visualQuality, ready]);
+
+  // The canvas bubble follows the same motion setting as the shell.
+  useEffect(() => {
+    gameRef.current?.setReducedMotion(reducedMotion);
+  }, [reducedMotion, ready]);
 
   // The phone Menu sheet has no place on a wide screen, and Esc closes
   // the one open panel or sheet like every other harness app.
@@ -775,9 +1006,10 @@ export function App() {
       <OneScreen maxWidth="100%" className="bg-[#454f57]">
         <OneScreen.Fill className="grid place-items-center px-6">
           <div className="text-center">
-            <p className="font-game text-4xl text-[#62d7e8]">🏢</p>
+            <p className="office-breathe font-game text-4xl text-[#62d7e8]" aria-hidden="true">🏢</p>
             <p className="mt-3 text-base font-bold text-[#e6f2f4]">Membuka kantor…</p>
             <p className="mt-1 text-sm text-[#b9c9cf]">Menyiapkan ruangan, lampu, dan mesin kopi.</p>
+            <p className="mt-3 text-[#62d7e8]"><TypingDots /></p>
           </div>
       </OneScreen.Fill>
       </OneScreen>
@@ -787,7 +1019,7 @@ export function App() {
     return (
       <OneScreen maxWidth="100%" className="bg-[#454f57]">
         <OneScreen.Fill className="grid place-items-center px-6">
-          <div className="max-w-sm text-center">
+          <div className="sheet-up max-w-sm text-center">
             <p className="text-base font-bold text-[#e6f2f4]">Kantornya belum bisa dibuka.</p>
             <p className="mt-2 text-sm text-[#b9c9cf]">Server lokalnya belum menjawab. Pastikan perintah mexoffice masih jalan di terminal, lalu coba lagi.</p>
             <button type="button" onClick={() => office.refetch()} className="mt-4 rounded-full bg-[#62d7e8] px-5 py-2.5 text-sm font-bold text-[#2b2119]">
@@ -821,12 +1053,8 @@ export function App() {
     askEmployee(npc, text, true);
   };
 
-  const focusedRaw = ROOM_ZONES.find((zone) => zone.id === focusedRoomId) ?? null;
-  const focusedZone = focusedRaw ? displayZone(focusedRaw, profile.worship) : null;
   const zoomAtClose = !snap || snap.officeZoom >= 0.999;
   const zoomAtFull = !snap || snap.officeZoom <= snap.officeZoomMin + 0.001;
-  const setupNeeded = !provider.configured || employees.length === 0;
-
   /* ----- The one main navigation ------------------------------------ */
   const activeNav: NavId =
     panel === null ? "kantor" : panel === "karyawan" ? "tim" : panel;
@@ -854,11 +1082,11 @@ export function App() {
   const closePanel = () => setPanel(null);
   const navBadgePill = (id: NavId, className: string) =>
     navBadge(id) > 0 ? (
-      <span className={`rounded-full bg-[#62d7e8] px-1.5 py-px text-[10.5px] font-bold text-[#14242c] ${className}`}>
+      <span key={navBadge(id)} className={`motion-pop rounded-full bg-[#62d7e8] px-1.5 py-px text-[10.5px] font-bold text-[#14242c] ${className}`}>
         {navBadge(id)}
       </span>
     ) : navWarning(id) ? (
-      <span className={`h-2 w-2 rounded-full bg-[#f2c14e] ${className}`} aria-hidden="true" />
+      <span className={`motion-pop h-2 w-2 rounded-full bg-[#f2c14e] ${className}`} aria-hidden="true" />
     ) : null;
   const sidebarItem = (id: NavId) => {
     const item = NAV_ITEMS[id];
@@ -870,16 +1098,19 @@ export function App() {
         aria-label={item.aria}
         aria-current={active ? "page" : undefined}
         onClick={() => goNav(id)}
-        className={`relative flex w-full flex-col items-center gap-1 rounded-2xl px-1 py-2.5 transition active:scale-[0.98] lg:flex-row lg:gap-3 lg:px-3.5 ${
+        className={`relative flex w-full flex-col items-center gap-1 rounded-2xl px-1 py-2.5 active:scale-[0.98] lg:flex-row lg:gap-3 lg:px-3.5 ${
           active
-            ? "bg-[#62d7e8]/14 text-white ring-1 ring-[#62d7e8]/35"
+            ? "text-white"
             : "text-[#a9bcc2] hover:bg-white/[0.06] hover:text-white"
         }`}
       >
-        <span className={active ? "text-[#62d7e8]" : ""}>
+        {active && (
+          <span className="motion-pill absolute inset-0 rounded-2xl bg-[#62d7e8]/14 ring-1 ring-[#62d7e8]/35" aria-hidden="true" />
+        )}
+        <span className={`relative ${active ? "text-[#62d7e8]" : ""}`}>
           <Icon d={item.icon} size={19} />
         </span>
-        <span className="whitespace-nowrap text-[10px] font-bold leading-none lg:flex-1 lg:text-left lg:text-[14px] lg:leading-normal">
+        <span className="relative whitespace-nowrap text-[10px] font-bold leading-none lg:flex-1 lg:text-left lg:text-[14px] lg:leading-normal">
           {item.label}
         </span>
         {navBadgePill(id, "absolute right-1.5 top-1.5 lg:static")}
@@ -896,11 +1127,11 @@ export function App() {
         aria-label={item.aria}
         aria-current={active ? "page" : undefined}
         onClick={() => goNav(id)}
-        className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 px-1 py-1.5 transition active:scale-95 ${
+        className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 px-1 py-1.5 active:scale-95 ${
           active ? "text-[#62d7e8]" : "text-[#a9bcc2]"
         }`}
       >
-        {active && <span className="absolute top-0 h-[3px] w-9 rounded-full bg-[#62d7e8]" aria-hidden="true" />}
+        {active && <span className="motion-indicator absolute top-0 h-[3px] w-9 rounded-full bg-[#62d7e8]" aria-hidden="true" />}
         <Icon d={item.icon} size={21} />
         <span className="text-[10.5px] font-bold leading-none">{item.label}</span>
         {navBadgePill(id, "absolute left-[calc(50%+7px)] top-1.5")}
@@ -909,11 +1140,16 @@ export function App() {
   };
   const menuNeedsAttention =
     !provider.configured || activeDelegations.length > 0;
+  const shownDialogue = dialoguePresence.value;
+  const shownSession = sessionPresence.value;
+  const shownZone = roomPresence.value;
+  const shownInterior = interiorPresence.value;
 
   return (
+    <MotionShellContext.Provider value={{ reduced: reducedMotion, panelLeaving }}>
     <div className="flex h-dvh w-full overflow-hidden bg-[#20282f]">
       {/* Sidebar: a slim rail on a tablet, labelled on a wide screen */}
-      <aside className={uiHidden ? "hidden" : "hidden w-[88px] shrink-0 flex-col border-r border-white/[0.08] bg-[#1b2229] md:flex lg:w-[218px]"}>
+      <aside className={uiHidden ? "hidden" : `hidden w-[88px] shrink-0 flex-col border-r border-white/[0.08] bg-[#1b2229] md:flex lg:w-[218px] ${uiLeaving ? "chrome-left-out" : uiEntering ? "chrome-left-in" : ""}`}>
         <div className="flex h-14 shrink-0 items-center justify-center gap-2.5 border-b border-white/[0.08] px-3 lg:justify-start lg:px-4">
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#62d7e8] text-[#14242c]">
             <Icon d={ICONS.kantor} size={18} />
@@ -939,19 +1175,20 @@ export function App() {
           ))}
           <div className="mt-auto pt-4">
             {sidebarItem("pengaturan")}
-            <p className="hidden px-3.5 pt-2 text-[10.5px] font-semibold text-[#5f727d] lg:block">v0.3.3</p>
+            <p className="hidden px-3.5 pt-2 text-[10.5px] font-semibold text-[#5f727d] lg:block">v0.3.4</p>
           </div>
         </nav>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Thin top bar: which office, which harness, what time it is */}
-        <header className={uiHidden ? "hidden" : "flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.08] bg-[#20282f] px-3 text-[var(--hud-text)] sm:px-4"}>
+        <header className={uiHidden ? "hidden" : `flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.08] bg-[#20282f] px-3 text-[var(--hud-text)] sm:px-4 ${uiLeaving ? "chrome-top-out" : uiEntering ? "chrome-top-in" : ""}`}>
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-bold leading-tight">{profile.officeName}</p>
             <p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] leading-tight text-[var(--hud-dim)]">
               <span
-                className={`h-2 w-2 shrink-0 rounded-full ${provider.configured ? "bg-[#4caf7d]" : "bg-[#f2c14e]"}`}
+                key={provider.configured ? "siap" : "belum"}
+                className={`motion-pop h-2 w-2 shrink-0 rounded-full ${provider.configured ? "bg-[#4caf7d]" : "bg-[#f2c14e]"}`}
                 aria-hidden="true"
               />
               <span className="truncate">
@@ -970,7 +1207,7 @@ export function App() {
             onClick={enterCleanView}
             aria-label="Lihat kantor bersih tanpa UI"
             title="Lihat kantor bersih tanpa UI (H)"
-            className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-2 text-[12.5px] font-bold text-[var(--hud-text)] transition hover:bg-white/[0.16] active:scale-95"
+            className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-2 text-[12.5px] font-bold text-[var(--hud-text)] hover:bg-white/[0.16] active:scale-95"
           >
             <Icon d={ICONS.mataTutup} size={16} />
             <span className="hidden sm:inline">Bersih</span>
@@ -979,7 +1216,7 @@ export function App() {
             type="button"
             onClick={tapClock}
             aria-label={`Jam kantor ${clock}, ${dayPhaseLabel(shownHour).toLowerCase()}`}
-            className="shrink-0 rounded-xl px-2 py-1 text-right transition hover:bg-white/[0.06]"
+            className="shrink-0 rounded-xl px-2 py-1 text-right hover:bg-white/[0.06]"
           >
             <p className="font-game text-[15px] font-bold leading-tight">{clock}</p>
             <p className="mt-0.5 text-[11px] leading-tight text-[var(--hud-dim)]">
@@ -991,7 +1228,7 @@ export function App() {
         </header>
 
         {/* The office stage: the canvas, and only what belongs to it */}
-        <main className="relative min-h-0 flex-1 overflow-hidden bg-[#454f57]">
+        <main className={`relative min-h-0 flex-1 overflow-hidden bg-[#454f57] ${uiLeaving ? "stage-ui-leaving" : ""}`}>
         <canvas
           ref={canvasRef}
           className="absolute inset-0 block h-full w-full touch-none"
@@ -1000,10 +1237,10 @@ export function App() {
           onPointerDown={() => setHintSeen(true)}
         />
 
-        {!uiHidden && setupNeeded && !setupHidden && !dialogue && !panel && !interiorRoom && !session && !focusedZone && !debugOpen && (
+        {setupPresence.value && (
           <section
             aria-label="Panduan awal"
-            className="sheet-up absolute left-3 top-3 z-20 w-[320px] max-w-[calc(100%-84px)] rounded-3xl bg-[#20282f]/97 p-4 text-[var(--hud-text)] shadow-2xl ring-1 ring-white/10 sm:max-w-[320px]"
+            className={`${setupPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute left-3 top-3 z-20 w-[320px] max-w-[calc(100%-84px)] rounded-3xl bg-[#20282f]/97 p-4 text-[var(--hud-text)] ring-1 ring-white/10 sm:max-w-[320px]`}
           >
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
@@ -1055,15 +1292,15 @@ export function App() {
           </section>
         )}
 
-        {!uiHidden && debugOpen && (
-          <div className="sheet-up absolute left-3 top-3 z-40 w-[268px] max-w-[86vw] rounded-3xl bg-[#20282f]/96 p-4 text-[var(--hud-text)] shadow-2xl">
+        {debugPresence.value && (
+          <div className={`${debugPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute left-3 top-3 z-40 w-[268px] max-w-[86vw] rounded-3xl bg-[#20282f]/96 p-4 text-[var(--hud-text)]`}>
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-bold">Debug siang-malam</p>
               <button
                 type="button"
                 aria-label="Tutup debug siang-malam"
                 onClick={() => setDebugOpen(false)}
-                className="rounded-full bg-white/10 p-1.5 transition hover:bg-white/20 active:scale-95"
+                className="rounded-full bg-white/10 p-1.5 hover:bg-white/20 active:scale-95"
               >
                 <Icon d={ICONS.tutup} size={14} />
               </button>
@@ -1087,7 +1324,7 @@ export function App() {
                   key={labelText}
                   type="button"
                   onClick={() => setForcedHour(hour)}
-                  className={`rounded-full px-3 py-1.5 text-xs font-bold transition active:scale-95 ${forcedHour === hour ? "bg-[#62d7e8] text-[#14242c]" : "bg-white/10 hover:bg-white/20"}`}
+                  className={`rounded-full px-3 py-1.5 text-xs font-bold active:scale-95 ${forcedHour === hour ? "bg-[#62d7e8] text-[#14242c]" : "bg-white/10 hover:bg-white/20"}`}
                 >
                   {labelText}
                 </button>
@@ -1095,7 +1332,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setForcedHour(null)}
-                className={`rounded-full px-3 py-1.5 text-xs font-bold transition active:scale-95 ${forcedHour === null ? "bg-[#62d7e8] text-[#14242c]" : "bg-white/10 hover:bg-white/20"}`}
+                className={`rounded-full px-3 py-1.5 text-xs font-bold active:scale-95 ${forcedHour === null ? "bg-[#62d7e8] text-[#14242c]" : "bg-white/10 hover:bg-white/20"}`}
               >
                 Jam asli
               </button>
@@ -1103,16 +1340,16 @@ export function App() {
           </div>
         )}
 
-        {!uiHidden && !hintSeen && !(setupNeeded && !setupHidden) && !dialogue && !debugOpen && !focusedZone && (
-          <p className="pointer-events-none absolute left-3 top-3 z-10 max-w-[230px] rounded-2xl bg-[#20282f]/94 px-3.5 py-2.5 text-[12.5px] leading-snug text-[#e6f2f4] shadow-lg">
+        {hintPresence.value && (
+          <p className={`${hintPresence.leaving ? "motion-fade-out" : "motion-fade-in"} pointer-events-none absolute left-3 top-3 z-10 max-w-[230px] rounded-2xl bg-[#20282f]/94 px-3.5 py-2.5 text-[12.5px] leading-snug text-[#e6f2f4] shadow-lg`}>
             Seret layar buat geser kamera. Cubit atau tombol zoom buat zoom keluar sampai kantor penuh. Ketuk lantai buat jalan; ketuk ruangan yang sama 3 kali cepat buat zoom ke situ, lalu tombol Masuk buat lihat dalamnya 360°.
           </p>
         )}
 
-        {!uiHidden && !dialogue && !session && !focusedZone && !panel && !interiorRoom && (
+        {zoomPresence.value && (
           <div
             aria-label="Zoom kantor"
-            className="absolute right-3 top-3 z-20 flex flex-col gap-0.5 rounded-full bg-[#20282f]/92 p-1 text-[var(--hud-text)] shadow-lg ring-1 ring-white/10"
+            className={`${zoomPresence.leaving ? "motion-pop-out pointer-events-none" : "motion-pop"} ui-shadow-card absolute right-3 top-3 z-20 flex flex-col gap-0.5 rounded-full bg-[#20282f]/92 p-1 text-[var(--hud-text)] ring-1 ring-white/10`}
           >
             <button
               type="button"
@@ -1120,7 +1357,7 @@ export function App() {
               title="Zoom masuk, maksimal tampilan dekat sekarang"
               disabled={zoomAtClose}
               onClick={() => { setHintSeen(true); gameRef.current?.zoomOfficeBy(1.54); }}
-              className="grid h-10 w-10 place-items-center rounded-full transition hover:bg-white/15 active:scale-90 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent"
+              className="grid h-10 w-10 place-items-center rounded-full hover:bg-white/15 active:scale-90 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent"
             >
               <Icon d={ICONS.zoom} size={18} />
             </button>
@@ -1130,7 +1367,7 @@ export function App() {
               title="Lihat kantor penuh"
               disabled={zoomAtFull}
               onClick={() => { setHintSeen(true); gameRef.current?.showFullOffice(); }}
-              className="grid h-10 w-10 place-items-center rounded-full text-[#62d7e8] transition hover:bg-white/15 active:scale-90 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent"
+              className="grid h-10 w-10 place-items-center rounded-full text-[#62d7e8] hover:bg-white/15 active:scale-90 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent"
             >
               <Icon d={ICONS.kamera} size={18} />
             </button>
@@ -1140,45 +1377,47 @@ export function App() {
               title="Zoom keluar"
               disabled={zoomAtFull}
               onClick={() => { setHintSeen(true); gameRef.current?.zoomOfficeBy(0.65); }}
-              className="grid h-10 w-10 place-items-center rounded-full transition hover:bg-white/15 active:scale-90 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent"
+              className="grid h-10 w-10 place-items-center rounded-full hover:bg-white/15 active:scale-90 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent"
             >
               <Icon d={ICONS.zoomKeluar} size={18} />
             </button>
           </div>
         )}
 
-        {!uiHidden && snap?.cameraManual && !dialogue && !session && !focusedZone && (
+        {cameraPresence.value && (
           <button
             type="button"
             aria-label="Ke karakterku"
             onClick={() => gameRef.current?.returnCameraToPlayer()}
-            className="sheet-up absolute bottom-20 left-3 z-20 flex items-center gap-1.5 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition hover:bg-[#8ce4f2] active:scale-95"
+            className={`${cameraPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} absolute bottom-20 left-3 z-20 flex items-center gap-1.5 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-[#8ce4f2] active:scale-95`}
           >
             <Icon d={ICONS.kamera} size={16} />
             Ke karakterku
           </button>
         )}
 
-        {!uiHidden && snap?.nearby && !dialogue && !panel && !session && !focusedZone && (
+        {nearbyPresence.value && (
           <button
             type="button"
             onClick={() => { setHintSeen(true); gameRef.current?.interact(); }}
-            className="sheet-up absolute bottom-24 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#62d7e8] px-5 py-3 text-[15px] font-bold text-[#2b2119] shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition hover:bg-[#8ce4f2] active:scale-95"
+            className={`${nearbyPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} absolute bottom-24 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#62d7e8] px-5 py-3 text-[15px] font-bold text-[#2b2119] shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-[#8ce4f2] active:scale-95`}
           >
-            {snap.nearby.label}
+            {nearbyPresence.value.label}
           </button>
         )}
 
-        {!uiHidden && toast && (
-          <p role="status" className="toast-in pointer-events-none absolute left-1/2 top-3 z-30 w-max max-w-[88%] -translate-x-1/2 rounded-2xl bg-[#f2f5f6] px-4 py-2.5 text-center text-sm font-semibold text-[#2b2119] shadow-xl">
-            {toast}
+        {toastPresence.value && (
+          <p key={toastPresence.value} role="status" className={`${toastPresence.leaving ? "toast-out" : "toast-in"} ui-shadow-card pointer-events-none absolute left-1/2 top-3 z-30 flex w-max max-w-[88%] -translate-x-1/2 items-center gap-2 rounded-2xl bg-[#f2f5f6] px-4 py-2.5 text-center text-sm font-semibold text-[#2b2119]`}>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#1d8aa8]" aria-hidden="true" />
+            {toastPresence.value}
           </p>
         )}
 
-        {!uiHidden && focusedZone && !dialogue && !session && (
+        {shownZone && (
           <RoomInfoPanel
-            zone={focusedZone}
-            people={snap?.focusedRoomId === focusedZone.id ? snap.roomPeople : []}
+            zone={shownZone}
+            leaving={roomPresence.leaving}
+            people={snap?.focusedRoomId === shownZone.id ? snap.roomPeople : []}
             profile={profile}
             runningIds={new Set(runningTasks.map((t) => t.npcId))}
             notesCount={notes.length}
@@ -1186,30 +1425,33 @@ export function App() {
             employees={npcs}
             onBack={() => gameRef.current?.clearRoomFocus()}
             onWalk={() => {
-              gameRef.current?.walkToRoom(focusedZone.id);
-              showToast(`Karaktermu jalan ke ${focusedZone.name}.`);
+              gameRef.current?.walkToRoom(shownZone.id);
+              showToast(`Karaktermu jalan ke ${shownZone.name}.`);
             }}
-            onEnter={() => { if (hasInterior(focusedZone.id)) enterRoom(focusedZone.id); }}
+            onEnter={() => { if (hasInterior(shownZone.id)) enterRoom(shownZone.id); }}
           />
         )}
 
-        {!uiHidden && dialogue && (
-          <div className="sheet-up absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-3xl border-2 border-[#2b2119]/70 bg-[#f2f5f6] p-3 text-[#2b2119] shadow-2xl sm:p-4">
+        {shownDialogue && (
+          <div className={`${dialoguePresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-3xl border-2 border-[#2b2119]/70 bg-[#f2f5f6] p-3 text-[#2b2119] sm:p-4`}>
             <div className="flex items-center gap-3">
-              <Avatar look={dialogue.npc.look} bg={avatarBg(dialogue.npc.id)} className="h-16 w-14 shrink-0 rounded-2xl" />
+              <Avatar look={shownDialogue.npc.look} bg={avatarBg(shownDialogue.npc.id)} className="h-16 w-14 shrink-0 rounded-2xl" />
               <div className="min-w-0 flex-1">
                 <p className="text-[15px] font-bold leading-tight">
-                  {dialogue.npc.name}
-                  <span className="ml-2 rounded-full bg-[#26313a] px-2 py-0.5 align-middle text-[11px] font-bold text-[#a5f0f8]">{dialogue.npc.role}</span>
+                  {shownDialogue.npc.name}
+                  <span className="ml-2 rounded-full bg-[#26313a] px-2 py-0.5 align-middle text-[11px] font-bold text-[#a5f0f8]">{shownDialogue.npc.role}</span>
                 </p>
                 <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12.5px] font-semibold text-[#61706a]">
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-[#4caf7d]" />
-                  {pendingId === dialogue.npc.id ? "lagi ngetik…" : (snap?.activities[dialogue.npc.id] ?? dialogue.npc.homeActivity)}
+                  <span className={`h-2 w-2 shrink-0 rounded-full bg-[#4caf7d] ${pendingId === shownDialogue.npc.id ? "status-pulse" : ""}`} />
+                  <span key={pendingId === shownDialogue.npc.id ? "ngetik" : (snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)} className="motion-fade-in truncate">
+                    {pendingId === shownDialogue.npc.id ? "lagi ngetik" : (snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)}
+                  </span>
+                  {pendingId === shownDialogue.npc.id && <TypingDots className="text-[#61706a]" />}
                 </p>
               </div>
               <button
                 type="button"
-                aria-label={`Selesai ngobrol sama ${dialogue.npc.name}`}
+                aria-label={`Selesai ngobrol sama ${shownDialogue.npc.name}`}
                 onClick={() => setDialogue(null)}
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#d5dee2] text-[#3d4a54] active:scale-95"
               >
@@ -1218,32 +1460,32 @@ export function App() {
             </div>
 
             <div ref={chatScrollRef} className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto pr-1 sm:max-h-56">
-              {(conversations[dialogue.npc.id] ?? []).map((turn, i) => (
+              {(conversations[shownDialogue.npc.id] ?? []).map((turn, i) => (
                 <p
                   key={i}
                   className={
                     turn.role === "user"
-                      ? "ml-auto w-fit max-w-[86%] rounded-2xl rounded-br-md bg-[#26313a] px-3.5 py-2 text-[14.5px] leading-snug text-[#e6f2f4]"
-                      : "w-fit max-w-[86%] rounded-2xl rounded-bl-md bg-[#dde6e9] px-3.5 py-2 text-[14.5px] leading-snug"
+                      ? "motion-rise ml-auto w-fit max-w-[86%] rounded-2xl rounded-br-md bg-[#26313a] px-3.5 py-2 text-[14.5px] leading-snug text-[#e6f2f4]"
+                      : "motion-rise w-fit max-w-[86%] rounded-2xl rounded-bl-md bg-[#dde6e9] px-3.5 py-2 text-[14.5px] leading-snug"
                   }
                 >
                   {turn.text}
                 </p>
               ))}
-              {pendingId === dialogue.npc.id && (
-                <p role="status" className="w-fit rounded-2xl rounded-bl-md bg-[#dde6e9] px-3.5 py-2 text-[14.5px] font-bold tracking-widest text-[#6b7a83]">
-                  …
+              {pendingId === shownDialogue.npc.id && (
+                <p role="status" aria-label={`${shownDialogue.npc.name} lagi ngetik`} className="motion-rise w-fit rounded-2xl rounded-bl-md bg-[#dde6e9] px-3.5 py-3 text-[#6b7a83]">
+                  <TypingDots />
                 </p>
               )}
             </div>
 
-            {(conversations[dialogue.npc.id] ?? []).length <= 1 && !pendingId && (
+            {(conversations[shownDialogue.npc.id] ?? []).length <= 1 && !pendingId && (
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {["Lagi ngapain?", "Kasih ide dong", "Gimana kabar kantor?"].map((q) => (
                   <button
                     key={q}
                     type="button"
-                    onClick={() => askEmployee(dialogue.npc, q)}
+                    onClick={() => askEmployee(shownDialogue.npc, q)}
                     className="rounded-full bg-[#d5dee2] px-3 py-1.5 text-[12.5px] font-bold text-[#3d4a54] active:scale-95"
                   >
                     {q}
@@ -1255,35 +1497,35 @@ export function App() {
             <button
               type="button"
               onClick={() => {
-                setTaskFor(dialogue.npc.id);
+                setTaskFor(shownDialogue.npc.id);
                 setDialogue(null);
                 setPanel("tugas");
               }}
               className="mt-2.5 flex items-center gap-1.5 rounded-full bg-[#26313a] px-3.5 py-2 text-[13px] font-bold text-[#a5f0f8] active:scale-95"
             >
               <Icon d={ICONS.tugas} size={15} />
-              {runningTasks.some((t) => t.npcId === dialogue.npc.id)
-                ? `${dialogue.npc.name} lagi ngerjain tugas — lihat papan tugas`
-                : `Kasih tugas ke ${dialogue.npc.name}`}
+              {runningTasks.some((t) => t.npcId === shownDialogue.npc.id)
+                ? `${shownDialogue.npc.name} lagi ngerjain tugas — lihat papan tugas`
+                : `Kasih tugas ke ${shownDialogue.npc.name}`}
             </button>
 
-            {chatError && <p role="alert" className="mt-2 text-[13px] font-semibold text-[#c2543a]">{chatError}</p>}
+            {chatError && <p role="alert" className="motion-rise mt-2 text-[13px] font-semibold text-[#c2543a]">{chatError}</p>}
 
             <form
               className="mt-2.5 flex gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!ask.trim() || pendingId) return;
-                askEmployee(dialogue.npc, ask);
+                askEmployee(shownDialogue.npc, ask);
                 setAsk("");
               }}
             >
               <input
                 maxLength={LIMITS.chat} required
-                aria-label={`Tanya ${dialogue.npc.name}`}
+                aria-label={`Tanya ${shownDialogue.npc.name}`}
                 value={ask}
                 onChange={(event) => setAsk(event.target.value)}
-                placeholder={`Tanya ${dialogue.npc.name} apa aja…`}
+                placeholder={`Tanya ${shownDialogue.npc.name} apa aja…`}
                 className="min-w-0 flex-1 rounded-full bg-[#dde6e9] px-4 py-2.5 text-[15px] text-[#2b2119] outline-none placeholder:text-[#6b7a83] focus:ring-2 focus:ring-[#1d8aa8]"
               />
               <button
@@ -1299,22 +1541,22 @@ export function App() {
         )}
         {/* Say something — the nearest employee answers. The emotes
             live in this one composer, not down the side of the office. */}
-        {!uiHidden && !dialogue && !session && !focusedZone && !panel && !interiorRoom && !menuOpen && (
-          <div className="absolute inset-x-2 bottom-2 z-20 mx-auto flex max-w-2xl items-center gap-1 rounded-full bg-[#20282f]/96 p-1.5 shadow-2xl ring-1 ring-white/10 sm:inset-x-3 sm:bottom-3">
+        {composerPresence.value && (
+          <div className={`${composerPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-2 bottom-2 z-20 mx-auto flex max-w-2xl items-center gap-1 rounded-full bg-[#20282f]/96 p-1.5 ring-1 ring-white/10 sm:inset-x-3 sm:bottom-3`}>
             <div className="relative shrink-0">
               <button
                 type="button"
                 aria-label="Emote"
                 aria-expanded={emotesOpen}
                 onClick={() => setEmotesOpen((open) => !open)}
-                className={`grid h-11 w-11 place-items-center rounded-full transition active:scale-90 ${
+                className={`grid h-11 w-11 place-items-center rounded-full active:scale-90 ${
                   emotesOpen ? "bg-white/20 text-white" : "text-[#a9bcc2] hover:bg-white/10 hover:text-white"
                 }`}
               >
                 <Icon d={ICONS.emote} size={21} />
               </button>
-              {emotesOpen && (
-                <div className="sheet-up absolute bottom-[calc(100%+10px)] left-0 flex gap-0.5 rounded-full bg-[#20282f] p-1 shadow-2xl ring-1 ring-white/10">
+              {emotesPresence.value && (
+                <div className={`${emotesPresence.leaving ? "motion-pop-out pointer-events-none" : "motion-pop"} ui-shadow-card absolute bottom-[calc(100%+10px)] left-0 flex gap-0.5 rounded-full bg-[#20282f] p-1 ring-1 ring-white/10`}>
                   {EMOTES.map((e) => (
                     <button
                       key={e.symbol}
@@ -1324,7 +1566,7 @@ export function App() {
                         setEmotesOpen(false);
                         gameRef.current?.emote(e.symbol);
                       }}
-                      className="grid h-11 w-11 place-items-center rounded-full text-[19px] transition hover:bg-white/15 active:scale-90"
+                      className="grid h-11 w-11 place-items-center rounded-full text-[19px] hover:bg-white/15 active:scale-90"
                     >
                       {e.symbol}
                     </button>
@@ -1348,6 +1590,7 @@ export function App() {
                 placeholder={pendingId ? "Lagi dijawab…" : "Bilang sesuatu, yang terdekat jawab…"}
                 className="min-w-0 flex-1 bg-transparent px-2 py-2.5 text-[15px] text-[var(--hud-text)] outline-none placeholder:text-[var(--hud-dim)]"
               />
+              {pendingId && <TypingDots className="shrink-0 text-[#62d7e8]" />}
               <button type="submit" aria-label="Kirim ucapan" className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] active:scale-95">
                 <Icon d={ICONS.kirim} size={15} />
                 <span className="hidden sm:inline">Bilang</span>
@@ -1355,33 +1598,35 @@ export function App() {
             </form>
           </div>
         )}
-          {!uiHidden && session && (
+          {shownSession && (
           <MeetingCard
             employees={npcs}
-            session={session}
+            session={shownSession}
+            leaving={sessionPresence.leaving}
             arrived={snap?.meetingArrived ?? 0}
             onNext={() => setSession((s) => (s ? { ...s, turn: s.turn + 1 } : s))}
             onSkip={() => {
               for (const n of npcs) gameRef.current?.clearNpcBubble(n.id);
               setSession((s) => (s ? { ...s, phase: "selesai" } : s));
             }}
-            onRetry={() => beginMeeting(session.topic)}
+            onRetry={() => beginMeeting(shownSession.topic)}
             onDismiss={dismissMeeting}
             onSeeResult={() => {
-              if (session.meeting) setOpenMeetingId(session.meeting.id);
+              if (shownSession.meeting) setOpenMeetingId(shownSession.meeting.id);
               dismissMeeting();
               setPanel("rapat");
             }}
           />
         )}
-        {interiorRoom && (
+        {shownInterior && (
           <RoomInteriorView
-            key={interiorRoom}
-            roomId={interiorRoom}
-            zone={displayZone(ROOM_ZONES.find((zone) => zone.id === interiorRoom) ?? (ROOM_ZONES[0] as RoomZone), profile.worship)}
+            key={shownInterior}
+            roomId={shownInterior}
+            leaving={interiorPresence.leaving}
+            zone={displayZone(ROOM_ZONES.find((zone) => zone.id === shownInterior) ?? (ROOM_ZONES[0] as RoomZone), profile.worship)}
             clock={clock}
             phase={dayPhaseLabel(shownHour)}
-            getState={() => gameRef.current?.interiorState(interiorRoom) ?? null}
+            getState={() => gameRef.current?.interiorState(shownInterior) ?? null}
             officeName={profile.officeName}
             playerName={profile.displayName}
             notes={notes}
@@ -1494,19 +1739,21 @@ export function App() {
               </button>
             </div>
           ) : (
-          <ul className="mt-3 grid gap-2.5 sm:grid-cols-2">
+          <ul className="motion-stagger mt-3 grid gap-2.5 sm:grid-cols-2">
             {npcs.map((npc, index) => {
               const employee = employees[index];
               if (!employee) return null;
               return (
-              <li key={npc.id} className="flex gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3">
+              <li key={npc.id} className="motion-card ui-shadow-soft flex gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3">
                 <Avatar look={npc.look} bg={avatarBg(npc.id)} className="h-24 w-20 shrink-0 rounded-2xl" />
                 <div className="min-w-0 flex-1">
                   <p className="font-bold leading-tight text-[var(--text)]">{npc.name}</p>
                   <p className="text-xs font-bold uppercase tracking-wide text-[var(--accent)]">{npc.role}</p>
                   <p className="mt-1 flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text)]">
-                    <span className="h-2 w-2 shrink-0 rounded-full bg-[#4caf7d]" />
-                    {snap?.activities[npc.id] ?? npc.homeActivity}
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${runningTasks.some((t) => t.npcId === npc.id) ? "status-pulse bg-[#1d8aa8]" : "bg-[#4caf7d]"}`} />
+                    <span key={snap?.activities[npc.id] ?? npc.homeActivity} className="motion-fade-in">
+                      {snap?.activities[npc.id] ?? npc.homeActivity}
+                    </span>
                   </p>
                   <p className="mt-1 text-[12px] font-bold text-[var(--dim)]">
                     Otak: {npc.harnessLabel}{employee.harnessId ? "" : " (utama)"}
@@ -1725,8 +1972,8 @@ export function App() {
             onSaved={(employee, created) => {
               invalidate();
               setTaskFor(employee.id);
-              setEditingEmployee(null);
-              setEmployeeEditorFocus(null);
+              // The editor keeps its form while the drawer slides out;
+              // opening it again always sets who is being edited.
               setPanel(created ? null : "tim");
               showToast(
                 created
@@ -1755,7 +2002,7 @@ export function App() {
               { id: "mcp", label: `Server MCP · ${mcpServers.length}` },
             ]}
           />
-          <div className={abilitiesTab === "skill" ? "" : "hidden"}>
+          <div className={abilitiesTab === "skill" ? "motion-rise" : "hidden"}>
             <AbilitiesPanel
               section="skill"
               employees={employees}
@@ -1766,7 +2013,7 @@ export function App() {
               onEditEmployeeSkills={openEmployeeSkills}
             />
           </div>
-          <div className={abilitiesTab === "mcp" ? "" : "hidden"}>
+          <div className={abilitiesTab === "mcp" ? "motion-rise" : "hidden"}>
             <AbilitiesPanel
               section="mcp"
               employees={employees}
@@ -1791,7 +2038,7 @@ export function App() {
               { id: "visual", label: "Visual" },
             ]}
           />
-          <div className={settingsTab === "kantor" ? "" : "hidden"}>
+          <div className={settingsTab === "kantor" ? "motion-rise" : "hidden"}>
             <CharacterEditor
               initial={profile}
               onSaved={(saved) => {
@@ -1802,24 +2049,30 @@ export function App() {
               }}
             />
           </div>
-          <div className={settingsTab === "visual" ? "" : "hidden"}>
-            <VisualSettingsPanel value={visualQuality} onChange={changeVisualQuality} />
+          <div className={settingsTab === "visual" ? "motion-rise" : "hidden"}>
+            <VisualSettingsPanel
+              value={visualQuality}
+              onChange={changeVisualQuality}
+              motion={motionPreference}
+              onMotionChange={changeMotionPreference}
+              systemReduced={systemReduced}
+            />
           </div>
         </Sheet>
       )}
 
         {/* Phone Menu: the rest of the one navigation, in one sheet */}
-        {menuOpen && (
+        {menuPresence.value && (
           <div className="absolute inset-0 z-[60] md:hidden">
             <button
               type="button"
               aria-label="Tutup menu"
               onClick={() => setMenuOpen(false)}
-              className="absolute inset-0 cursor-default bg-black/45"
+              className={`${menuPresence.leaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/45`}
             />
             <section
               aria-label="Menu lain"
-              className="sheet-up absolute inset-x-3 bottom-3 rounded-3xl bg-[#20282f] p-3 text-[var(--hud-text)] shadow-2xl ring-1 ring-white/10"
+              className={`${menuPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 rounded-3xl bg-[#20282f] p-3 text-[var(--hud-text)] ring-1 ring-white/10`}
             >
               <div className="flex items-center justify-between px-1.5 pb-2">
                 <h2 className="text-[15px] font-bold">Menu</h2>
@@ -1832,7 +2085,7 @@ export function App() {
                   <Icon d={ICONS.tutup} size={15} />
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="motion-stagger grid grid-cols-2 gap-2">
                 {MOBILE_MENU_ITEMS.map((id) => {
                   const item = NAV_ITEMS[id];
                   const active = activeNav === id;
@@ -1843,7 +2096,7 @@ export function App() {
                       aria-label={item.aria}
                       aria-current={active ? "page" : undefined}
                       onClick={() => goNav(id)}
-                      className={`flex min-h-[58px] items-center gap-3 rounded-2xl px-3.5 py-3 text-left transition active:scale-[0.98] ${
+                      className={`flex min-h-[58px] items-center gap-3 rounded-2xl px-3.5 py-3 text-left active:scale-[0.98] ${
                         id === "pengaturan" ? "col-span-2" : ""
                       } ${
                         active
@@ -1863,7 +2116,7 @@ export function App() {
               <button
                 type="button"
                 onClick={enterCleanView}
-                className="mt-2 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#62d7e8] px-3.5 py-3 text-[14px] font-bold text-[#14242c] transition active:scale-[0.98]"
+                className="mt-2 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#62d7e8] px-3.5 py-3 text-[14px] font-bold text-[#14242c] active:scale-[0.98]"
               >
                 <Icon d={ICONS.mataTutup} size={18} />
                 Lihat kantor bersih tanpa UI
@@ -1880,7 +2133,7 @@ export function App() {
             onClick={() => setUiHidden(false)}
             aria-label="Tampilkan UI lagi"
             title="Tampilkan UI lagi (H atau Esc)"
-            className="absolute bottom-safe-offset-3 right-3 z-30 grid h-11 w-11 place-items-center rounded-full bg-[#20282f]/72 text-[#e6f2f4] shadow-lg ring-1 ring-white/20 transition hover:bg-[#20282f]/95 active:scale-90"
+            className="motion-pop absolute bottom-safe-offset-3 right-3 z-30 grid h-11 w-11 place-items-center rounded-full bg-[#20282f]/72 text-[#e6f2f4] shadow-lg ring-1 ring-white/20 hover:bg-[#20282f]/95 active:scale-90"
           >
             <Icon d={ICONS.mata} size={19} />
           </button>
@@ -1893,7 +2146,7 @@ export function App() {
         {/* Phone bottom bar: the daily four plus Menu */}
         <nav
           aria-label="Navigasi utama"
-          className={uiHidden ? "hidden" : "flex shrink-0 items-stretch border-t border-white/[0.08] bg-[#1b2229] px-1 pb-safe md:hidden"}
+          className={uiHidden ? "hidden" : `flex shrink-0 items-stretch border-t border-white/[0.08] bg-[#1b2229] px-1 pb-safe md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
         >
           {MOBILE_PRIMARY_ITEMS.map(bottomItem)}
           <button
@@ -1905,12 +2158,12 @@ export function App() {
               setEmotesOpen(false);
               setMenuOpen((open) => !open);
             }}
-            className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 px-1 py-1.5 transition active:scale-95 ${
+            className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 px-1 py-1.5 active:scale-95 ${
               menuOpen || MOBILE_MENU_ITEMS.includes(activeNav) ? "text-[#62d7e8]" : "text-[#a9bcc2]"
             }`}
           >
             {(menuOpen || MOBILE_MENU_ITEMS.includes(activeNav)) && (
-              <span className="absolute top-0 h-[3px] w-9 rounded-full bg-[#62d7e8]" aria-hidden="true" />
+              <span className="motion-indicator absolute top-0 h-[3px] w-9 rounded-full bg-[#62d7e8]" aria-hidden="true" />
             )}
             <Icon d={ICONS.menu} size={21} />
             <span className="text-[10.5px] font-bold leading-none">Menu</span>
@@ -1921,6 +2174,7 @@ export function App() {
         </nav>
       </div>
     </div>
+    </MotionShellContext.Provider>
   );
 }
 
@@ -1929,10 +2183,29 @@ export function App() {
 function VisualSettingsPanel({
   value,
   onChange,
+  motion,
+  onMotionChange,
+  systemReduced,
 }: {
   value: VisualQuality;
   onChange: (next: VisualQuality) => void;
+  motion: MotionPreference;
+  onMotionChange: (next: MotionPreference) => void;
+  /** The operating system asked for less motion; it always wins. */
+  systemReduced: boolean;
 }) {
+  const motionOptions: Array<{ id: MotionPreference; label: string; note: string }> = [
+    {
+      id: "hidup",
+      label: "Hidup",
+      note: "Panel meluncur masuk dan keluar, kartu tugas dan izin muncul dengan gerakan lembut, karyawan yang mengetik dan bekerja kelihatan, gelembung bicara muncul halus, dan mode bersih memudar. Animasinya hanya menggeser dan memudarkan lapisan UI — kantor di bawahnya tidak digambar ulang.",
+    },
+    {
+      id: "dikurangi",
+      label: "Dikurangi",
+      note: "Tanpa animasi UI sama sekali: panel, kartu, dan mode bersih berganti seketika, indikator diam, gelembung bicara berdiri tenang. Kantormu sendiri tetap hidup seperti biasa.",
+    },
+  ];
   const options: Array<{ id: VisualQuality; label: string; note: string }> = [
     {
       id: "otomatis",
@@ -1952,7 +2225,42 @@ function VisualSettingsPanel({
   ];
   return (
     <div>
-      <p className="text-sm leading-snug text-[var(--dim)]">
+      <h3 className="text-[15px] font-bold text-[var(--text)]">Animasi UI</h3>
+      <p className="mt-1 text-sm leading-snug text-[var(--dim)]">
+        Tersimpan lokal di browser ini, dan berlaku seketika di seluruh kantor.
+        {systemReduced
+          ? " Komputer atau HP-mu sendiri sedang meminta gerak dikurangi, jadi animasi tetap mati apa pun pilihan di sini sampai pengaturan sistem itu diubah."
+          : " Kalau komputer atau HP-mu meminta gerak dikurangi, permintaan sistem itu selalu menang."}
+      </p>
+      <div className="mt-3 grid gap-2" role="group" aria-label="Animasi UI">
+        {motionOptions.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            aria-label={`Animasi UI ${option.label}`}
+            aria-pressed={motion === option.id}
+            onClick={() => onMotionChange(option.id)}
+            className={`rounded-3xl border-2 px-4 py-3.5 text-left active:scale-[0.99] ${
+              motion === option.id
+                ? "ui-shadow-soft border-[#62d7e8] bg-[var(--surface)]"
+                : "border-transparent bg-[var(--chip)]"
+            }`}
+          >
+            <span className="flex items-center gap-2 text-[15px] font-bold text-[var(--text)]">
+              {option.label}
+              {motion === option.id && (
+                <span className="motion-pop ml-auto text-[12px] text-[var(--accent)]">dipakai</span>
+              )}
+            </span>
+            <span className="mt-1 block text-[13px] font-semibold leading-snug text-[var(--dim)]">
+              {option.note}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <h3 className="mt-6 text-[15px] font-bold text-[var(--text)]">Kualitas visual kantor</h3>
+      <p className="mt-1 text-sm leading-snug text-[var(--dim)]">
         Pilihan ini tersimpan lokal di browser ini. Di semua mode, loop kantor berhenti saat tab
         tidak terlihat atau panel besar terbuka, dan interior 360° hanya dibuat saat kamu masuk
         ruangan lalu dibuang saat keluar.
@@ -1965,7 +2273,7 @@ function VisualSettingsPanel({
             aria-label={`Kualitas visual ${option.label}`}
             aria-pressed={value === option.id}
             onClick={() => onChange(option.id)}
-            className={`rounded-3xl border-2 px-4 py-3.5 text-left transition active:scale-[0.99] ${
+            className={`rounded-3xl border-2 px-4 py-3.5 text-left active:scale-[0.99] ${
               value === option.id
                 ? "border-[#62d7e8] bg-[var(--surface)] shadow"
                 : "border-transparent bg-[var(--chip)]"
@@ -1978,7 +2286,7 @@ function VisualSettingsPanel({
                   bawaan aman
                 </span>
               )}
-              {value === option.id && <span className="ml-auto text-[12px] text-[var(--accent)]">dipakai</span>}
+              {value === option.id && <span className="motion-pop ml-auto text-[12px] text-[var(--accent)]">dipakai</span>}
             </span>
             <span className="mt-1 block text-[13px] font-semibold leading-snug text-[var(--dim)]">
               {option.note}
@@ -2007,6 +2315,7 @@ function VisualSettingsPanel({
  */
 function RoomInteriorView({
   roomId,
+  leaving = false,
   zone,
   clock,
   phase,
@@ -2022,6 +2331,8 @@ function RoomInteriorView({
   onExit,
 }: {
   roomId: InteriorRoomId;
+  /** Playing its one short fade out; the scene is thrown away right after. */
+  leaving?: boolean;
   zone: RoomZone;
   clock: string;
   phase: string;
@@ -2109,7 +2420,7 @@ function RoomInteriorView({
       type="button"
       aria-label={labelText}
       onClick={run}
-      className={`flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-white/12 px-3 py-2.5 text-[12.5px] font-bold text-[var(--hud-text)] transition hover:bg-white/20 active:scale-95 ${wide ? "" : "min-w-11"}`}
+      className={`flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-white/12 px-3 py-2.5 text-[12.5px] font-bold text-[var(--hud-text)] hover:bg-white/20 active:scale-95 ${wide ? "" : "min-w-11"}`}
     >
       <Icon d={icon} size={16} />
       {wide && <span className="hidden sm:inline">{labelText}</span>}
@@ -2118,7 +2429,7 @@ function RoomInteriorView({
 
   return (
     <div
-      className="absolute inset-0 z-50 bg-[#11181f]"
+      className={`${leaving ? "interior-out pointer-events-none" : "interior-in"} absolute inset-0 z-50 bg-[#11181f]`}
       role="dialog"
       aria-modal={true}
       aria-label={`Di dalam ${zone.name}`}
@@ -2130,7 +2441,7 @@ function RoomInteriorView({
         aria-label={`Interior 3D ${zone.name}. Geser untuk memutar kamera 360 derajat, cubit atau scroll untuk zoom. Tombol Keluar atau Esc kembali ke kantor.`}
       />
 
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 px-3 pt-3 sm:px-4">
+      <header className="chrome-top-in pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 px-3 pt-3 sm:px-4">
         <div className="min-w-0 rounded-2xl bg-[#20282f]/94 px-3.5 py-2 text-[var(--hud-text)] shadow-lg">
           <p className="flex items-center gap-2 text-[16px] font-bold leading-tight">
             {zone.name}
@@ -2145,7 +2456,7 @@ function RoomInteriorView({
         <button
           type="button"
           onClick={onExit}
-          className="pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] shadow-lg transition hover:bg-[#8ce4f2] active:scale-95"
+          className="pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] shadow-lg hover:bg-[#8ce4f2] active:scale-95"
         >
           <Icon d={ICONS.kembali} size={16} />
           Keluar
@@ -2154,7 +2465,7 @@ function RoomInteriorView({
 
       {failed && (
         <div className="absolute inset-0 grid place-items-center px-6">
-          <div className="max-w-sm rounded-3xl bg-[#20282f] p-5 text-center text-[var(--hud-text)] shadow-2xl">
+          <div className="sheet-up ui-shadow-card max-w-sm rounded-3xl bg-[#20282f] p-5 text-center text-[var(--hud-text)]">
             <p className="text-base font-bold">Ruangan 3D-nya belum bisa dibuka di perangkat ini.</p>
             <p className="mt-2 text-sm text-[var(--hud-dim)]">
               Kantormu tetap aman dan jalan seperti biasa. Coba lagi dari HP atau browser lain ya.
@@ -2171,7 +2482,7 @@ function RoomInteriorView({
       )}
 
       {!failed && (
-        <div className="absolute inset-x-3 bottom-3 z-10 mx-auto max-w-2xl rounded-[26px] bg-[#20282f]/94 px-3 py-2.5 shadow-2xl">
+        <div className="chrome-bottom-in ui-shadow-card absolute inset-x-3 bottom-3 z-10 mx-auto max-w-2xl rounded-[26px] bg-[#20282f]/94 px-3 py-2.5">
           <p className="truncate px-1 text-[12.5px] leading-snug text-[var(--hud-dim)]" role="status">
             {people.length ? (
               <>
@@ -2210,6 +2521,7 @@ function RoomInteriorView({
  */
 function RoomInfoPanel({
   zone,
+  leaving = false,
   people,
   profile,
   runningIds,
@@ -2221,6 +2533,7 @@ function RoomInfoPanel({
   onEnter,
 }: {
   zone: RoomZone;
+  leaving?: boolean;
   people: Array<{ id: string; activity: string }>;
   profile: OfficeProfile;
   runningIds: Set<string>;
@@ -2243,7 +2556,7 @@ function RoomInfoPanel({
   return (
     <section
       aria-label={`Info ${zone.name}`}
-      className={`sheet-up absolute inset-x-3 bottom-3 z-30 overflow-y-auto rounded-3xl bg-[#20282f]/97 p-4 text-[var(--hud-text)] shadow-2xl md:inset-x-auto md:right-4 md:top-3 md:bottom-auto md:max-h-[calc(100%-24px)] md:w-[332px] max-h-[44dvh]`}
+      className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 overflow-y-auto rounded-3xl bg-[#20282f]/97 p-4 text-[var(--hud-text)] md:inset-x-auto md:right-4 md:top-3 md:bottom-auto md:max-h-[calc(100%-24px)] md:w-[332px] max-h-[44dvh]`}
     >
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
@@ -2253,7 +2566,7 @@ function RoomInfoPanel({
         <button
           type="button"
           onClick={onBack}
-          className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#62d7e8] px-3.5 py-2 text-[13px] font-bold text-[#14242c] shadow-lg transition hover:bg-[#8ce4f2] active:scale-95"
+          className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#62d7e8] px-3.5 py-2 text-[13px] font-bold text-[#14242c] shadow-lg hover:bg-[#8ce4f2] active:scale-95"
         >
           <Icon d={ICONS.kembali} size={15} />
           Kembali
@@ -2264,7 +2577,7 @@ function RoomInfoPanel({
         type="button"
         onClick={onEnter}
         aria-label={`Masuk ke ${zone.name}`}
-        className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-full bg-[#e8762e] px-4 py-3 text-[14.5px] font-bold text-[#241203] shadow-lg transition hover:bg-[#f08a3c] active:scale-95"
+        className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-full bg-[#e8762e] px-4 py-3 text-[14.5px] font-bold text-[#241203] shadow-lg hover:bg-[#f08a3c] active:scale-95"
       >
         <Icon d={ICONS.masuk} size={17} />
         Masuk ke dalam · kamera 360°
@@ -2358,7 +2671,7 @@ function RoomInfoPanel({
         <button
           type="button"
           onClick={onWalk}
-          className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/12 px-4 py-2.5 text-[13px] font-bold transition hover:bg-white/20 active:scale-95"
+          className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/12 px-4 py-2.5 text-[13px] font-bold hover:bg-white/20 active:scale-95"
         >
           <Icon d={ICONS.pin} size={15} />
           Jalan ke sini
@@ -2383,20 +2696,21 @@ function RoomInfoPanel({
  * it all close the same drawer.
  */
 function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const { panelLeaving } = useContext(MotionShellContext);
   return (
     <div className="fixed inset-0 z-40 sm:absolute" role="dialog" aria-label={title}>
-      <button type="button" aria-label="Tutup panel" onClick={onClose} className="absolute inset-0 cursor-default bg-black/45" />
-      <div className="panel-in absolute inset-y-0 right-0 flex w-[90%] flex-col border-l border-black/20 bg-[var(--bg)] shadow-2xl sm:w-[min(560px,94%)]">
+      <button type="button" aria-label="Tutup panel" onClick={onClose} className={`${panelLeaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/45`} />
+      <div className={`${panelLeaving ? "panel-out pointer-events-none" : "panel-in"} ui-shadow-panel absolute inset-y-0 right-0 flex w-[90%] flex-col border-l border-black/20 bg-[var(--bg)] sm:w-[min(560px,94%)]`}>
         <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5">
           <h2 className="min-w-0 truncate text-[17px] font-bold text-[var(--text)]">{title}</h2>
-          <button type="button" aria-label={`Tutup ${title.toLowerCase()}`} onClick={onClose} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--text)] px-4 py-2 text-[13.5px] font-bold text-[var(--bg)] shadow transition active:scale-95">
+          <button type="button" aria-label={`Tutup ${title.toLowerCase()}`} onClick={onClose} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--text)] px-4 py-2 text-[13.5px] font-bold text-[var(--bg)] shadow active:scale-95">
             <Icon d={ICONS.tutup} size={15} />
             Tutup
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 pb-safe-offset-5">{children}</div>
+        <div className="panel-content-in min-h-0 flex-1 overflow-y-auto px-5 py-4 pb-safe-offset-5">{children}</div>
         <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] p-3 pb-safe-offset-3 sm:hidden">
-          <button type="button" aria-label={`Tutup panel ${title.toLowerCase()}`} onClick={onClose} className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-[var(--text)] px-4 py-3 text-[15px] font-bold text-[var(--bg)] shadow transition active:scale-[0.98]">
+          <button type="button" aria-label={`Tutup panel ${title.toLowerCase()}`} onClick={onClose} className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-[var(--text)] px-4 py-3 text-[15px] font-bold text-[var(--bg)] shadow active:scale-[0.98]">
             <Icon d={ICONS.tutup} size={16} />
             Tutup panel
           </button>
@@ -2434,19 +2748,25 @@ function ApprovalCards({
     },
     onError: (e) => setError(errorMessage(e, "Jawaban izin gagal dikirim. Coba lagi ya.")),
   });
-  const card = approvals[0];
+  const { reduced } = useContext(MotionShellContext);
+  // Answered, the card leaves the way it arrived; the next card in the
+  // queue, if any, arrives as itself. It stays above everything either way.
+  const presence = usePresence(approvals[0] ?? null, reduced);
+  const card = presence.value;
   if (!card) return null;
   const critical = card.level === "kritis";
   return (
-    <div className="absolute inset-x-3 bottom-3 z-[80] mx-auto max-w-xl">
+    <div className="approval-layer absolute inset-x-3 bottom-3 z-[80] mx-auto max-w-xl">
       <section
+        key={card.id}
         role="alertdialog"
         aria-label={`Kartu izin: ${card.employeeName} mau ${card.title.toLowerCase()}`}
-        className={`sheet-up rounded-3xl border-2 bg-[#20282f]/98 p-4 text-[#e6f2f4] shadow-2xl ${
+        className={`${presence.leaving ? "sheet-down pointer-events-none" : "approval-in"} ui-shadow-card rounded-3xl border-2 bg-[#20282f]/98 p-4 text-[#e6f2f4] ${
           critical ? "border-[#e63b3b]" : "border-[#f2c14e]"
         }`}
       >
         <p className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wide">
+          <span className={`status-pulse h-2 w-2 shrink-0 rounded-full ${critical ? "bg-[#e63b3b]" : "bg-[#f2c14e]"}`} aria-hidden="true" />
           <span className={critical ? "text-[#ffb4b4]" : "text-[#f2c14e]"}>
             {critical ? "Tugas berbahaya — selalu minta izin" : "Minta izin alat"}
           </span>
@@ -2474,12 +2794,12 @@ function ApprovalCards({
           {card.employeeName} berhenti dan menunggu jawabanmu. Belum ada yang dijalankan.
         </p>
         {error && (
-          <p role="alert" className="mt-2 text-[13px] font-semibold text-[#ffb4b4]">{error}</p>
+          <p role="alert" className="motion-rise mt-2 text-[13px] font-semibold text-[#ffb4b4]">{error}</p>
         )}
         <div className="mt-3 flex gap-2">
           <button
             type="button"
-            disabled={answer.isPending}
+            disabled={answer.isPending || presence.leaving}
             onClick={() => answer.mutate({ id: card.id, approved: false })}
             className="flex-1 rounded-full bg-white/12 px-4 py-3 text-sm font-bold active:scale-95 disabled:opacity-55"
           >
@@ -2487,7 +2807,7 @@ function ApprovalCards({
           </button>
           <button
             type="button"
-            disabled={answer.isPending}
+            disabled={answer.isPending || presence.leaving}
             onClick={() => answer.mutate({ id: card.id, approved: true })}
             className={`flex-[1.4] rounded-full px-4 py-3 text-sm font-bold active:scale-95 disabled:opacity-55 ${
               critical ? "bg-[#e63b3b] text-white" : "bg-[#62d7e8] text-[#14242c]"
@@ -2694,7 +3014,7 @@ function TasksBoard({
         </div>
       ) : (
         <>
-          <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
+          <div className="motion-stagger mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
             {employees.map((n) => {
               const busy = tasks.some((t) => t.npcId === n.id && (t.status === "dikerjakan" || t.status === "antrean"));
               return (
@@ -2704,7 +3024,7 @@ function TasksBoard({
                   aria-label={`Pilih ${n.name}, ${n.role}${busy ? ", lagi kerja" : ""}`}
                   aria-pressed={npc.id === n.id}
                   onClick={() => { onSelect(n.id); setError(""); }}
-                  className={`relative rounded-2xl border-2 px-1 py-2 text-center transition active:scale-95 ${
+                  className={`relative rounded-2xl border-2 px-1 py-2 text-center active:scale-95 ${
                     npc.id === n.id
                       ? "border-[#62d7e8] bg-[var(--surface)] shadow"
                       : "border-transparent bg-[var(--chip)]"
@@ -2714,8 +3034,8 @@ function TasksBoard({
                   <span className="mt-1 block truncate text-[12.5px] font-bold text-[var(--text)]">{n.name}</span>
                   <span className="block truncate text-[10.5px] font-semibold leading-tight text-[var(--dim)]">{n.role}</span>
                   {busy && (
-                    <span className="absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-[#62d7e8] px-1.5 py-0.5 text-[9.5px] font-bold text-[#2b2119]">
-                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2b2119]" />
+                    <span className="motion-pop absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-[#62d7e8] px-1.5 py-0.5 text-[9.5px] font-bold text-[#2b2119]">
+                      <span className="h-1.5 w-1.5 status-pulse rounded-full bg-[#2b2119]" />
                       kerja
                     </span>
                   )}
@@ -2744,9 +3064,12 @@ function TasksBoard({
             <p className="mt-0.5 whitespace-pre-wrap text-[13px] leading-snug text-[var(--dim)]">{npc.jobdesk}</p>
 
             {busyTask ? (
-              <p className="mt-3 rounded-2xl bg-[#62d7e8]/25 px-3.5 py-2.5 text-[13.5px] font-semibold text-[var(--text)]">
-                ⏳ {npc.name} lagi ngerjain: “{busyTask.brief}” — tunggu selesai dulu, atau pilih karyawan lain.
-              </p>
+              <div className="motion-rise mt-3 rounded-2xl bg-[#62d7e8]/25 px-3.5 py-2.5">
+                <WorkingBar />
+                <p className="mt-2 text-[13.5px] font-semibold text-[var(--text)]">
+                  ⏳ {npc.name} lagi ngerjain: “{busyTask.brief}” — tunggu selesai dulu, atau pilih karyawan lain.
+                </p>
+              </div>
             ) : (
               <>
                 <label htmlFor="task-brief" className="mt-3.5 block text-[13px] font-bold text-[var(--text)]">
@@ -2797,7 +3120,7 @@ function TasksBoard({
           </p>
         </div>
       ) : (
-        <ul className="mt-2.5 grid gap-2.5">
+        <ul className="motion-stagger mt-2.5 grid gap-2.5">
           {orderedTasks.map((task) => {
             const owner = employees.find((n) => n.id === task.npcId);
             const delegator = task.delegatedBy ? employees.find((n) => n.id === task.delegatedBy) : undefined;
@@ -2809,7 +3132,7 @@ function TasksBoard({
               <li
                 key={task.id}
                 style={{ marginLeft: `${Math.min(task.depth, 2) * 18}px` }}
-                className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
+                className="motion-card ui-shadow-soft rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
               >
                 <div className="flex items-center gap-2.5">
                   {owner && <Avatar look={owner.look} bg={avatarBg(owner.id)} className="h-11 w-10 shrink-0 rounded-xl" />}
@@ -2840,7 +3163,8 @@ function TasksBoard({
                     )}
                   </div>
                   <span
-                    className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-bold ${
+                    key={task.status}
+                    className={`motion-pop flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-bold ${
                       task.status === "dikerjakan"
                         ? "bg-[#62d7e8] text-[#2b2119]"
                         : task.status === "antrean"
@@ -2850,7 +3174,7 @@ function TasksBoard({
                             : "bg-[#c2543a] text-white"
                     }`}
                   >
-                    {task.status === "dikerjakan" && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#2b2119]" />}
+                    {task.status === "dikerjakan" && <span className="h-1.5 w-1.5 status-pulse rounded-full bg-[#2b2119]" />}
                     {task.status === "dikerjakan" ? "Dikerjakan" : task.status === "antrean" ? "Antrean" : task.status === "selesai" ? "Selesai" : "Belum berhasil"}
                   </span>
                 </div>
@@ -2858,9 +3182,12 @@ function TasksBoard({
                 <p className="mt-2.5 text-[14.5px] font-bold leading-snug text-[var(--text)]">{task.brief}</p>
 
                 {task.status === "dikerjakan" && (
-                  <p className="mt-1.5 text-[13px] text-[var(--dim)]">
-                    {owner?.name ?? "Karyawan ini"} lagi fokus di mejanya. Halaman ini ngecek sendiri — hasilnya muncul begitu selesai.
-                  </p>
+                  <div className="motion-rise mt-2.5">
+                    <WorkingBar />
+                    <p className="mt-1.5 text-[13px] text-[var(--dim)]">
+                      {owner?.name ?? "Karyawan ini"} lagi fokus di mejanya. Halaman ini ngecek sendiri — hasilnya muncul begitu selesai.
+                    </p>
+                  </div>
                 )}
                 {task.status === "antrean" && (
                   <p className="mt-1.5 text-[13px] text-[var(--dim)]">
@@ -2875,7 +3202,7 @@ function TasksBoard({
 
 
                 {task.status === "selesai" && result && (
-                  <div className="mt-2.5 rounded-2xl bg-[var(--chip)] px-3.5 py-3">
+                  <div className="motion-rise mt-2.5 rounded-2xl bg-[var(--chip)] px-3.5 py-3">
                     <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-[var(--text)]">
                       {open || !long ? result : `${result.slice(0, 420)}…`}
                     </p>
@@ -2949,10 +3276,11 @@ function TasksBoard({
 
 /** The card at the bottom of the screen while a meeting is happening. */
 function MeetingCard({
-  employees, session, arrived, onNext, onSkip, onRetry, onDismiss, onSeeResult,
+  employees, session, leaving = false, arrived, onNext, onSkip, onRetry, onDismiss, onSeeResult,
 }: {
   employees: NpcDef[];
   session: MeetingSession;
+  leaving?: boolean;
   arrived: number;
   onNext: () => void;
   onSkip: () => void;
@@ -2964,23 +3292,23 @@ function MeetingCard({
   const speaker = turn ? employees.find((n) => n.id === turn.npcId) : undefined;
   const total = session.meeting?.discussion.length ?? 0;
   return (
-    <div className="sheet-up absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-3xl border-2 border-[#2b2119]/70 bg-[#f2f5f6] p-3.5 text-[#2b2119] shadow-2xl sm:p-4">
+    <div className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-3xl border-2 border-[#2b2119]/70 bg-[#f2f5f6] p-3.5 text-[#2b2119] sm:p-4`}>
       <p className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wide text-[#147d96]">
-        <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#c2543a]" />
+        <span className="h-2 w-2 shrink-0 status-pulse rounded-full bg-[#c2543a]" />
         Rapat tim · ruang rapat
       </p>
       <p className="mt-1 text-[15.5px] font-bold leading-snug">{session.topic}</p>
 
       {session.phase === "kumpul" && (
         <>
-          <p role="status" className="mt-2 text-[14px] leading-snug text-[#3d4a54]">
+          <p role="status" className="motion-rise mt-2 flex items-center gap-2 text-[14px] leading-snug text-[#3d4a54]">
             {arrived >= employees.length
               ? "Semua sudah kumpul. Tiap karyawan bicara dengan otaknya sendiri, satu-satu…"
               : `Tim lagi jalan ke ruang rapat… ${arrived} dari ${employees.length} sudah duduk.`}
           </p>
           <div className="mt-2.5 flex gap-1" aria-hidden="true">
             {employees.map((n, i) => (
-              <span key={n.id} className={`h-2 flex-1 rounded-full ${i < arrived ? "bg-[#1d8aa8]" : "bg-[#c8d4d9]"}`} />
+              <span key={`${n.id}-${i < arrived}`} className={`ui-motion h-2 flex-1 rounded-full ${i < arrived ? "motion-pop bg-[#1d8aa8]" : "bg-[#c8d4d9]"}`} />
             ))}
           </div>
           <button type="button" onClick={onDismiss} className="mt-3 rounded-full bg-[#d5dee2] px-4 py-2 text-[13px] font-bold text-[#3d4a54] active:scale-95">
@@ -2991,7 +3319,7 @@ function MeetingCard({
 
       {session.phase === "diskusi" && turn && speaker && (
         <>
-          <div className="mt-2.5 flex items-start gap-3">
+          <div key={session.turn} className="motion-rise mt-2.5 flex items-start gap-3">
             <Avatar look={speaker.look} bg={avatarBg(speaker.id)} className="h-16 w-14 shrink-0 rounded-2xl" />
             <div className="min-w-0 flex-1">
               <p className="text-[14.5px] font-bold leading-tight">
@@ -3004,7 +3332,7 @@ function MeetingCard({
           <div className="mt-3 flex items-center gap-2">
             <span className="text-[11.5px] font-bold text-[#6b7a83]">{session.turn + 1}/{total}</span>
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#c8d4d9]" aria-hidden="true">
-              <div className="h-full rounded-full bg-[#1d8aa8] transition-all" style={{ width: `${total ? ((session.turn + 1) / total) * 100 : 0}%` }} />
+              <div className="ui-motion h-full w-full origin-left rounded-full bg-[#1d8aa8]" style={{ transform: `scaleX(${total ? (session.turn + 1) / total : 0})` }} />
             </div>
             <button type="button" onClick={onSkip} className="shrink-0 rounded-full bg-[#d5dee2] px-3.5 py-2 text-[12.5px] font-bold text-[#3d4a54] active:scale-95">
               Lewati diskusi
@@ -3018,9 +3346,9 @@ function MeetingCard({
 
       {session.phase === "selesai" && session.meeting && (
         <>
-          <p role="status" className="mt-2 text-[14px] font-bold text-[#1f6b48]">Rapat selesai ✅ Notulennya tersimpan.</p>
+          <p role="status" className="motion-rise mt-2 text-[14px] font-bold text-[#1f6b48]">Rapat selesai ✅ Notulennya tersimpan.</p>
           {session.meeting.decisions.length > 0 && (
-            <ul className="mt-1.5 grid gap-1">
+            <ul className="motion-stagger mt-1.5 grid gap-1">
               {session.meeting.decisions.map((d) => (
                 <li key={d} className="flex gap-2 text-[13.5px] leading-snug">
                   <span aria-hidden="true" className="font-bold text-[#1d8aa8]">•</span>
@@ -3198,7 +3526,7 @@ function MeetingsBoard({
           </p>
         </div>
       ) : (
-        <ul className="mt-2.5 grid gap-2.5">
+        <ul className="motion-stagger mt-2.5 grid gap-2.5">
           {meetings.map((meeting) => {
             const open = openId === meeting.id;
             return (
@@ -3382,7 +3710,7 @@ function ColorDots<T extends string>({
           aria-label={`${labelPrefix} ${o.label}`}
           aria-pressed={value === o.id}
           onClick={() => onChange(o.id)}
-          className={`h-10 w-10 rounded-full border-2 transition active:scale-90 ${value === o.id ? "border-[#2b2119] ring-2 ring-[#62d7e8] ring-offset-2 ring-offset-[var(--bg)]" : "border-black/20"}`}
+          className={`h-10 w-10 rounded-full border-2 active:scale-90 ${value === o.id ? "border-[#2b2119] ring-2 ring-[#62d7e8] ring-offset-2 ring-offset-[var(--bg)]" : "border-black/20"}`}
           style={{ backgroundColor: o.hex }}
         />
       ))}
@@ -3547,7 +3875,7 @@ function ChoiceRow<T extends string>({ options, value, onChange }: { options: Ar
           type="button"
           aria-pressed={value === o.id}
           onClick={() => onChange(o.id)}
-          className={`rounded-full px-3.5 py-2 text-[13px] font-bold transition active:scale-95 ${value === o.id ? "bg-[#26313a] text-[#a5f0f8]" : "bg-[var(--chip)] text-[var(--text)]"}`}
+          className={`rounded-full px-3.5 py-2 text-[13px] font-bold active:scale-95 ${value === o.id ? "bg-[#26313a] text-[#a5f0f8]" : "bg-[var(--chip)] text-[var(--text)]"}`}
         >
           {o.label}
         </button>
@@ -3694,7 +4022,7 @@ function EmployeeEditor({
               aria-label={`Pilih ${character.label}`}
               aria-pressed={libraryId === character.id}
               onClick={() => setLibraryId(character.id)}
-              className={`rounded-2xl border-2 px-1 py-2 text-center transition active:scale-95 ${
+              className={`rounded-2xl border-2 px-1 py-2 text-center active:scale-95 ${
                 libraryId === character.id
                   ? "border-[#62d7e8] bg-[var(--surface)] shadow"
                   : "border-transparent bg-[var(--chip)]"
@@ -4197,7 +4525,7 @@ function HarnessSettingsPanel({
                     setNotice("");
                     setError("");
                   }}
-                  className={`relative rounded-2xl border-2 px-3 py-2.5 text-left transition active:scale-95 ${
+                  className={`relative rounded-2xl border-2 px-3 py-2.5 text-left active:scale-95 ${
                     selected === brain.id
                       ? "border-[#62d7e8] bg-[var(--surface)] shadow"
                       : "border-transparent bg-[var(--chip)]"
@@ -4402,7 +4730,7 @@ function HarnessSettingsPanel({
               aria-label={`Mode izin ${option.label}`}
               aria-pressed={form.permissionMode === option.id}
               onClick={() => setForm({ ...form, permissionMode: option.id })}
-              className={`rounded-2xl border-2 px-3.5 py-2.5 text-left transition active:scale-[0.99] ${
+              className={`rounded-2xl border-2 px-3.5 py-2.5 text-left active:scale-[0.99] ${
                 form.permissionMode === option.id
                   ? "border-[#62d7e8] bg-[var(--surface)] shadow"
                   : "border-transparent bg-[var(--chip)]"

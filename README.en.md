@@ -1,10 +1,22 @@
-# mexoffice v0.3.3 — a harness office
+# mexoffice v0.3.4 — a harness office
 
 mexoffice is a **harness office**: like Hermes Agent, OpenClaw, or OpenBot, except the harness is a living isometric office. Every employee is a real agent with their own brain, tools, memory, and workspace folder. The office coordinates who does what, the meetings, the permission cards, and the results.
 
 On first launch the office is **empty**: no employees, tasks, minutes, notes, or memory. You choose the main harness, pick the characters, name them, and write their job descriptions for your own work. The office interface is in Indonesian.
 
 Versi Bahasa Indonesia: [README.md](README.md)
+
+## v0.3.4 — the interface is alive
+
+This release is about one thing: an interface that feels alive, in the direction of the smooth animation of modern harnesses such as Antigravity, inside an office that was already alive. Direct chat and OpenBot-style groups are **not** in this release — they come next, now that the interface is ready for them. The office features are exactly the same as v0.3.3. The interface is in Indonesian, so labels below are the exact words you will see.
+
+- **One motion language across the whole interface.** The drawer slides in and out with its scrim fading under it, and its contents settle a breath later. Conversations, the meeting card, room cards, the phone Menu sheet, the setup guide, the chat composer, and the 360° interior all leave the way they arrived — no surface blinks in or out. Switching panels takes the same road: the old one slides out, the new one slides in.
+- **Menus, buttons, and tabs answer a touch.** The active navigation and tab pills grow into their new home, the bottom-bar indicator widens, task badges pop in, and every button presses with the same feel. Tab contents, task rows, team cards, and chat messages rise gently; long lists arrive in a short sequence, never dealt out card by card.
+- **Working employees look like they are working.** A running task carries a scanning bar (never an invented percentage), task status changes with a small movement, status dots pulse while somebody is busy, and whoever is typing gets three dots on the same rhythm in the chat card and in their speech bubble in the office. Bubbles grow from their tail, hold still while they are read, then fade. Notifications and permission cards arrive softly — a permission card still sits above everything, clean view included, and `Esc` still cannot dismiss it.
+- **Clean view fades.** The sidebar, top bar, and bottom bar step back the way they came in and the stage cards fade, and only then does the layout change once; bringing the interface back runs in reverse.
+- **Light is still the requirement.** Every interface animation moves `transform` and `opacity` only — no layout, colour, shadow, blur, or filter is animated — so the office canvas under a moving panel is never repainted. The v0.3.1 anti-flicker visuals are unchanged: 30/20/60 FPS caps, adaptive resolution, Otomatis/Ringan/Tajam, render pauses while the tab is hidden or a large panel is open, one loop per scene. A speech bubble only wakes the render for its short entrance and exit windows; its middle stays on the idle cadence.
+- **It can be switched off.** **Pengaturan → Visual → Animasi UI**: **Hidup** (alive) or **Dikurangi** (reduced), stored locally in this browser and applied at once. Reduced means no interface animation at all, not a faster one. If your computer or phone asks for reduced motion (`prefers-reduced-motion`), the system request always wins over the office setting.
+- **Visual polish**: tidier system typography, consistent soft shadows, visible keyboard focus, quiet panel scrollbars, cleaned-up light and dark colours, and panels that go dark with the building at office night (19.00–05.00 on the office clock; by day the system theme rules). The v0.3.2 navigation, the v0.3.3 closable panels and clean view, large phone touch targets, and the tappable strip beside a phone panel are all kept.
 
 ## v0.3.3 — panels close, and the office can be seen clean
 
@@ -68,7 +80,9 @@ Version by version, each one really working:
 - **v0.3 — capabilities**: skills and MCP tools per employee, delegation with queues and task trees, meeting follow-ups as real tasks.
 - **v0.3.1 — lighter visuals**: FPS caps and adaptive resolution, render pauses, and visual-quality settings.
 - **v0.3.2 — tidy navigation**: one main navigation like other harnesses — a sidebar on a wide screen, a bottom bar plus Menu on a phone — consistent drawer panels, and a clean office in the middle.
-- **v0.3.3 — panels close** (this release): every panel closes with a labelled Tutup button, a click outside, `Esc`, or the same menu again, plus a clean office view with no interface.
+- **v0.3.3 — panels close**: every panel closes with a labelled Tutup button, a click outside, `Esc`, or the same menu again, plus a clean office view with no interface.
+- **v0.3.4 — a living interface** (this release): one modern-harness motion language across the whole interface — panels sliding in and out, soft cards and indicators, gentle speech bubbles, a fading clean view — transform and opacity only, with a reduce-animation setting.
+- **Next — OpenBot-style chat**: direct chat with every employee and boss-made groups, room groups included, on top of the v0.3.4 living interface.
 - **v0.4 — alive on its own**: scheduled tasks, employees reachable over WhatsApp/Telegram, full cost and log records per employee.
 
 ## Running it
@@ -177,9 +191,9 @@ The limits are enforced by the server, not just asked of the model: depth at mos
 
 Both are plain text you can view, edit, or delete at any time. There is no hidden memory.
 
-## 7. Visual quality and a flickering screen
+## 7. Interface animation, visual quality, and a flickering screen
 
-Open **Pengaturan → Visual** (on a phone: **Menu → Pengaturan**):
+Open **Pengaturan → Visual** (on a phone: **Menu → Pengaturan**). At the top is **Animasi UI** — **Hidup** (alive, the default) or **Dikurangi** (no interface animation at all); your system reduced-motion request always wins. Below it, the office visual quality:
 
 - **Otomatis** (Automatic, the safe default) — the office and 360° interiors are capped at 30 FPS, a still office paints at 5 FPS, canvas DPR is at most 1.5, and the canvas is at most 3 million pixels. After repeated slow frames, resolution steps down and does not bounce back up during the session. Interiors request a low-power GPU and use no antialiasing.
 - **Ringan** (Light) — at most 20 FPS, a still office at 4 FPS, DPR at most 1, canvas at most 2.2 million pixels, and smaller baked static layers. This is the first choice for a weak or hot laptop, or one whose screen has flickered.
@@ -216,11 +230,11 @@ The worship room can be a mosque, church, Chinese temple, Hindu temple, vihara, 
 - `data/config.json` — harnesses, models, endpoints, local keys, and MCP servers including their tokens, env, and headers.
 - `data/workspace/` — employee workspaces, unless you change them.
 
-The visual-quality setting is stored separately in the browser's `localStorage`. The `data/` folder is in `.gitignore`. Keys are never sent back to the browser and never enter the repo. CLI logins stay with the CLIs; the OpenBot token is read when a task runs and is not stored. To back up, stop the server and copy the `data/` folder.
+The visual-quality and interface-animation settings are stored separately in the browser's `localStorage`. The `data/` folder is in `.gitignore`. Keys are never sent back to the browser and never enter the repo. CLI logins stay with the CLIs; the OpenBot token is read when a task runs and is not stored. To back up, stop the server and copy the `data/` folder.
 
 By default the server only listens on `127.0.0.1`. mexoffice has no login or multi-user support, and employees can run tools on your computer within your permissions — **do not expose this server directly to the internet**.
 
-Upgrading from v0.1: your active provider becomes the main harness and its key carries over; existing employees follow the main harness until you give them a brain of their own. Upgrading from v0.2: existing employees start with no skills or MCP tools, old tasks become roots of their own trees, and queued tasks continue from their queue. Upgrading from v0.3.0 does not change your data; visuals start on Otomatis until you choose another mode. Upgrading to v0.3.2 changes no data either — only the interface shell is tidied. Upgrading to v0.3.3 is the same: no data changes, only panels that now close and the clean office view.
+Upgrading from v0.1: your active provider becomes the main harness and its key carries over; existing employees follow the main harness until you give them a brain of their own. Upgrading from v0.2: existing employees start with no skills or MCP tools, old tasks become roots of their own trees, and queued tasks continue from their queue. Upgrading from v0.3.0 does not change your data; visuals start on Otomatis until you choose another mode. Upgrading to v0.3.2 changes no data either — only the interface shell is tidied. Upgrading to v0.3.3 is the same: no data changes, only panels that now close and the clean office view. Upgrading to v0.3.4 changes no data either; interface animation starts on Hidup until you choose Dikurangi, and your system reduced-motion request always wins.
 
 ## Verification
 
@@ -228,7 +242,7 @@ Upgrading from v0.1: your active provider becomes the main harness and its key c
 node scripts/verify.mjs
 ```
 
-Runs the server with temporary data plus mocks of every HTTP format, fake CLIs, a fake OpenBot, a local stdio MCP program, and a mock HTTP MCP endpoint, then checks the v0.2 regression and v0.3: stdio/HTTP MCP and its permission cards, an employee without a tool being refused, example and custom skills, mixed-brain delegation, queues, task trees, every delegation limit, meeting follow-ups, memory, and the absence of the tour recording. For v0.3.1, the same script imports the visual-quality module used by the bundle and proves the 30/20/60 FPS caps under 240 Hz input, DPR and total-pixel ceilings, adaptive resolution steps, hidden-tab/panel pauses, one loop per scene, interior destruction. For v0.3.2, the same checks prove one main navigation holding every menu (sidebar and bottom bar from the same definition), no floating feature buttons scattered over the office stage, one consistent drawer panel, the permission card on the top layer, and the light visual modes unchanged. For v0.3.3, the same script imports the interface-state module used by the bundle and proves every panel closes from the same menu, Kantor, and `Esc`, clean view closes every interface layer, the `H` shortcut never fights a text field, and the source/bundle prove the labelled Tutup button, the tappable outside, the phone thumb button, the one show-interface button, and the permission card still on top. Linux/macOS.
+Runs the server with temporary data plus mocks of every HTTP format, fake CLIs, a fake OpenBot, a local stdio MCP program, and a mock HTTP MCP endpoint, then checks the v0.2 regression and v0.3: stdio/HTTP MCP and its permission cards, an employee without a tool being refused, example and custom skills, mixed-brain delegation, queues, task trees, every delegation limit, meeting follow-ups, memory, and the absence of the tour recording. For v0.3.1, the same script imports the visual-quality module used by the bundle and proves the 30/20/60 FPS caps under 240 Hz input, DPR and total-pixel ceilings, adaptive resolution steps, hidden-tab/panel pauses, one loop per scene, interior destruction. For v0.3.2, the same checks prove one main navigation holding every menu (sidebar and bottom bar from the same definition), no floating feature buttons scattered over the office stage, one consistent drawer panel, the permission card on the top layer, and the light visual modes unchanged. For v0.3.3, the same script imports the interface-state module used by the bundle and proves every panel closes from the same menu, Kantor, and `Esc`, clean view closes every interface layer, the `H` shortcut never fights a text field, and the source/bundle prove the labelled Tutup button, the tappable outside, the phone thumb button, the one show-interface button, and the permission card still on top. For v0.3.4, the same script imports the motion module the bundle and canvas use and proves the animation setting, the system `prefers-reduced-motion` winning, durations collapsing to zero, and the bubble motion windows staying bounded — then reads the real CSS to prove every keyframe and transition touches transform and opacity only, panels, cards, clean view, and indicators share one motion language, and no new render loop exists. Linux/macOS.
 
 ## Rebuilding from source
 

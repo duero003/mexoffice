@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3.3 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.4 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -28,6 +28,13 @@
 // mengganggu kolom teks — plus pemeriksaan source/bundle untuk tombol
 // Tutup berlabel, area luar yang bisa diketuk, tombol jempol di HP,
 // satu tombol tampilkan UI, dan kartu izin yang tetap di atas.
+// v0.3.4 mengimpor modul gerak yang persis dipakai bundle dan canvas:
+// pengaturan animasi dan prefers-reduced-motion sistem, durasi yang
+// runtuh ke nol, gelembung bicara yang hanya bergerak di jendela
+// masuk/keluarnya — plus pemeriksaan CSS bahwa setiap keyframes dan
+// transisi hanya menyentuh transform dan opacity, dan bahwa panel,
+// kartu, mode bersih, dan indikator memakai bahasa gerak yang sama
+// tanpa loop render baru.
 // Akun, CLI, dan server MCP
 // pihak ketiga tetap harus dites dari kantor.
 
@@ -52,6 +59,16 @@ import {
   isCleanViewKey,
   panelAfterNav,
 } from "../src/uiState.mjs";
+import {
+  MOTION_DURATIONS,
+  MOTION_STORAGE_KEY,
+  bubbleMotion,
+  easeOutCubic,
+  motionDuration,
+  motionIsReduced,
+  normalizeMotionPreference,
+  typingDotOffsets,
+} from "../src/motion.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let passed = 0;
@@ -371,9 +388,9 @@ function brainDrafts() {
 }
 
 try {
-  console.log("mexoffice v0.3.3 — verifikasi dari data kosong");
+  console.log("mexoffice v0.3.4 — verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.3", health.version === "0.3.3");
+  check("server jalan, versi 0.3.4", health.version === "0.3.4");
 
   // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
   const automatic = visualProfile("otomatis");
@@ -458,6 +475,35 @@ try {
     !isCleanViewKey({ key: "h", target: { tagName: "SELECT" } }) &&
     !isCleanViewKey({ key: "h", ctrlKey: true, target: { tagName: "BODY" } }) &&
     !isCleanViewKey({ key: "g", target: { tagName: "BODY" } }));
+  // UI hidup v0.3.4: fungsi gerak yang sama persis dengan bundle dan canvas.
+  check("animasi bawaan Hidup, pilihan tak dikenal tidak mengarang mode",
+    normalizeMotionPreference(undefined) === "hidup" &&
+    normalizeMotionPreference("tidak-dikenal") === "hidup" &&
+    normalizeMotionPreference("dikurangi") === "dikurangi" &&
+    MOTION_STORAGE_KEY === "mexoffice.motion.v1");
+  check("prefers-reduced-motion sistem selalu menang atas pengaturan kantor",
+    motionIsReduced("hidup", true) && motionIsReduced("dikurangi", false) &&
+    !motionIsReduced("hidup", false));
+  check("gerak dikurangi berarti durasi nol, bukan animasi lebih cepat",
+    Object.keys(MOTION_DURATIONS).every((kind) => motionDuration(kind, true) === 0) &&
+    motionDuration("panel") > motionDuration("exit") &&
+    motionDuration("exit") >= 120 && motionDuration("panel") <= 340 &&
+    easeOutCubic(0) === 0 && easeOutCubic(1) === 1 && easeOutCubic(0.5) > 0.5);
+  const bubbleAt = (now, reduced = false) =>
+    bubbleMotion({ now, startedAt: 10, until: 16, reduced });
+  check("gelembung bicara muncul halus, diam saat dibaca, memudar saat pergi",
+    bubbleAt(10).alpha === 0 && bubbleAt(10).scale < 1 && bubbleAt(10).moving &&
+    bubbleAt(13).alpha === 1 && bubbleAt(13).scale === 1 && !bubbleAt(13).moving &&
+    bubbleAt(15.95).alpha < 1 && bubbleAt(15.95).moving);
+  check("jendela gerak gelembung terbatas, tengahnya tidak membangunkan render",
+    [10.3, 11, 13, 15.5, 15.8].every((now) => !bubbleAt(now).moving) &&
+    bubbleAt(10.1).moving && bubbleAt(15.9).moving);
+  check("gerak dikurangi: gelembung dan titik mengetik berdiri tenang",
+    bubbleAt(10, true).alpha === 1 && bubbleAt(10, true).scale === 1 &&
+    !bubbleAt(10, true).moving &&
+    typingDotOffsets(3.7, true).every((offset) => offset === 0) &&
+    typingDotOffsets(3.7).length === 3 &&
+    typingDotOffsets(3.7).every((offset) => offset <= 0 && offset >= -3));
   let state = await api("GET", "/api/office");
   check("kantor awal kosong", state.employees.length === 0 && state.tasks.length === 0 &&
     state.meetings.length === 0 && state.notes.length === 0 && !state.officeMemory);
@@ -789,7 +835,7 @@ try {
   check("satu navigasi utama berisi semua menu di bundle",
     ["Navigasi utama", "Kantor", "Tim", "Tugas", "Rapat", "Papan catatan",
       "Harness", "Skill & MCP", "Delegasi", "Pengaturan", "Karakter & kantor",
-      "Menu lain", "v0.3.3", "Pasang skill ke karyawan",
+      "Menu lain", "v0.3.4", "Pasang skill ke karyawan",
       "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)));
   check("menu didefinisikan sekali, sidebar dan bilah bawah memakainya",
     appSource.split('aria-label="Navigasi utama"').length - 1 === 2 &&
@@ -818,7 +864,7 @@ try {
     appSource.includes("Jam kantor ${clock}"));
   check("satu panel laci konsisten, nyaris layar penuh di HP",
     appSource.includes('className="fixed inset-0 z-40 sm:absolute"') &&
-    appSource.includes("panel-in absolute inset-y-0 right-0 flex w-[90%]") &&
+    appSource.includes("panel-in") && appSource.includes("absolute inset-y-0 right-0 flex w-[90%]") &&
     appSource.includes('section="skill"') && appSource.includes('section="mcp"') &&
     appSource.split("<Sheet ").length - 1 >= 8);
   check("kartu izin di atas semua panel dan sheet",
@@ -841,7 +887,8 @@ try {
     appSource.includes("pb-safe-offset-3 sm:hidden"));
   check("mode bersih menyembunyikan navigasi, bilah atas, bilah bawah, dan chat",
     appSource.split('uiHidden ? "hidden"').length - 1 === 3 &&
-    appSource.includes("{!uiHidden && !dialogue && !session && !focusedZone && !panel && !interiorRoom && !menuOpen") &&
+    appSource.includes("const stageFree = !uiHidden && !dialogue && !session && !focusedZone && !panel && !interiorRoom;") &&
+    appSource.includes("stageFree && !menuOpen") &&
     appSource.includes("enterCleanView") &&
     appSource.includes('aria-label="Lihat kantor bersih tanpa UI"'));
   check("mode bersih menyisakan satu tombol kecil, kartu izin tetap di atasnya",
@@ -875,17 +922,91 @@ try {
     officeSource.includes('document.addEventListener("visibilitychange"') &&
     officeSource.includes("setRenderPaused(paused: boolean)") &&
     roomSource.includes('document.addEventListener("visibilitychange"') &&
-    appSource.includes("setRenderPaused(Boolean(panel) || menuOpen)"));
+    appSource.includes("setRenderPaused(Boolean(panel) || Boolean(menuPresence.value))"));
   check("kantor diam memakai idle cadence dan lapisan statis yang di-bake",
     officeSource.includes("profile.idleFps") && officeSource.includes("bakePending") &&
     officeSource.includes("renderDirty") && officeSource.includes("scheduleResize()"));
   check("interior 360 hanya dibuat saat masuk dan GPU-nya dibuang saat keluar",
-    appSource.includes("{interiorRoom && (") && appSource.includes("engine?.destroy()") &&
+    appSource.includes("{shownInterior && (") && appSource.includes("engine?.destroy()") &&
     roomSource.includes("deleteTexture") && roomSource.includes("deleteBuffer") &&
     roomSource.includes("deleteProgram") && roomSource.includes("WEBGL_lose_context"));
   check("tidak ada blur atau shadowBlur berat tiap frame",
     ![appSource, officeSource, roomSource].some((source) =>
       source.includes("shadowBlur") || source.includes("backdrop-filter") || source.includes("blur-")));
+
+  // UI hidup v0.3.4: satu bahasa gerak, dibaca dari CSS dan source sungguhan.
+  const themeSource = await readFile(path.join(ROOT, "src", "theme.css"), "utf8");
+  const keyframes = [...themeSource.matchAll(/@keyframes ([a-z-]+) \{([\s\S]*?)\n\}/g)];
+  const keyframeProperties = keyframes.flatMap(([, , body]) =>
+    [...body.matchAll(/([a-z-]+)\s*:/g)].map((match) => match[1]));
+  check("setiap keyframes UI hanya menggerakkan transform dan opacity",
+    keyframes.length >= 20 &&
+    keyframeProperties.length > 0 &&
+    keyframeProperties.every((property) => ["transform", "opacity"].includes(property)),
+    [...new Set(keyframeProperties)].join(","));
+  const transitionValues = [...themeSource.matchAll(/transition:\s*([^;]+);/g)]
+    .map((match) => match[1].trim());
+  check("setiap transisi CSS hanya transform, opacity, atau tidak ada",
+    transitionValues.length >= 4 &&
+    transitionValues.every((value) =>
+      value.startsWith("none") ||
+      value.split(",").every((part) =>
+        ["transform", "translate", "scale", "opacity"].includes(part.trim().split(/\s+/)[0]))) &&
+    !/\btransition(-all|-colors|-shadow)?\b/.test(appSource) &&
+    !appSource.includes("animate-pulse"));
+  check("durasi CSS dan modul gerak tidak bisa berselisih",
+    Object.entries(MOTION_DURATIONS).every(([kind, ms]) =>
+      themeSource.includes(`--motion-${kind}: ${ms}ms;`)));
+  check("panel meluncur masuk dan keluar lewat satu jalan perubahan panel",
+    appSource.includes("panel-out pointer-events-none") &&
+    appSource.includes("scrim-out") && appSource.includes("panel-content-in") &&
+    appSource.includes("const setPanel = useCallback") &&
+    appSource.includes("setPanelLeaving(true)") &&
+    appSource.split("setPanelState(").length - 1 <= 3 &&
+    themeSource.includes("@keyframes panel-in") && themeSource.includes("@keyframes panel-out"));
+  check("permukaan panggung pergi seperti datangnya, bukan berkedip hilang",
+    ["dialoguePresence", "sessionPresence", "roomPresence", "toastPresence",
+      "menuPresence", "composerPresence", "interiorPresence", "emotesPresence"]
+      .every((name) => appSource.includes(`const ${name} = usePresence`)) &&
+    appSource.includes("sheet-down") && appSource.includes("toast-out") &&
+    appSource.includes("interior-out") && appSource.includes("motionDuration(\"exit\", reduced)"));
+  check("mode bersih memudar dulu, ukuran canvas berubah sekali sesudahnya",
+    appSource.includes("chrome-left-out") && appSource.includes("chrome-top-out") &&
+    appSource.includes("chrome-bottom-out") && appSource.includes("stage-ui-leaving") &&
+    appSource.includes("chrome-left-in") &&
+    themeSource.includes(".stage-ui-leaving > *:not(canvas):not(.approval-layer)") &&
+    appSource.includes('className="approval-layer absolute'));
+  check("kartu tugas, izin, notifikasi, dan indikator hidup satu bahasa",
+    appSource.includes("approval-in") && appSource.includes("motion-stagger") &&
+    appSource.includes("function TypingDots") && appSource.includes("function WorkingBar") &&
+    appSource.includes("status-pulse") && appSource.includes("motion-pill") &&
+    appSource.includes("motion-indicator") && appSource.includes("key={task.status}") &&
+    appSource.includes("scaleX(${total ? (session.turn + 1) / total : 0})"));
+  check("pengaturan mengurangi animasi ada, tersimpan lokal, sistem menang",
+    ["Animasi UI", "Dikurangi", "mexoffice.motion.v1",
+      "permintaan sistem itu selalu menang"].every((text) => bundle.includes(text)) &&
+    appSource.includes("localStorage.setItem(MOTION_STORAGE_KEY, next)") &&
+    appSource.includes('window.matchMedia("(prefers-reduced-motion: reduce)")') &&
+    appSource.includes("document.documentElement.dataset.motion") &&
+    themeSource.includes(':root[data-motion="dikurangi"]') &&
+    themeSource.includes("@media (prefers-reduced-motion: reduce)") &&
+    themeSource.split("animation: none !important;").length - 1 === 2);
+  check("animasi UI tidak menambah loop dan tidak menggambar ulang canvas",
+    officeSource.split("requestAnimationFrame").length - 1 === 1 &&
+    roomSource.split("requestAnimationFrame").length - 1 === 1 &&
+    !appSource.includes("requestAnimationFrame") &&
+    officeSource.includes("this.bubbleMoving(person)") &&
+    officeSource.includes("setReducedMotion(reduced: boolean)") &&
+    appSource.includes("setRenderPaused(Boolean(panel) || Boolean(menuPresence.value))") &&
+    !themeSource.includes("backdrop-filter") && !themeSource.includes("filter:"));
+  check("HP: panel nyaris layar penuh meluncur, target sentuh tetap besar",
+    appSource.includes("flex w-[90%]") && appSource.includes("min-h-[58px]") &&
+    appSource.includes("min-h-[52px] w-full") && appSource.includes("chrome-bottom-in") &&
+    themeSource.includes("min-height: 2rem;"));
+  check("panel mengikuti malam kantor, siang mengikuti tema sistem",
+    themeSource.includes(':root[data-office="malam"]') &&
+    appSource.includes('document.documentElement.dataset.office = hour >= 19 || hour < 5 ? "malam" : "terang"') &&
+    themeSource.includes("@media (prefers-color-scheme: dark)"));
 
   // Restart: data dan memori terbaca lagi.
   await stopOffice();
@@ -899,7 +1020,7 @@ try {
     !JSON.stringify(state).includes(MCP_SECRET));
   check("harness utama tetap", state.harness.mainHarness === "openai");
 
-  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, dan MCP HTTP mock; batas visual diuji dari modul bundle — jalur mexoffice-nya yang dibuktikan.`);
+  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, dan MCP HTTP mock; batas visual dan bahasa gerak diuji dari modul bundle — jalur mexoffice-nya yang dibuktikan.`);
 } finally {
   await stopOffice();
   mock.close();
