@@ -1,4 +1,4 @@
-// Verifikasi mexoffice v0.3.4 dari salinan bersih (Linux/macOS).
+// Verifikasi mexoffice v0.3.5 dari salinan bersih (Linux/macOS).
 //
 //   node scripts/verify.mjs
 //
@@ -34,7 +34,12 @@
 // masuk/keluarnya — plus pemeriksaan CSS bahwa setiap keyframes dan
 // transisi hanya menyentuh transform dan opacity, dan bahwa panel,
 // kartu, mode bersih, dan indikator memakai bahasa gerak yang sama
-// tanpa loop render baru.
+// tanpa loop render baru. v0.3.5 membuktikan bahasa desain barunya
+// dari source dan bundle sungguhan: sidebar putih membulat dengan pil
+// aktif hitam, kantor sebagai panggung membulat, panel kartu melayang,
+// kartu putih/hitam/berbingkai dengan statistik besar dan avatar
+// bertumpuk, bilah bawah HP membulat, dan UI putih-hitam-abu saja
+// sementara warna kantor isometriknya tidak berubah.
 // Akun, CLI, dan server MCP
 // pihak ketiga tetap harus dites dari kantor.
 
@@ -388,9 +393,9 @@ function brainDrafts() {
 }
 
 try {
-  console.log("mexoffice v0.3.4 — verifikasi dari data kosong");
+  console.log("mexoffice v0.3.5 — verifikasi dari data kosong");
   const health = await startOffice();
-  check("server jalan, versi 0.3.4", health.version === "0.3.4");
+  check("server jalan, versi 0.3.5", health.version === "0.3.5");
 
   // Kualitas visual v0.3.1: fungsi yang sama persis dengan bundle browser.
   const automatic = visualProfile("otomatis");
@@ -835,7 +840,7 @@ try {
   check("satu navigasi utama berisi semua menu di bundle",
     ["Navigasi utama", "Kantor", "Tim", "Tugas", "Rapat", "Papan catatan",
       "Harness", "Skill & MCP", "Delegasi", "Pengaturan", "Karakter & kantor",
-      "Menu lain", "v0.3.4", "Pasang skill ke karyawan",
+      "Menu lain", "v0.3.5", "Pasang skill ke karyawan",
       "Pilih alat MCP per karyawan", "Skill & alat"].every((text) => bundle.includes(text)));
   check("menu didefinisikan sekali, sidebar dan bilah bawah memakainya",
     appSource.split('aria-label="Navigasi utama"').length - 1 === 2 &&
@@ -844,12 +849,13 @@ try {
     appSource.includes("NAV_SECTIONS.map") &&
     appSource.includes("MOBILE_PRIMARY_ITEMS.map(bottomItem)") &&
     appSource.includes("MOBILE_MENU_ITEMS.map"));
-  check("sidebar ramping di layar lebar, bilah bawah ringkas di HP",
-    appSource.includes('hidden w-[88px] shrink-0 flex-col') &&
-    appSource.includes("md:flex lg:w-[218px]") &&
+  check("sidebar putih berlabel di layar lebar, bilah bawah membulat di HP",
+    appSource.includes('ui-sidebar hidden w-[196px] shrink-0 flex-col') &&
+    appSource.includes("md:flex lg:w-[248px]") &&
+    appSource.includes("rounded-[28px] bg-white") &&
     appSource.includes('const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "tim", "tugas", "rapat"]') &&
     appSource.includes('const MOBILE_MENU_ITEMS: NavId[] = ["papan", "harness", "kemampuan", "delegasi", "pengaturan"]') &&
-    appSource.includes("pb-safe md:hidden"));
+    appSource.includes("pb-safe-offset-2 md:hidden"));
   check("tidak ada tombol fitur melayang tersebar di panggung kantor",
     !appSource.includes("Fitur harness dan visual") &&
     !appSource.includes("Buka Skill karyawan") &&
@@ -857,14 +863,16 @@ try {
     !appSource.includes("top-[68px]") && !appSource.includes("top-[76px]") &&
     !appSource.includes("top-1/2 z-20 flex -translate-y-1/2") &&
     !appSource.includes('pointer-events-none absolute inset-x-0 top-0 z-20'));
-  check("bilah atas tipis: nama kantor, harness, visual, jam",
+  check("judul dashboard: nama kantor besar, harness, visual, jam",
     appSource.includes("{profile.officeName}") &&
     appSource.includes("Harness belum diatur") &&
     appSource.includes("Visual {VISUAL_LABEL[visualQuality]}") &&
     appSource.includes("Jam kantor ${clock}"));
-  check("satu panel laci konsisten, nyaris layar penuh di HP",
+  check("satu panel kartu melayang konsisten, nyaris layar penuh di HP",
     appSource.includes('className="fixed inset-0 z-40 sm:absolute"') &&
-    appSource.includes("panel-in") && appSource.includes("absolute inset-y-0 right-0 flex w-[90%]") &&
+    appSource.includes("panel-in") &&
+    appSource.includes("ui-panel absolute inset-2 flex flex-col overflow-hidden rounded-[30px]") &&
+    appSource.includes("sm:w-[min(560px,calc(100%-24px))] sm:rounded-[34px]") &&
     appSource.includes('section="skill"') && appSource.includes('section="mcp"') &&
     appSource.split("<Sheet ").length - 1 >= 8);
   check("kartu izin di atas semua panel dan sheet",
@@ -877,13 +885,13 @@ try {
     appSource.includes('const closePanel = () => setPanel(null);') &&
     !appSource.includes('onClose={() => setPanel("tim")}') &&
     appSource.includes('aria-label="Tutup panel" onClick={onClose}') &&
-    appSource.includes("min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--text)]") &&
+    appSource.includes("ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full") &&
     ["Tutup panel", "Lihat kantor bersih tanpa UI", "Tampilkan UI lagi", "Bersih"]
       .every((text) => bundle.includes(text)));
   check("panel HP menyisakan area luar dan punya tombol jempol di bawah",
-    appSource.includes("flex w-[90%]") &&
-    appSource.includes("sm:w-[min(560px,94%)]") &&
-    appSource.includes("min-h-[52px] w-full") &&
+    appSource.includes("ui-panel absolute inset-2") &&
+    appSource.includes("sm:w-[min(560px,calc(100%-24px))]") &&
+    appSource.includes("min-h-[54px] w-full") &&
     appSource.includes("pb-safe-offset-3 sm:hidden"));
   check("mode bersih menyembunyikan navigasi, bilah atas, bilah bawah, dan chat",
     appSource.split('uiHidden ? "hidden"').length - 1 === 3 &&
@@ -1000,13 +1008,67 @@ try {
     appSource.includes("setRenderPaused(Boolean(panel) || Boolean(menuPresence.value))") &&
     !themeSource.includes("backdrop-filter") && !themeSource.includes("filter:"));
   check("HP: panel nyaris layar penuh meluncur, target sentuh tetap besar",
-    appSource.includes("flex w-[90%]") && appSource.includes("min-h-[58px]") &&
-    appSource.includes("min-h-[52px] w-full") && appSource.includes("chrome-bottom-in") &&
+    appSource.includes("ui-panel absolute inset-2") && appSource.includes("min-h-[58px]") &&
+    appSource.includes("min-h-[54px] w-full") && appSource.includes("chrome-bottom-in") &&
     themeSource.includes("min-height: 2rem;"));
-  check("panel mengikuti malam kantor, siang mengikuti tema sistem",
+  check("dashboard tetap terang saat kantor malam, jam kantor tetap jalan",
     themeSource.includes(':root[data-office="malam"]') &&
+    themeSource.includes("--bg: #dedede;") &&
+    themeSource.includes("color-scheme: light;") &&
     appSource.includes('document.documentElement.dataset.office = hour >= 19 || hour < 5 ? "malam" : "terang"') &&
-    themeSource.includes("@media (prefers-color-scheme: dark)"));
+    !themeSource.includes("@media (prefers-color-scheme: dark)"));
+
+  // Bahasa desain v0.3.5: referensi sidebar dashboard, tanpa lime.
+  // Mex mengoreksi paletnya menjadi putih dan hitam saja dengan abu
+  // lembut; kantor Canvas/WebGL sendiri tidak ikut dimonokromkan.
+  const stylesBundle = await readFile(path.join(ROOT, "public", "styles.css"), "utf8");
+  const themeHexes = [...themeSource.matchAll(/#([0-9a-f]{6})\b/gi)].map((match) => match[1].toLowerCase());
+  check("token desain monokrom ada di source dan bundle CSS",
+    ["--bg: #e9e9e9;", "--ink: #111111;", "--gray-soft: #eeeeee;",
+      ".ui-sidebar", ".ui-stage", ".ui-panel", ".ui-card-outline",
+      ".ui-card-black", ".ui-stat-number", ".ui-pill-outline"]
+      .every((text) => themeSource.includes(text)) &&
+    ["--bg:#e9e9e9", "--ink:#111", ".ui-sidebar", ".ui-card-outline",
+      ".ui-card-black", ".ui-stat-number"].every((text) => stylesBundle.includes(text)));
+  check("seluruh warna tema UI putih, hitam, atau abu",
+    themeHexes.length > 0 &&
+    themeHexes.every((hex) => hex.slice(0, 2) === hex.slice(2, 4) && hex.slice(2, 4) === hex.slice(4, 6)) &&
+    !/lime|#d9f36f|#62d7e8|#4caf7d|#c2543a|#20282f|#26313a/i.test(themeSource) &&
+    !/lime|#d9f36f|#62d7e8|#4caf7d|#c2543a|#20282f|#26313a/i.test(appSource));
+  check("sidebar referensi: logo, menu berurutan, pil aktif hitam, status nyata",
+    appSource.includes(">mexoffice</span>") &&
+    appSource.includes('"kantor", "tim", "tugas", "rapat", "papan",') &&
+    appSource.includes('"harness", "kemampuan", "delegasi", "pengaturan"') &&
+    appSource.includes("motion-pill absolute inset-0 rounded-full bg-[var(--ink)]") &&
+    appSource.includes('aria-label="Status harness dan chat"') &&
+    appSource.includes("lagi mengetik") &&
+    appSource.includes("Chat siap di kantor") &&
+    appSource.includes("kantor harness · v0.3.5"));
+  check("kantor tetap panggung membulat dan mode bersih melepas bingkainya",
+    appSource.includes('uiHidden ? "" : "ui-stage rounded-[28px] md:rounded-[34px]"') &&
+    appSource.includes("design-shell flex h-dvh") &&
+    appSource.includes("{uiHidden && (") &&
+    officeSource.length > 100000);
+  check("kartu statistik, avatar bertumpuk, dan ringkasan harness nyata",
+    appSource.includes("function AvatarStack") &&
+    appSource.includes('aria-label="Ringkasan tim"') &&
+    appSource.includes("ui-card-outline p-5") &&
+    appSource.includes("Statistik tugas") &&
+    appSource.includes("Statistik delegasi") &&
+    appSource.includes("activeTaskCount") &&
+    appSource.includes('aria-label="Ringkasan harness"') &&
+    appSource.includes("BRAIN_OPTIONS.length") &&
+    ["Statistik tugas", "Ringkasan harness", "jalur otak"].every((text) => bundle.includes(text)));
+  check("HP: menu aktif pil hitam, sheet dan panel kartu membulat",
+    appSource.includes("motion-indicator absolute inset-0 rounded-[22px] bg-[var(--ink)]") &&
+    appSource.includes("rounded-[32px] bg-white p-4") &&
+    appSource.includes("rounded-[30px]") &&
+    appSource.includes("pb-safe-offset-2 md:hidden"));
+  check("izin berbahaya tegas tanpa warna: kartu hitam, bingkai dan pil putih",
+    appSource.includes('critical ? "border-4 border-white" : "border border-white/20"') &&
+    appSource.includes('critical ? "bg-white text-[var(--ink)]" : "bg-white/12 text-white"') &&
+    appSource.includes("Ya, izinkan aksi berbahaya ini") &&
+    appSource.includes("z-[80]"));
 
   // Restart: data dan memori terbaca lagi.
   await stopOffice();
@@ -1020,7 +1082,7 @@ try {
     !JSON.stringify(state).includes(MCP_SECRET));
   check("harness utama tetap", state.harness.mainHarness === "openai");
 
-  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, dan MCP HTTP mock; batas visual dan bahasa gerak diuji dari modul bundle — jalur mexoffice-nya yang dibuktikan.`);
+  console.log(`\n${passed} pemeriksaan lolos. MCP stdio lokal sungguhan; akun, CLI, dan MCP HTTP mock; batas visual, bahasa gerak, dan token desain monokrom diuji dari modul dan bundle — jalur mexoffice-nya yang dibuktikan.`);
 } finally {
   await stopOffice();
   mock.close();

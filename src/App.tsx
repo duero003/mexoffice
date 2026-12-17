@@ -162,7 +162,7 @@ const EMOTES: Array<{ symbol: string; label: string }> = [
 
 function Icon({ d, size = 17 }: { d: string; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={d} />
     </svg>
   );
@@ -200,7 +200,7 @@ const ICONS = {
 };
 
 /**
- * The one main navigation, the same entries everywhere: a slim sidebar on
+ * The one main navigation, the same entries everywhere: a white rounded sidebar on
  * a wide screen, a bottom bar plus a Menu sheet on a phone. Feature
  * buttons no longer float around the office; what belongs to a panel
  * stays inside that panel.
@@ -217,9 +217,13 @@ const NAV_ITEMS: Record<NavId, { label: string; aria: string; icon: string }> = 
   pengaturan: { label: "Pengaturan", aria: "Pengaturan", icon: ICONS.provider },
 };
 const NAV_SECTIONS: Array<{ label: string | null; items: NavId[] }> = [
-  { label: null, items: ["kantor"] },
-  { label: "Kerja", items: ["tim", "tugas", "rapat", "papan"] },
-  { label: "Harness", items: ["harness", "kemampuan", "delegasi"] },
+  {
+    label: null,
+    items: [
+      "kantor", "tim", "tugas", "rapat", "papan",
+      "harness", "kemampuan", "delegasi", "pengaturan",
+    ],
+  },
 ];
 /** Phone bottom bar: the daily four, the rest one tap away in Menu. */
 const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "tim", "tugas", "rapat"];
@@ -232,8 +236,8 @@ const VISUAL_LABEL: Record<VisualQuality, string> = {
 
 /**
  * The shell's motion, in one place (v0.3.4): whether motion is reduced
- * right now, and whether the open drawer is playing its exit. The
- * drawer and the permission cards read this instead of each inventing
+ * right now, and whether the open panel is playing its exit. The
+ * panel and the permission cards read this instead of each inventing
  * their own timing.
  */
 const MotionShellContext = createContext({ reduced: false, panelLeaving: false });
@@ -282,8 +286,8 @@ function TypingDots({ className = "" }: { className?: string }) {
 /** Somebody is working: a scanning bar, never a made-up percentage. */
 function WorkingBar() {
   return (
-    <span className="block h-1 overflow-hidden rounded-full bg-[#62d7e8]/25" aria-hidden="true">
-      <span className="lab-scan block h-full w-[30%] rounded-full bg-[#1d8aa8]" />
+    <span className="block h-1.5 overflow-hidden rounded-full bg-black/10" aria-hidden="true">
+      <span className="lab-scan block h-full w-[30%] rounded-full bg-[var(--ink)]" />
     </span>
   );
 }
@@ -301,21 +305,21 @@ function PanelTabs<T extends string>({
   label: string;
 }) {
   return (
-    <div className="mb-4 flex gap-1 rounded-full bg-[var(--chip)] p-1" role="group" aria-label={label}>
+    <div className="mb-4 flex gap-1 rounded-full bg-[var(--chip)] p-1.5" role="group" aria-label={label}>
       {options.map((option) => (
         <button
           key={option.id}
           type="button"
           aria-pressed={value === option.id}
           onClick={() => onChange(option.id)}
-          className={`relative min-h-10 flex-1 rounded-full px-3 py-2 text-[13.5px] font-bold active:scale-[0.98] ${
+          className={`relative min-h-11 flex-1 rounded-full px-3 py-2.5 text-[13.5px] font-extrabold active:scale-[0.98] ${
             value === option.id
-              ? "text-[var(--text)]"
+              ? "text-white"
               : "text-[var(--dim)] hover:text-[var(--text)]"
           }`}
         >
           {value === option.id && (
-            <span className="motion-pill ui-shadow-soft absolute inset-0 rounded-full bg-[var(--surface)]" aria-hidden="true" />
+            <span className="motion-pill absolute inset-0 rounded-full bg-[var(--ink)]" aria-hidden="true" />
           )}
           <span className="relative">{option.label}</span>
         </button>
@@ -324,11 +328,11 @@ function PanelTabs<T extends string>({
   );
 }
 
-const AVATAR_BGS = ["#c3e2ec", "#f6cdbd", "#ecd3e0", "#c4d8ea", "#cfe3c8", "#f2e2b8", "#d3dbe6", "#c9c3de"];
+const AVATAR_BGS = ["#eeeeee", "#e6e6e6", "#f2f2f2", "#e9e9e9"];
 function avatarBg(id: string): string {
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return AVATAR_BGS[hash % AVATAR_BGS.length] ?? "#c3e2ec";
+  return AVATAR_BGS[hash % AVATAR_BGS.length] ?? "#eeeeee";
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -394,6 +398,38 @@ function Avatar({ look, bg, className = "" }: { look: Appearance; bg: string; cl
   return <canvas ref={ref} width={168} height={196} className={className} aria-hidden="true" />;
 }
 
+/** The real hired characters, overlapped like a dashboard team card. */
+function AvatarStack({
+  people,
+  limit = 5,
+  className = "",
+}: {
+  people: NpcDef[];
+  limit?: number;
+  className?: string;
+}) {
+  if (people.length === 0) return null;
+  const shown = people.slice(0, limit);
+  const extra = people.length - shown.length;
+  return (
+    <div className={`flex -space-x-2 ${className}`} aria-hidden="true">
+      {shown.map((person) => (
+        <Avatar
+          key={person.id}
+          look={person.look}
+          bg={avatarBg(person.id)}
+          className="h-12 w-10 shrink-0 rounded-[16px] border-2 border-white"
+        />
+      ))}
+      {extra > 0 && (
+        <span className="grid h-12 min-w-10 shrink-0 place-items-center rounded-[16px] border-2 border-white bg-[var(--ink)] px-1 text-[12px] font-extrabold text-white">
+          +{extra}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** MCP tools an employee really has: direct ones plus their skills'. */
 function effectiveMcpTools(employee: Employee, skills: Skill[], servers: McpServer[]): McpTool[] {
   const wanted = new Set([
@@ -412,12 +448,12 @@ const TOOL_LEVEL_LABEL: Record<ToolLevel, string> = {
 function ToolLevelBadge({ level }: { level: ToolLevel }) {
   return (
     <span
-      className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+      className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-extrabold ${
         level === "kritis"
-          ? "bg-[#c2543a] text-white"
+          ? "bg-[var(--ink)] text-white"
           : level === "berisiko"
-            ? "bg-[#f2c14e] text-[#2b2119]"
-            : "bg-[#4caf7d] text-white"
+            ? "bg-white text-[var(--ink)] ring-1 ring-[var(--ink)]"
+            : "bg-[var(--chip)] text-[var(--ink)]"
       }`}
     >
       {TOOL_LEVEL_LABEL[level]}
@@ -1003,13 +1039,15 @@ export function App() {
 
   if (office.isPending) {
     return (
-      <OneScreen maxWidth="100%" className="bg-[#454f57]">
-        <OneScreen.Fill className="grid place-items-center px-6">
-          <div className="text-center">
-            <p className="office-breathe font-game text-4xl text-[#62d7e8]" aria-hidden="true">🏢</p>
-            <p className="mt-3 text-base font-bold text-[#e6f2f4]">Membuka kantor…</p>
-            <p className="mt-1 text-sm text-[#b9c9cf]">Menyiapkan ruangan, lampu, dan mesin kopi.</p>
-            <p className="mt-3 text-[#62d7e8]"><TypingDots /></p>
+      <OneScreen maxWidth="100%" className="design-shell">
+        <OneScreen.Fill className="grid place-items-center px-5">
+          <div className="ui-card w-full max-w-sm p-7 text-center">
+            <span className="office-breathe mx-auto grid h-14 w-14 place-items-center rounded-[20px] bg-[var(--ink)] text-white" aria-hidden="true">
+              <Icon d={ICONS.kantor} size={26} />
+            </span>
+            <p className="mt-4 text-[22px] font-extrabold tracking-[-0.035em] text-[var(--text)]">Membuka kantor…</p>
+            <p className="mt-1 text-sm text-[var(--dim)]">Menyiapkan ruangan, lampu, dan mesin kopi.</p>
+            <p className="mt-4 text-[var(--ink)]"><TypingDots /></p>
           </div>
       </OneScreen.Fill>
       </OneScreen>
@@ -1017,12 +1055,13 @@ export function App() {
   }
   if (office.error) {
     return (
-      <OneScreen maxWidth="100%" className="bg-[#454f57]">
-        <OneScreen.Fill className="grid place-items-center px-6">
-          <div className="sheet-up max-w-sm text-center">
-            <p className="text-base font-bold text-[#e6f2f4]">Kantornya belum bisa dibuka.</p>
-            <p className="mt-2 text-sm text-[#b9c9cf]">Server lokalnya belum menjawab. Pastikan perintah mexoffice masih jalan di terminal, lalu coba lagi.</p>
-            <button type="button" onClick={() => office.refetch()} className="mt-4 rounded-full bg-[#62d7e8] px-5 py-2.5 text-sm font-bold text-[#2b2119]">
+      <OneScreen maxWidth="100%" className="design-shell">
+        <OneScreen.Fill className="grid place-items-center px-5">
+          <div className="sheet-up ui-card w-full max-w-sm p-7 text-center">
+            <span className="ui-pill ui-pill-black">Server lokal</span>
+            <p className="mt-3 text-[22px] font-extrabold tracking-[-0.035em] text-[var(--text)]">Kantornya belum bisa dibuka.</p>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">Server lokalnya belum menjawab. Pastikan perintah mexoffice masih jalan di terminal, lalu coba lagi.</p>
+            <button type="button" onClick={() => office.refetch()} className="ui-button-black mt-5 min-h-11 rounded-full px-6 py-3 text-sm font-extrabold active:scale-95">
               Coba lagi
             </button>
           </div>
@@ -1082,12 +1121,13 @@ export function App() {
   const closePanel = () => setPanel(null);
   const navBadgePill = (id: NavId, className: string) =>
     navBadge(id) > 0 ? (
-      <span key={navBadge(id)} className={`motion-pop rounded-full bg-[#62d7e8] px-1.5 py-px text-[10.5px] font-bold text-[#14242c] ${className}`}>
+      <span key={navBadge(id)} className={`motion-pop grid h-6 min-w-6 place-items-center rounded-full bg-white px-1.5 text-[11px] font-extrabold text-[var(--ink)] ring-1 ring-black/20 ${className}`}>
         {navBadge(id)}
       </span>
     ) : navWarning(id) ? (
-      <span className={`motion-pop h-2 w-2 rounded-full bg-[#f2c14e] ${className}`} aria-hidden="true" />
+      <span className={`motion-pop h-2.5 w-2.5 rounded-full bg-white ring-2 ring-[var(--ink)] ${className}`} aria-hidden="true" />
     ) : null;
+  const pendingNpc = pendingId ? npcs.find((n) => n.id === pendingId) : undefined;
   const sidebarItem = (id: NavId) => {
     const item = NAV_ITEMS[id];
     const active = activeNav === id;
@@ -1098,22 +1138,24 @@ export function App() {
         aria-label={item.aria}
         aria-current={active ? "page" : undefined}
         onClick={() => goNav(id)}
-        className={`relative flex w-full flex-col items-center gap-1 rounded-2xl px-1 py-2.5 active:scale-[0.98] lg:flex-row lg:gap-3 lg:px-3.5 ${
+        className={`relative flex min-h-10 w-full items-center gap-3 rounded-full px-4 py-2.5 text-left active:scale-[0.98] [@media(min-height:840px)]:min-h-12 ${
+          id === "harness" ? "mt-3" : ""
+        } ${
           active
             ? "text-white"
-            : "text-[#a9bcc2] hover:bg-white/[0.06] hover:text-white"
+            : "text-[#2b2b2b] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)]"
         }`}
       >
         {active && (
-          <span className="motion-pill absolute inset-0 rounded-2xl bg-[#62d7e8]/14 ring-1 ring-[#62d7e8]/35" aria-hidden="true" />
+          <span className="motion-pill absolute inset-0 rounded-full bg-[var(--ink)]" aria-hidden="true" />
         )}
-        <span className={`relative ${active ? "text-[#62d7e8]" : ""}`}>
+        <span className="relative shrink-0">
           <Icon d={item.icon} size={19} />
         </span>
-        <span className="relative whitespace-nowrap text-[10px] font-bold leading-none lg:flex-1 lg:text-left lg:text-[14px] lg:leading-normal">
+        <span className="relative min-w-0 flex-1 truncate text-[14.5px] font-bold leading-none lg:text-[15px]">
           {item.label}
         </span>
-        {navBadgePill(id, "absolute right-1.5 top-1.5 lg:static")}
+        {navBadgePill(id, "relative shrink-0")}
       </button>
     );
   };
@@ -1127,13 +1169,13 @@ export function App() {
         aria-label={item.aria}
         aria-current={active ? "page" : undefined}
         onClick={() => goNav(id)}
-        className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 px-1 py-1.5 active:scale-95 ${
-          active ? "text-[#62d7e8]" : "text-[#a9bcc2]"
+        className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 rounded-[22px] px-1 py-2 active:scale-95 ${
+          active ? "text-white" : "text-[#555555]"
         }`}
       >
-        {active && <span className="motion-indicator absolute top-0 h-[3px] w-9 rounded-full bg-[#62d7e8]" aria-hidden="true" />}
-        <Icon d={item.icon} size={21} />
-        <span className="text-[10.5px] font-bold leading-none">{item.label}</span>
+        {active && <span className="motion-indicator absolute inset-0 rounded-[22px] bg-[var(--ink)]" aria-hidden="true" />}
+        <span className="relative"><Icon d={item.icon} size={21} /></span>
+        <span className="relative text-[10.5px] font-extrabold leading-none">{item.label}</span>
         {navBadgePill(id, "absolute left-[calc(50%+7px)] top-1.5")}
       </button>
     );
@@ -1147,48 +1189,91 @@ export function App() {
 
   return (
     <MotionShellContext.Provider value={{ reduced: reducedMotion, panelLeaving }}>
-    <div className="flex h-dvh w-full overflow-hidden bg-[#20282f]">
-      {/* Sidebar: a slim rail on a tablet, labelled on a wide screen */}
-      <aside className={uiHidden ? "hidden" : `hidden w-[88px] shrink-0 flex-col border-r border-white/[0.08] bg-[#1b2229] md:flex lg:w-[218px] ${uiLeaving ? "chrome-left-out" : uiEntering ? "chrome-left-in" : ""}`}>
-        <div className="flex h-14 shrink-0 items-center justify-center gap-2.5 border-b border-white/[0.08] px-3 lg:justify-start lg:px-4">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#62d7e8] text-[#14242c]">
-            <Icon d={ICONS.kantor} size={18} />
+    <div className={`design-shell flex h-dvh w-full overflow-hidden ${uiHidden ? "" : "gap-2 p-2 md:gap-3 md:p-3 lg:gap-4 lg:p-4"}`}>
+      {/* The white dashboard sidebar: mexoffice itself, one generous
+          menu with a full black active pill, then the real harness
+          and chat status and clean view at the bottom. */}
+      <aside className={uiHidden ? "hidden" : `ui-sidebar hidden w-[196px] shrink-0 flex-col overflow-hidden p-3 md:flex lg:w-[248px] lg:p-4 ${uiLeaving ? "chrome-left-out" : uiEntering ? "chrome-left-in" : ""}`}>
+        <div className="flex shrink-0 items-center gap-3 px-2 pb-4 pt-2 lg:px-3">
+          <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-[16px] bg-[var(--ink)] text-white">
+            <Icon d={ICONS.kantor} size={21} />
+            <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-[var(--gray-mid)]" aria-hidden="true" />
           </span>
-          <span className="hidden min-w-0 lg:block">
-            <span className="block text-[15px] font-bold leading-tight text-white">mexoffice</span>
-            <span className="block text-[10.5px] leading-tight text-[#7f939d]">kantor harness</span>
+          <span className="min-w-0">
+            <span className="block text-[20px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)]">mexoffice</span>
+            <span className="mt-1 block text-[11px] font-semibold leading-none text-[var(--dim)]">kantor harness · v0.3.5</span>
           </span>
         </div>
-        <nav aria-label="Navigasi utama" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-3 lg:px-3">
+        <nav aria-label="Navigasi utama" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-0.5 py-1">
           {NAV_SECTIONS.map((section, index) => (
             <div key={section.label ?? "kantor"} className={index ? "mt-4" : ""}>
               {section.label && (
-                <>
-                  <p className="hidden px-3.5 pb-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#6f838e] lg:block">
-                    {section.label}
-                  </p>
-                  <div className="mx-3 mb-2.5 border-t border-white/[0.08] lg:hidden" aria-hidden="true" />
-                </>
+                <p className="px-4 pb-2 text-[11px] font-extrabold text-[var(--dim)]">
+                  {section.label}
+                </p>
               )}
-              <div className="flex flex-col gap-0.5">{section.items.map(sidebarItem)}</div>
+              <div className="flex flex-col gap-1">{section.items.map(sidebarItem)}</div>
             </div>
           ))}
-          <div className="mt-auto pt-4">
-            {sidebarItem("pengaturan")}
-            <p className="hidden px-3.5 pt-2 text-[10.5px] font-semibold text-[#5f727d] lg:block">v0.3.4</p>
-          </div>
         </nav>
+        <section aria-label="Status harness dan chat" className="mt-3 shrink-0 rounded-[26px] bg-[var(--surface-soft)] p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="ui-card-label">Status kantor</p>
+            <span className={`ui-pill ${provider.configured ? "ui-pill-black" : "ui-pill-outline"}`}>
+              {provider.configured ? "Siap" : "Atur dulu"}
+            </span>
+          </div>
+          <p className="mt-3 flex min-w-0 items-center gap-2 text-[13.5px] font-extrabold text-[var(--ink)]">
+            <span
+              key={provider.configured ? "siap" : "belum"}
+              className={`motion-pop h-2.5 w-2.5 shrink-0 rounded-full ${provider.configured ? "bg-[var(--ink)]" : "bg-white ring-2 ring-[var(--gray-mid)]"}`}
+              aria-hidden="true"
+            />
+            <span className="truncate">{provider.configured ? provider.label : "Harness belum diatur"}</span>
+          </p>
+          <p className="mt-1 truncate text-[12px] font-semibold text-[var(--dim)]">
+            {provider.configured ? provider.model || "Harness utama kantor" : "Pilih otak utama dari menu Harness."}
+          </p>
+          <p className="mt-3 flex min-h-5 items-center gap-2 text-[12.5px] font-semibold leading-snug text-[#555555]" role="status">
+            {pendingNpc ? (
+              <>
+                <TypingDots className="shrink-0 text-[var(--ink)]" />
+                <span className="truncate">{pendingNpc.name} lagi mengetik</span>
+              </>
+            ) : runningTasks.length > 0 ? (
+              <>
+                <span className="status-pulse h-2 w-2 shrink-0 rounded-full bg-[var(--ink)]" aria-hidden="true" />
+                <span>{runningTasks.length} tugas lagi jalan</span>
+              </>
+            ) : npcs.length > 0 ? (
+              "Chat siap di kantor"
+            ) : (
+              "Belum ada karyawan"
+            )}
+          </p>
+          <button
+            type="button"
+            onClick={enterCleanView}
+            aria-label="Lihat kantor bersih tanpa UI"
+            title="Lihat kantor bersih tanpa UI (H)"
+            className="ui-button-black mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-[0.98]"
+          >
+            <Icon d={ICONS.mataTutup} size={16} />
+            Bersih
+          </button>
+        </section>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Thin top bar: which office, which harness, what time it is */}
-        <header className={uiHidden ? "hidden" : `flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.08] bg-[#20282f] px-3 text-[var(--hud-text)] sm:px-4 ${uiLeaving ? "chrome-top-out" : uiEntering ? "chrome-top-in" : ""}`}>
+      <div className={`flex min-w-0 flex-1 flex-col ${uiHidden ? "" : "gap-2 md:gap-3"}`}>
+        {/* Dashboard title and real status pills; the office below
+            stays the stage, not a card competing with the chrome. */}
+        <header className={uiHidden ? "hidden" : `flex min-h-[68px] shrink-0 items-center gap-3 px-1 py-1 sm:min-h-[76px] lg:px-2 ${uiLeaving ? "chrome-top-out" : uiEntering ? "chrome-top-in" : ""}`}>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-bold leading-tight">{profile.officeName}</p>
-            <p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] leading-tight text-[var(--hud-dim)]">
+            <p className="truncate text-[22px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] sm:text-[28px]">{profile.officeName}</p>
+            <p className="mt-1.5 flex items-center gap-1.5 text-[11.5px] font-semibold leading-tight text-[var(--dim)] sm:text-[12.5px]">
               <span
                 key={provider.configured ? "siap" : "belum"}
-                className={`motion-pop h-2 w-2 shrink-0 rounded-full ${provider.configured ? "bg-[#4caf7d]" : "bg-[#f2c14e]"}`}
+                className={`motion-pop h-2 w-2 shrink-0 rounded-full ${provider.configured ? "bg-[var(--ink)]" : "bg-white ring-2 ring-[var(--gray-mid)]"}`}
                 aria-hidden="true"
               />
               <span className="truncate">
@@ -1197,9 +1282,9 @@ export function App() {
               <span className="shrink-0">· Visual {VISUAL_LABEL[visualQuality]}</span>
             </p>
           </div>
-          <p className="hidden min-w-0 items-center gap-1.5 text-[12.5px] font-semibold text-[var(--hud-dim)] lg:flex">
-            <span className="shrink-0 text-[#62d7e8]"><Icon d={ICONS.pin} size={15} /></span>
-            <span className="truncate text-[var(--hud-text)]">{snap?.room ?? "Atrium"}</span>
+          <p className="ui-shadow-soft hidden min-w-0 items-center gap-2 rounded-full bg-white px-4 py-2.5 text-[12.5px] font-bold text-[var(--dim)] xl:flex">
+            <span className="shrink-0 text-[var(--ink)]"><Icon d={ICONS.pin} size={15} /></span>
+            <span className="max-w-[180px] truncate text-[var(--ink)]">{snap?.room ?? "Atrium"}</span>
             <span className="shrink-0">· {npcs.length + 1} orang di kantor</span>
           </p>
           <button
@@ -1207,28 +1292,27 @@ export function App() {
             onClick={enterCleanView}
             aria-label="Lihat kantor bersih tanpa UI"
             title="Lihat kantor bersih tanpa UI (H)"
-            className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-2 text-[12.5px] font-bold text-[var(--hud-text)] hover:bg-white/[0.16] active:scale-95"
+            className="ui-shadow-soft grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-95 md:hidden"
           >
-            <Icon d={ICONS.mataTutup} size={16} />
-            <span className="hidden sm:inline">Bersih</span>
+            <Icon d={ICONS.mataTutup} size={18} />
           </button>
           <button
             type="button"
             onClick={tapClock}
             aria-label={`Jam kantor ${clock}, ${dayPhaseLabel(shownHour).toLowerCase()}`}
-            className="shrink-0 rounded-xl px-2 py-1 text-right hover:bg-white/[0.06]"
+            className="ui-shadow-soft shrink-0 rounded-full bg-white px-4 py-2.5 text-right active:scale-[0.98]"
           >
-            <p className="font-game text-[15px] font-bold leading-tight">{clock}</p>
-            <p className="mt-0.5 text-[11px] leading-tight text-[var(--hud-dim)]">
+            <p className="font-game text-[15px] font-extrabold leading-tight text-[var(--ink)]">{clock}</p>
+            <p className="mt-0.5 text-[10.5px] font-semibold leading-tight text-[var(--dim)]">
               <span className="hidden sm:inline">{day} · </span>
               {dayPhaseLabel(shownHour)}
-              {forcedHour !== null && <span className="text-[#f2c14e]"> · debug</span>}
+              {forcedHour !== null && <span className="font-extrabold text-[var(--ink)]"> · debug</span>}
             </p>
           </button>
         </header>
 
         {/* The office stage: the canvas, and only what belongs to it */}
-        <main className={`relative min-h-0 flex-1 overflow-hidden bg-[#454f57] ${uiLeaving ? "stage-ui-leaving" : ""}`}>
+        <main className={`relative min-h-0 flex-1 overflow-hidden bg-[#333333] ${uiHidden ? "" : "ui-stage rounded-[28px] md:rounded-[34px]"} ${uiLeaving ? "stage-ui-leaving" : ""}`}>
         <canvas
           ref={canvasRef}
           className="absolute inset-0 block h-full w-full touch-none"
@@ -1240,12 +1324,12 @@ export function App() {
         {setupPresence.value && (
           <section
             aria-label="Panduan awal"
-            className={`${setupPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute left-3 top-3 z-20 w-[320px] max-w-[calc(100%-84px)] rounded-3xl bg-[#20282f]/97 p-4 text-[var(--hud-text)] ring-1 ring-white/10 sm:max-w-[320px]`}
+            className={`${setupPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-card-black ui-shadow-card absolute left-3 top-3 z-20 w-[340px] max-w-[calc(100%-84px)] p-5 sm:left-4 sm:top-4 sm:max-w-[340px]`}
           >
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-bold uppercase tracking-wide text-[#62d7e8]">Mulai di sini</p>
-                <h2 className="mt-0.5 text-[17px] font-bold leading-tight">
+                <span className="ui-pill ui-pill-white">Mulai di sini</span>
+                <h2 className="mt-3 text-[24px] font-extrabold leading-[1.02] tracking-[-0.04em]">
                   {employees.length === 0 ? "Kantormu masih kosong" : "Harness belum diatur"}
                 </h2>
               </div>
@@ -1253,15 +1337,15 @@ export function App() {
                 type="button"
                 aria-label="Sembunyikan panduan awal"
                 onClick={() => setSetupHidden(true)}
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10 active:scale-95"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-95"
               >
                 <Icon d={ICONS.tutup} size={15} />
               </button>
             </div>
-            <p className="mt-2 text-[13px] leading-snug text-[var(--hud-dim)]">
+            <p className="mt-2 text-[13.5px] font-semibold leading-snug text-[#c9c9c9]">
               Ruangan sudah siap. Kamu yang memilih karyawan, memberi nama, dan menulis jobdesk-nya sesuai pekerjaanmu.
             </p>
-            <ul className="mt-3 grid gap-1.5 text-[13px] font-semibold">
+            <ul className="mt-4 grid gap-2 rounded-[22px] bg-white/10 p-3.5 text-[13px] font-bold leading-snug">
               <li className="flex gap-2">
                 <span aria-hidden="true">{provider.configured ? "✓" : "1."}</span>
                 <span>{provider.configured ? `${provider.label} jadi harness utama` : "Pilih harness utama: API, CLI lokal, atau harness eksternal"}</span>
@@ -1275,7 +1359,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setPanel("harness")}
-                className="flex items-center gap-1.5 rounded-full bg-[#62d7e8] px-3.5 py-2.5 text-[13px] font-bold text-[#14242c] active:scale-95"
+                className="flex min-h-11 items-center gap-1.5 rounded-full bg-white px-4 py-2.5 text-[13px] font-extrabold text-[var(--ink)] active:scale-95"
               >
                 <Icon d={ICONS.provider} size={15} />
                 Atur harness
@@ -1283,7 +1367,7 @@ export function App() {
               <button
                 type="button"
                 onClick={openAddEmployee}
-                className="flex items-center gap-1.5 rounded-full bg-white/12 px-3.5 py-2.5 text-[13px] font-bold active:scale-95"
+                className="flex min-h-11 items-center gap-1.5 rounded-full bg-white/10 px-4 py-2.5 text-[13px] font-extrabold text-white ring-1 ring-white/25 active:scale-95"
               >
                 <Icon d={ICONS.tambah} size={15} />
                 Tambah karyawan
@@ -1293,7 +1377,7 @@ export function App() {
         )}
 
         {debugPresence.value && (
-          <div className={`${debugPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute left-3 top-3 z-40 w-[268px] max-w-[86vw] rounded-3xl bg-[#20282f]/96 p-4 text-[var(--hud-text)]`}>
+          <div className={`${debugPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-card-black ui-shadow-card absolute left-3 top-3 z-40 w-[280px] max-w-[86vw] p-5`}>
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-bold">Debug siang-malam</p>
               <button
@@ -1316,7 +1400,7 @@ export function App() {
               value={Math.round(shownHour * 2) / 2 % 24}
               onChange={(e) => setForcedHour(Number(e.target.value))}
               aria-label="Paksa jam kantor"
-              className="mt-3 w-full accent-[#62d7e8]"
+              className="mt-3 w-full accent-white"
             />
             <div className="mt-2 flex flex-wrap gap-1.5">
               {([["Pagi", 7.5], ["Siang", 12.5], ["Sore", 17.5], ["Malam", 21]] as const).map(([labelText, hour]) => (
@@ -1324,7 +1408,7 @@ export function App() {
                   key={labelText}
                   type="button"
                   onClick={() => setForcedHour(hour)}
-                  className={`rounded-full px-3 py-1.5 text-xs font-bold active:scale-95 ${forcedHour === hour ? "bg-[#62d7e8] text-[#14242c]" : "bg-white/10 hover:bg-white/20"}`}
+                  className={`min-h-10 rounded-full px-3.5 py-2 text-xs font-extrabold active:scale-95 ${forcedHour === hour ? "bg-white text-[var(--ink)]" : "bg-white/10 text-white hover:bg-white/20"}`}
                 >
                   {labelText}
                 </button>
@@ -1332,7 +1416,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setForcedHour(null)}
-                className={`rounded-full px-3 py-1.5 text-xs font-bold active:scale-95 ${forcedHour === null ? "bg-[#62d7e8] text-[#14242c]" : "bg-white/10 hover:bg-white/20"}`}
+                className={`min-h-10 rounded-full px-3.5 py-2 text-xs font-extrabold active:scale-95 ${forcedHour === null ? "bg-white text-[var(--ink)]" : "bg-white/10 text-white hover:bg-white/20"}`}
               >
                 Jam asli
               </button>
@@ -1341,7 +1425,7 @@ export function App() {
         )}
 
         {hintPresence.value && (
-          <p className={`${hintPresence.leaving ? "motion-fade-out" : "motion-fade-in"} pointer-events-none absolute left-3 top-3 z-10 max-w-[230px] rounded-2xl bg-[#20282f]/94 px-3.5 py-2.5 text-[12.5px] leading-snug text-[#e6f2f4] shadow-lg`}>
+          <p className={`${hintPresence.leaving ? "motion-fade-out" : "motion-fade-in"} ui-shadow-card pointer-events-none absolute left-3 top-3 z-10 max-w-[248px] rounded-[24px] bg-white px-4 py-3.5 text-[12.5px] font-semibold leading-snug text-[#3f3f3f] sm:left-4 sm:top-4`}>
             Seret layar buat geser kamera. Cubit atau tombol zoom buat zoom keluar sampai kantor penuh. Ketuk lantai buat jalan; ketuk ruangan yang sama 3 kali cepat buat zoom ke situ, lalu tombol Masuk buat lihat dalamnya 360°.
           </p>
         )}
@@ -1349,7 +1433,7 @@ export function App() {
         {zoomPresence.value && (
           <div
             aria-label="Zoom kantor"
-            className={`${zoomPresence.leaving ? "motion-pop-out pointer-events-none" : "motion-pop"} ui-shadow-card absolute right-3 top-3 z-20 flex flex-col gap-0.5 rounded-full bg-[#20282f]/92 p-1 text-[var(--hud-text)] ring-1 ring-white/10`}
+            className={`${zoomPresence.leaving ? "motion-pop-out pointer-events-none" : "motion-pop"} ui-shadow-card absolute right-3 top-3 z-20 flex flex-col gap-0.5 rounded-full bg-white p-1.5 text-[var(--ink)] sm:right-4 sm:top-4`}
           >
             <button
               type="button"
@@ -1357,7 +1441,7 @@ export function App() {
               title="Zoom masuk, maksimal tampilan dekat sekarang"
               disabled={zoomAtClose}
               onClick={() => { setHintSeen(true); gameRef.current?.zoomOfficeBy(1.54); }}
-              className="grid h-10 w-10 place-items-center rounded-full hover:bg-white/15 active:scale-90 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent"
+              className="grid h-11 w-11 place-items-center rounded-full hover:bg-[var(--surface-soft)] active:scale-90 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
             >
               <Icon d={ICONS.zoom} size={18} />
             </button>
@@ -1367,7 +1451,7 @@ export function App() {
               title="Lihat kantor penuh"
               disabled={zoomAtFull}
               onClick={() => { setHintSeen(true); gameRef.current?.showFullOffice(); }}
-              className="grid h-10 w-10 place-items-center rounded-full text-[#62d7e8] hover:bg-white/15 active:scale-90 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent"
+              className="grid h-11 w-11 place-items-center rounded-full bg-[var(--ink)] text-white active:scale-90 disabled:cursor-default disabled:opacity-30"
             >
               <Icon d={ICONS.kamera} size={18} />
             </button>
@@ -1377,7 +1461,7 @@ export function App() {
               title="Zoom keluar"
               disabled={zoomAtFull}
               onClick={() => { setHintSeen(true); gameRef.current?.zoomOfficeBy(0.65); }}
-              className="grid h-10 w-10 place-items-center rounded-full hover:bg-white/15 active:scale-90 disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent"
+              className="grid h-11 w-11 place-items-center rounded-full hover:bg-[var(--surface-soft)] active:scale-90 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
             >
               <Icon d={ICONS.zoomKeluar} size={18} />
             </button>
@@ -1389,7 +1473,7 @@ export function App() {
             type="button"
             aria-label="Ke karakterku"
             onClick={() => gameRef.current?.returnCameraToPlayer()}
-            className={`${cameraPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} absolute bottom-20 left-3 z-20 flex items-center gap-1.5 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-[#8ce4f2] active:scale-95`}
+            className={`${cameraPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-button-black ui-shadow-card absolute bottom-20 left-3 z-20 flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-extrabold active:scale-95 sm:left-4`}
           >
             <Icon d={ICONS.kamera} size={16} />
             Ke karakterku
@@ -1400,15 +1484,15 @@ export function App() {
           <button
             type="button"
             onClick={() => { setHintSeen(true); gameRef.current?.interact(); }}
-            className={`${nearbyPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} absolute bottom-24 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#62d7e8] px-5 py-3 text-[15px] font-bold text-[#2b2119] shadow-[0_6px_20px_rgba(0,0,0,0.45)] hover:bg-[#8ce4f2] active:scale-95`}
+            className={`${nearbyPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-button-black ui-shadow-card absolute bottom-24 left-1/2 z-20 min-h-12 -translate-x-1/2 whitespace-nowrap rounded-full px-5 py-3 text-[15px] font-extrabold active:scale-95`}
           >
             {nearbyPresence.value.label}
           </button>
         )}
 
         {toastPresence.value && (
-          <p key={toastPresence.value} role="status" className={`${toastPresence.leaving ? "toast-out" : "toast-in"} ui-shadow-card pointer-events-none absolute left-1/2 top-3 z-30 flex w-max max-w-[88%] -translate-x-1/2 items-center gap-2 rounded-2xl bg-[#f2f5f6] px-4 py-2.5 text-center text-sm font-semibold text-[#2b2119]`}>
-            <span className="h-2 w-2 shrink-0 rounded-full bg-[#1d8aa8]" aria-hidden="true" />
+          <p key={toastPresence.value} role="status" className={`${toastPresence.leaving ? "toast-out" : "toast-in"} ui-shadow-card pointer-events-none absolute left-1/2 top-3 z-30 flex w-max max-w-[88%] -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--ink)] px-4 py-3 text-center text-sm font-extrabold text-white sm:top-4`}>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-white" aria-hidden="true" />
             {toastPresence.value}
           </p>
         )}
@@ -1433,27 +1517,27 @@ export function App() {
         )}
 
         {shownDialogue && (
-          <div className={`${dialoguePresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-3xl border-2 border-[#2b2119]/70 bg-[#f2f5f6] p-3 text-[#2b2119] sm:p-4`}>
+          <div className={`${dialoguePresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-[32px] bg-white p-4 text-[var(--ink)] sm:bottom-4 sm:p-5`}>
             <div className="flex items-center gap-3">
-              <Avatar look={shownDialogue.npc.look} bg={avatarBg(shownDialogue.npc.id)} className="h-16 w-14 shrink-0 rounded-2xl" />
+              <Avatar look={shownDialogue.npc.look} bg={avatarBg(shownDialogue.npc.id)} className="h-16 w-14 shrink-0 rounded-[20px]" />
               <div className="min-w-0 flex-1">
-                <p className="text-[15px] font-bold leading-tight">
+                <p className="text-[17px] font-extrabold leading-tight tracking-[-0.025em]">
                   {shownDialogue.npc.name}
-                  <span className="ml-2 rounded-full bg-[#26313a] px-2 py-0.5 align-middle text-[11px] font-bold text-[#a5f0f8]">{shownDialogue.npc.role}</span>
+                  <span className="ui-pill ui-pill-black ml-2 align-middle">{shownDialogue.npc.role}</span>
                 </p>
-                <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12.5px] font-semibold text-[#61706a]">
-                  <span className={`h-2 w-2 shrink-0 rounded-full bg-[#4caf7d] ${pendingId === shownDialogue.npc.id ? "status-pulse" : ""}`} />
+                <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12.5px] font-semibold text-[var(--dim)]">
+                  <span className={`h-2 w-2 shrink-0 rounded-full bg-[var(--ink)] ${pendingId === shownDialogue.npc.id ? "status-pulse" : ""}`} />
                   <span key={pendingId === shownDialogue.npc.id ? "ngetik" : (snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)} className="motion-fade-in truncate">
                     {pendingId === shownDialogue.npc.id ? "lagi ngetik" : (snap?.activities[shownDialogue.npc.id] ?? shownDialogue.npc.homeActivity)}
                   </span>
-                  {pendingId === shownDialogue.npc.id && <TypingDots className="text-[#61706a]" />}
+                  {pendingId === shownDialogue.npc.id && <TypingDots className="text-[var(--dim)]" />}
                 </p>
               </div>
               <button
                 type="button"
                 aria-label={`Selesai ngobrol sama ${shownDialogue.npc.name}`}
                 onClick={() => setDialogue(null)}
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#d5dee2] text-[#3d4a54] active:scale-95"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--chip)] text-[var(--ink)] active:scale-95"
               >
                 <Icon d={ICONS.tutup} />
               </button>
@@ -1465,15 +1549,15 @@ export function App() {
                   key={i}
                   className={
                     turn.role === "user"
-                      ? "motion-rise ml-auto w-fit max-w-[86%] rounded-2xl rounded-br-md bg-[#26313a] px-3.5 py-2 text-[14.5px] leading-snug text-[#e6f2f4]"
-                      : "motion-rise w-fit max-w-[86%] rounded-2xl rounded-bl-md bg-[#dde6e9] px-3.5 py-2 text-[14.5px] leading-snug"
+                      ? "motion-rise ml-auto w-fit max-w-[86%] rounded-[22px] rounded-br-md bg-[var(--ink)] px-4 py-2.5 text-[14.5px] leading-snug text-white"
+                      : "motion-rise w-fit max-w-[86%] rounded-[22px] rounded-bl-md bg-[var(--surface-soft)] px-4 py-2.5 text-[14.5px] leading-snug"
                   }
                 >
                   {turn.text}
                 </p>
               ))}
               {pendingId === shownDialogue.npc.id && (
-                <p role="status" aria-label={`${shownDialogue.npc.name} lagi ngetik`} className="motion-rise w-fit rounded-2xl rounded-bl-md bg-[#dde6e9] px-3.5 py-3 text-[#6b7a83]">
+                <p role="status" aria-label={`${shownDialogue.npc.name} lagi ngetik`} className="motion-rise w-fit rounded-[22px] rounded-bl-md bg-[var(--surface-soft)] px-4 py-3 text-[var(--dim)]">
                   <TypingDots />
                 </p>
               )}
@@ -1486,7 +1570,7 @@ export function App() {
                     key={q}
                     type="button"
                     onClick={() => askEmployee(shownDialogue.npc, q)}
-                    className="rounded-full bg-[#d5dee2] px-3 py-1.5 text-[12.5px] font-bold text-[#3d4a54] active:scale-95"
+                    className="min-h-10 rounded-full bg-[var(--chip)] px-3.5 py-2 text-[12.5px] font-extrabold text-[var(--ink)] active:scale-95"
                   >
                     {q}
                   </button>
@@ -1501,7 +1585,7 @@ export function App() {
                 setDialogue(null);
                 setPanel("tugas");
               }}
-              className="mt-2.5 flex items-center gap-1.5 rounded-full bg-[#26313a] px-3.5 py-2 text-[13px] font-bold text-[#a5f0f8] active:scale-95"
+              className="ui-button-outline mt-3 flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-95"
             >
               <Icon d={ICONS.tugas} size={15} />
               {runningTasks.some((t) => t.npcId === shownDialogue.npc.id)
@@ -1509,7 +1593,7 @@ export function App() {
                 : `Kasih tugas ke ${shownDialogue.npc.name}`}
             </button>
 
-            {chatError && <p role="alert" className="motion-rise mt-2 text-[13px] font-semibold text-[#c2543a]">{chatError}</p>}
+            {chatError && <p role="alert" className="motion-rise mt-2 text-[13px] font-semibold text-[var(--ink)]">{chatError}</p>}
 
             <form
               className="mt-2.5 flex gap-2"
@@ -1526,12 +1610,12 @@ export function App() {
                 value={ask}
                 onChange={(event) => setAsk(event.target.value)}
                 placeholder={`Tanya ${shownDialogue.npc.name} apa aja…`}
-                className="min-w-0 flex-1 rounded-full bg-[#dde6e9] px-4 py-2.5 text-[15px] text-[#2b2119] outline-none placeholder:text-[#6b7a83] focus:ring-2 focus:ring-[#1d8aa8]"
+                className="min-h-12 min-w-0 flex-1 rounded-full bg-[var(--surface-soft)] px-4 py-3 text-[15px] text-[var(--ink)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--ink)]"
               />
               <button
                 type="submit"
                 disabled={Boolean(pendingId)}
-                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#2b2119] active:scale-95 disabled:opacity-50"
+                className="ui-button-black flex min-h-12 shrink-0 items-center gap-1.5 rounded-full px-4 py-3 text-sm font-extrabold active:scale-95 disabled:opacity-50"
               >
                 <Icon d={ICONS.kirim} size={15} />
                 Kirim
@@ -1542,7 +1626,7 @@ export function App() {
         {/* Say something — the nearest employee answers. The emotes
             live in this one composer, not down the side of the office. */}
         {composerPresence.value && (
-          <div className={`${composerPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-2 bottom-2 z-20 mx-auto flex max-w-2xl items-center gap-1 rounded-full bg-[#20282f]/96 p-1.5 ring-1 ring-white/10 sm:inset-x-3 sm:bottom-3`}>
+          <div className={`${composerPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-2 bottom-2 z-20 mx-auto flex max-w-2xl items-center gap-1 rounded-full bg-white p-1.5 text-[var(--ink)] sm:inset-x-4 sm:bottom-4`}>
             <div className="relative shrink-0">
               <button
                 type="button"
@@ -1550,13 +1634,13 @@ export function App() {
                 aria-expanded={emotesOpen}
                 onClick={() => setEmotesOpen((open) => !open)}
                 className={`grid h-11 w-11 place-items-center rounded-full active:scale-90 ${
-                  emotesOpen ? "bg-white/20 text-white" : "text-[#a9bcc2] hover:bg-white/10 hover:text-white"
+                  emotesOpen ? "bg-[var(--ink)] text-white" : "text-[#555555] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)]"
                 }`}
               >
                 <Icon d={ICONS.emote} size={21} />
               </button>
               {emotesPresence.value && (
-                <div className={`${emotesPresence.leaving ? "motion-pop-out pointer-events-none" : "motion-pop"} ui-shadow-card absolute bottom-[calc(100%+10px)] left-0 flex gap-0.5 rounded-full bg-[#20282f] p-1 ring-1 ring-white/10`}>
+                <div className={`${emotesPresence.leaving ? "motion-pop-out pointer-events-none" : "motion-pop"} ui-shadow-card absolute bottom-[calc(100%+10px)] left-0 flex gap-0.5 rounded-full bg-white p-1.5`}>
                   {EMOTES.map((e) => (
                     <button
                       key={e.symbol}
@@ -1566,7 +1650,7 @@ export function App() {
                         setEmotesOpen(false);
                         gameRef.current?.emote(e.symbol);
                       }}
-                      className="grid h-11 w-11 place-items-center rounded-full text-[19px] hover:bg-white/15 active:scale-90"
+                      className="grid h-11 w-11 place-items-center rounded-full text-[19px] hover:bg-[var(--surface-soft)] active:scale-90"
                     >
                       {e.symbol}
                     </button>
@@ -1588,10 +1672,10 @@ export function App() {
                 value={chat}
                 onChange={(event) => setChat(event.target.value)}
                 placeholder={pendingId ? "Lagi dijawab…" : "Bilang sesuatu, yang terdekat jawab…"}
-                className="min-w-0 flex-1 bg-transparent px-2 py-2.5 text-[15px] text-[var(--hud-text)] outline-none placeholder:text-[var(--hud-dim)]"
+                className="min-h-11 min-w-0 flex-1 bg-transparent px-2 py-2.5 text-[15px] font-semibold text-[var(--ink)] outline-none placeholder:font-semibold placeholder:text-[var(--dim)]"
               />
-              {pendingId && <TypingDots className="shrink-0 text-[#62d7e8]" />}
-              <button type="submit" aria-label="Kirim ucapan" className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] active:scale-95">
+              {pendingId && <TypingDots className="shrink-0 text-[var(--ink)]" />}
+              <button type="submit" aria-label="Kirim ucapan" className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-extrabold active:scale-95">
                 <Icon d={ICONS.kirim} size={15} />
                 <span className="hidden sm:inline">Bilang</span>
               </button>
@@ -1643,35 +1727,64 @@ export function App() {
 
       {panel === "tim" && (
         <Sheet title="Tim di kantor" onClose={closePanel}>
-          <div className="rounded-3xl bg-[#26313a] p-4 text-[#e6f2f4]">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="font-bold">{employees.length} dari {MAX_EMPLOYEES} karyawan</p>
-                <p className="mt-0.5 text-[13px] leading-snug text-[#a9bcc2]">
-                  {employees.length
-                    ? "Nama, jabatan, dan jobdesk mereka semuanya tulisanmu. Bisa diedit kapan saja."
-                    : "Belum ada karyawan. Pilih karakter dari pustaka atau upload sendiri, lalu tulis nama dan jobdesk-nya."}
-                </p>
+          <div className="grid gap-3 sm:grid-cols-[1.35fr_0.85fr]">
+            <section aria-label="Ringkasan tim" className="ui-card-outline p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="ui-card-label">Tim kantor</p>
+                  <p className="mt-3 flex items-end gap-2">
+                    <span className="ui-stat-number">{employees.length}</span>
+                    <span className="pb-1 text-[13px] font-extrabold text-[#6f6f6f]">/ {MAX_EMPLOYEES} karyawan</span>
+                  </p>
+                </div>
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--ink)] text-white" aria-hidden="true">
+                  <Icon d={ICONS.tim} size={19} />
+                </span>
               </div>
+              <AvatarStack people={npcs} limit={6} className="mt-4" />
+              <p className="mt-3 text-[13px] font-semibold leading-snug text-[#6f6f6f]">
+                {employees.length
+                  ? "Nama, jabatan, dan jobdesk mereka semuanya tulisanmu. Bisa diedit kapan saja."
+                  : "Belum ada karyawan. Pilih karakter dari pustaka atau upload sendiri, lalu tulis nama dan jobdesk-nya."}
+              </p>
               <button
                 type="button"
                 disabled={employees.length >= MAX_EMPLOYEES}
                 onClick={openAddEmployee}
-                className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] active:scale-95 disabled:opacity-45"
+                className="ui-button-black mt-4 flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-extrabold active:scale-95 disabled:opacity-45"
               >
                 <Icon d={ICONS.tambah} size={16} />
                 Tambah karyawan
               </button>
-            </div>
-            {employees.length >= MAX_EMPLOYEES && (
-              <p className="mt-2 text-[12.5px] font-semibold text-[#f2c14e]">
-                Kantor ini menampung maksimal 8 karyawan, sesuai kursi ruang rapat.
+              {employees.length >= MAX_EMPLOYEES && (
+                <p className="mt-3 rounded-[18px] bg-[var(--chip)] px-3.5 py-2.5 text-[12.5px] font-bold leading-snug">
+                  Kantor ini menampung maksimal 8 karyawan, sesuai kursi ruang rapat.
+                </p>
+              )}
+            </section>
+            <section aria-label="Status kerja tim" className="ui-card-black p-5">
+              <div className="flex items-start justify-between gap-3">
+                <p className="ui-card-label text-[#c9c9c9]">Lagi kerja</p>
+                <span className={`h-2.5 w-2.5 rounded-full bg-white ${runningTasks.length ? "status-pulse" : "opacity-40"}`} aria-hidden="true" />
+              </div>
+              <p className="ui-stat-number mt-3">{runningTasks.length}</p>
+              <p className="mt-2 text-[13px] font-semibold leading-snug text-[#bdbdbd]">
+                {runningTasks.length ? "Tugas dikerjakan atau mengantre sekarang." : "Belum ada tugas yang jalan."}
               </p>
-            )}
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                <span className="ui-pill ui-pill-white">{tasks.filter((t) => t.status === "selesai").length} selesai</span>
+                <span className="ui-pill bg-white/10 text-white">{meetings.length} rapat</span>
+              </div>
+            </section>
           </div>
 
-          <p className="mt-4 text-sm text-[var(--dim)]">Mau ke mana? Ketuk ruangan, karaktermu jalan sendiri ke sana.</p>
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
+          <section aria-label="Pindah ruangan" className="ui-card mt-3 p-5">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-[17px] font-extrabold text-[var(--text)]">Mau ke mana?</h3>
+              <span className="ui-pill ui-pill-soft">{ROOMS.length} tujuan</span>
+            </div>
+            <p className="mt-1 text-[13px] font-semibold text-[var(--dim)]">Ketuk ruangan, karaktermu jalan sendiri ke sana.</p>
+            <div className="mt-3 flex flex-wrap gap-1.5">
             {ROOMS.map((room) => (
               <button
                 key={room.id}
@@ -1680,18 +1793,21 @@ export function App() {
                   gameRef.current?.goTo(room.x, room.y);
                   setPanel(null);
                 }}
-                className="rounded-full bg-[var(--chip)] px-3.5 py-2 text-[13px] font-bold text-[var(--text)] active:scale-95"
+                className="min-h-10 rounded-full bg-[var(--chip)] px-3.5 py-2 text-[13px] font-extrabold text-[var(--text)] active:scale-95"
               >
                 {room.id === "ibadah" ? WORSHIP[profile.worship].name : room.name}
               </button>
             ))}
-          </div>
-
-          <p className="mt-4 flex items-center gap-1.5 text-sm text-[var(--dim)]">
-            <span className="text-[var(--accent)]"><Icon d={ICONS.zoom} size={15} /></span>
-            Atau zoom kameranya ke satu ruangan — ruangan lain meredup, kamu bisa lihat siapa yang lagi di dalam, lalu tombol Masuk membuka interior 360°-nya. Semua ruangan bisa.
-          </p>
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            </div>
+            <div className="mt-5 border-t border-[var(--border)] pt-4">
+              <h3 className="flex items-center gap-2 text-[15px] font-extrabold text-[var(--text)]">
+                <span className="grid h-8 w-8 place-items-center rounded-full bg-[var(--ink)] text-white"><Icon d={ICONS.zoom} size={15} /></span>
+                Zoom ke ruangan
+              </h3>
+              <p className="mt-2 text-[13px] font-semibold leading-snug text-[var(--dim)]">
+                Ruangan lain meredup, kamu bisa lihat siapa yang lagi di dalam, lalu tombol Masuk membuka interior 360°-nya. Semua ruangan bisa.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
             {ROOM_ZONES.map((rawZone) => {
               const zone = displayZone(rawZone, profile.worship);
               return (
@@ -1704,53 +1820,55 @@ export function App() {
                   setHintSeen(true);
                   gameRef.current?.focusRoom(zone.id);
                 }}
-                className="rounded-full bg-[#26313a] px-3.5 py-2 text-[13px] font-bold text-[#a5f0f8] active:scale-95"
+                className="ui-button-outline min-h-10 rounded-full px-3.5 py-2 text-[13px] font-extrabold active:scale-95"
               >
                 {zone.name}
               </button>
               );
             })}
-          </div>
+              </div>
+            </div>
+          </section>
 
-          <div className="mt-5 flex gap-3 rounded-3xl bg-[#26313a] p-3 text-[#e6f2f4]">
-            <Avatar look={profile} bg={avatarBg("player")} className="h-20 w-[68px] shrink-0 rounded-2xl" />
+          <div className="ui-card-black mt-3 flex gap-4 p-4">
+            <Avatar look={profile} bg={avatarBg("player")} className="h-24 w-20 shrink-0 rounded-[22px]" />
             <div className="min-w-0 flex-1 py-1">
-              <p className="font-bold">{profile.displayName} <span className="ml-1 rounded-full bg-[#62d7e8] px-2 py-0.5 text-[11px] font-bold text-[#2b2119]">kamu</span></p>
-              <p className="mt-0.5 text-[13px] text-[#a9bcc2]">{snap?.playerActivity ?? "Di kantor"}{profile.status ? ` · “${profile.status}”` : ""}</p>
-              <button type="button" onClick={() => { setSettingsTab("kantor"); setPanel("pengaturan"); }} className="mt-2 rounded-full bg-white/12 px-3.5 py-1.5 text-[13px] font-bold active:scale-95">
+              <p className="text-[17px] font-extrabold tracking-[-0.025em]">{profile.displayName} <span className="ui-pill ui-pill-white ml-1 align-middle">kamu</span></p>
+              <p className="mt-1 text-[13px] font-semibold text-[#bdbdbd]">{snap?.playerActivity ?? "Di kantor"}{profile.status ? ` · “${profile.status}”` : ""}</p>
+              <button type="button" onClick={() => { setSettingsTab("kantor"); setPanel("pengaturan"); }} className="mt-3 min-h-10 rounded-full bg-white px-4 py-2 text-[13px] font-extrabold text-[var(--ink)] active:scale-95">
                 Ganti tampilan
               </button>
             </div>
           </div>
 
           {employees.length === 0 ? (
-            <div className="mt-3 rounded-3xl bg-[var(--chip)] p-6 text-center">
-              <p className="text-3xl" aria-hidden="true">🪑</p>
-              <p className="mt-2 font-bold text-[var(--text)]">Mejanya masih kosong.</p>
+            <div className="ui-card mt-3 p-7 text-center">
+              <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[var(--ink)] text-white" aria-hidden="true"><Icon d={ICONS.tim} size={20} /></span>
+              <p className="mt-3 text-[18px] font-extrabold tracking-[-0.025em] text-[var(--text)]">Mejanya masih kosong.</p>
               <p className="mx-auto mt-1 max-w-sm text-sm text-[var(--dim)]">
                 Pustaka karakter tidak membawa nama atau jobdesk. Karakter baru menjadi karyawan setelah kamu menambahkannya.
               </p>
               <button
                 type="button"
                 onClick={openAddEmployee}
-                className="mt-3 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] active:scale-95"
+                className="ui-button-black mt-4 min-h-11 rounded-full px-5 py-2.5 text-sm font-extrabold active:scale-95"
               >
                 Tambah karyawan pertama
               </button>
             </div>
           ) : (
-          <ul className="motion-stagger mt-3 grid gap-2.5 sm:grid-cols-2">
+          <ul className="motion-stagger mt-3 grid gap-3">
             {npcs.map((npc, index) => {
               const employee = employees[index];
               if (!employee) return null;
               return (
-              <li key={npc.id} className="motion-card ui-shadow-soft flex gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3">
-                <Avatar look={npc.look} bg={avatarBg(npc.id)} className="h-24 w-20 shrink-0 rounded-2xl" />
+              <li key={npc.id} className="motion-card ui-card flex gap-4 p-4 sm:p-5">
+                <Avatar look={npc.look} bg={avatarBg(npc.id)} className="h-28 w-24 shrink-0 rounded-[24px]" />
                 <div className="min-w-0 flex-1">
-                  <p className="font-bold leading-tight text-[var(--text)]">{npc.name}</p>
-                  <p className="text-xs font-bold uppercase tracking-wide text-[var(--accent)]">{npc.role}</p>
+                  <p className="text-[18px] font-extrabold leading-tight tracking-[-0.025em] text-[var(--text)]">{npc.name}</p>
+                  <p className="mt-1.5"><span className="ui-pill ui-pill-black">{npc.role}</span></p>
                   <p className="mt-1 flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text)]">
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${runningTasks.some((t) => t.npcId === npc.id) ? "status-pulse bg-[#1d8aa8]" : "bg-[#4caf7d]"}`} />
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${runningTasks.some((t) => t.npcId === npc.id) ? "status-pulse bg-[var(--ink)]" : "bg-[var(--gray-mid)]"}`} />
                     <span key={snap?.activities[npc.id] ?? npc.homeActivity} className="motion-fade-in">
                       {snap?.activities[npc.id] ?? npc.homeActivity}
                     </span>
@@ -1765,18 +1883,18 @@ export function App() {
                     const ownTools = effectiveMcpTools(employee, skills, mcpServers);
                     return (
                       <div className="mt-2">
-                        <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
+                        <p className="ui-card-label text-[var(--dim)]">
                           Skill &amp; alat
                         </p>
                         {ownSkills.length || ownTools.length ? (
                           <div className="mt-1 flex flex-wrap gap-1">
                             {ownSkills.map((skill) => (
-                              <span key={skill.id} className="rounded-full bg-[#62d7e8]/30 px-2 py-0.5 text-[11px] font-bold text-[var(--text)]">
+                              <span key={skill.id} className="ui-pill ui-pill-outline">
                                 {skill.name}
                               </span>
                             ))}
                             {ownTools.map((tool) => (
-                              <span key={tool.key} className="font-game rounded-full bg-[var(--chip)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--text)]">
+                              <span key={tool.key} className="font-game ui-pill ui-pill-soft">
                                 {tool.serverName}: {tool.name}
                               </span>
                             ))}
@@ -1790,7 +1908,7 @@ export function App() {
                     );
                   })()}
                   {deletingEmployeeId === npc.id ? (
-                    <div className="mt-2 rounded-2xl bg-[#c2543a]/12 p-2.5">
+                    <div className="mt-3 rounded-[22px] bg-[var(--surface-soft)] p-3.5 ring-1 ring-[var(--ink)]">
                       <p className="text-[12.5px] font-semibold leading-snug text-[var(--text)]">
                         Hapus {npc.name} dari kantor? Tugas dan notulen lamanya tetap ada.
                       </p>
@@ -1799,14 +1917,14 @@ export function App() {
                           type="button"
                           disabled={deleteEmployee.isPending}
                           onClick={() => deleteEmployee.mutate(npc.id)}
-                          className="rounded-full bg-[#c2543a] px-3.5 py-1.5 text-[12.5px] font-bold text-white active:scale-95 disabled:opacity-55"
+                          className="min-h-10 rounded-full bg-[var(--ink)] px-4 py-2 text-[12.5px] font-extrabold text-white active:scale-95 disabled:opacity-55"
                         >
                           Ya, hapus
                         </button>
                         <button
                           type="button"
                           onClick={() => setDeletingEmployeeId(null)}
-                          className="rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                          className="min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
                         >
                           Batal
                         </button>
@@ -1821,7 +1939,7 @@ export function App() {
                           gameRef.current?.goToNpc(npc.id);
                           setPanel(null);
                         }}
-                        className="rounded-full bg-[#62d7e8] px-3.5 py-1.5 text-[13px] font-bold text-[#2b2119] active:scale-95"
+                        className="ui-button-black min-h-10 rounded-full px-4 py-2 text-[13px] font-extrabold active:scale-95"
                       >
                         Samperin &amp; ngobrol
                       </button>
@@ -1832,7 +1950,7 @@ export function App() {
                           setTaskFor(npc.id);
                           setPanel("tugas");
                         }}
-                        className="rounded-full bg-[#26313a] px-3.5 py-1.5 text-[13px] font-bold text-[#a5f0f8] active:scale-95"
+                        className="ui-button-outline min-h-10 rounded-full px-4 py-2 text-[13px] font-extrabold active:scale-95"
                       >
                         Kasih tugas
                       </button>
@@ -1840,7 +1958,7 @@ export function App() {
                         type="button"
                         aria-label={`Skill dan alat ${npc.name}`}
                         onClick={() => openEmployeeSkills(employee)}
-                        className="flex items-center gap-1.5 rounded-full bg-[#62d7e8]/30 px-3.5 py-1.5 text-[13px] font-bold text-[var(--text)] active:scale-95"
+                        className="flex min-h-10 items-center gap-1.5 rounded-full bg-[var(--chip)] px-4 py-2 text-[13px] font-extrabold text-[var(--text)] active:scale-95"
                       >
                         <Icon d={ICONS.skill} size={14} />
                         Skill &amp; alat
@@ -1853,7 +1971,7 @@ export function App() {
                           setEmployeeEditorFocus(null);
                           setPanel("karyawan");
                         }}
-                        className="rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[13px] font-bold text-[var(--text)] active:scale-95"
+                        className="min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[13px] font-bold text-[var(--text)] active:scale-95"
                       >
                         Edit
                       </button>
@@ -1861,7 +1979,7 @@ export function App() {
                         type="button"
                         aria-label={`Hapus ${npc.name}`}
                         onClick={() => setDeletingEmployeeId(npc.id)}
-                        className="rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[13px] font-bold text-[#c2543a] active:scale-95"
+                        className="min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[13px] font-bold text-[var(--ink)] active:scale-95"
                       >
                         Hapus
                       </button>
@@ -2068,19 +2186,19 @@ export function App() {
               type="button"
               aria-label="Tutup menu"
               onClick={() => setMenuOpen(false)}
-              className={`${menuPresence.leaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/45`}
+              className={`${menuPresence.leaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/25`}
             />
             <section
               aria-label="Menu lain"
-              className={`${menuPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 rounded-3xl bg-[#20282f] p-3 text-[var(--hud-text)] ring-1 ring-white/10`}
+              className={`${menuPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 rounded-[32px] bg-white p-4 text-[var(--ink)]`}
             >
               <div className="flex items-center justify-between px-1.5 pb-2">
-                <h2 className="text-[15px] font-bold">Menu</h2>
+                <h2 className="text-[20px] font-extrabold tracking-[-0.035em]">Menu</h2>
                 <button
                   type="button"
                   aria-label="Tutup menu lain"
                   onClick={() => setMenuOpen(false)}
-                  className="grid h-10 w-10 place-items-center rounded-full bg-white/10 active:scale-95"
+                  className="grid h-11 w-11 place-items-center rounded-full bg-[var(--chip)] active:scale-95"
                 >
                   <Icon d={ICONS.tutup} size={15} />
                 </button>
@@ -2096,18 +2214,18 @@ export function App() {
                       aria-label={item.aria}
                       aria-current={active ? "page" : undefined}
                       onClick={() => goNav(id)}
-                      className={`flex min-h-[58px] items-center gap-3 rounded-2xl px-3.5 py-3 text-left active:scale-[0.98] ${
+                      className={`flex min-h-[62px] items-center gap-3 rounded-[24px] px-3.5 py-3 text-left active:scale-[0.98] ${
                         id === "pengaturan" ? "col-span-2" : ""
                       } ${
                         active
-                          ? "bg-[#62d7e8]/14 text-white ring-1 ring-[#62d7e8]/35"
-                          : "bg-white/[0.06] text-[#d5e2e7]"
+                          ? "bg-[var(--ink)] text-white"
+                          : "bg-[var(--surface-soft)] text-[var(--ink)]"
                       }`}
                     >
-                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/10 text-[#62d7e8]">
+                      <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${active ? "bg-white text-[var(--ink)]" : "bg-white text-[var(--ink)]"}`}>
                         <Icon d={item.icon} size={18} />
                       </span>
-                      <span className="min-w-0 flex-1 text-[14px] font-bold leading-tight">{item.label}</span>
+                      <span className="min-w-0 flex-1 text-[14px] font-extrabold leading-tight">{item.label}</span>
                       {navBadgePill(id, "shrink-0")}
                     </button>
                   );
@@ -2116,7 +2234,7 @@ export function App() {
               <button
                 type="button"
                 onClick={enterCleanView}
-                className="mt-2 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-[#62d7e8] px-3.5 py-3 text-[14px] font-bold text-[#14242c] active:scale-[0.98]"
+                className="ui-button-black mt-3 flex min-h-[54px] w-full items-center justify-center gap-2 rounded-full px-3.5 py-3 text-[14px] font-extrabold active:scale-[0.98]"
               >
                 <Icon d={ICONS.mataTutup} size={18} />
                 Lihat kantor bersih tanpa UI
@@ -2133,7 +2251,7 @@ export function App() {
             onClick={() => setUiHidden(false)}
             aria-label="Tampilkan UI lagi"
             title="Tampilkan UI lagi (H atau Esc)"
-            className="motion-pop absolute bottom-safe-offset-3 right-3 z-30 grid h-11 w-11 place-items-center rounded-full bg-[#20282f]/72 text-[#e6f2f4] shadow-lg ring-1 ring-white/20 hover:bg-[#20282f]/95 active:scale-90"
+            className="motion-pop ui-shadow-card absolute bottom-safe-offset-3 right-3 z-30 grid h-11 w-11 place-items-center rounded-full bg-white text-[var(--ink)] active:scale-90"
           >
             <Icon d={ICONS.mata} size={19} />
           </button>
@@ -2146,7 +2264,7 @@ export function App() {
         {/* Phone bottom bar: the daily four plus Menu */}
         <nav
           aria-label="Navigasi utama"
-          className={uiHidden ? "hidden" : `flex shrink-0 items-stretch border-t border-white/[0.08] bg-[#1b2229] px-1 pb-safe md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
+          className={uiHidden ? "hidden" : `ui-shadow-card flex shrink-0 items-stretch gap-1 rounded-[28px] bg-white p-1.5 pb-safe-offset-2 md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
         >
           {MOBILE_PRIMARY_ITEMS.map(bottomItem)}
           <button
@@ -2158,17 +2276,17 @@ export function App() {
               setEmotesOpen(false);
               setMenuOpen((open) => !open);
             }}
-            className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 px-1 py-1.5 active:scale-95 ${
-              menuOpen || MOBILE_MENU_ITEMS.includes(activeNav) ? "text-[#62d7e8]" : "text-[#a9bcc2]"
+            className={`relative flex min-h-[58px] flex-1 flex-col items-center justify-center gap-1 rounded-[22px] px-1 py-2 active:scale-95 ${
+              menuOpen || MOBILE_MENU_ITEMS.includes(activeNav) ? "text-white" : "text-[#555555]"
             }`}
           >
             {(menuOpen || MOBILE_MENU_ITEMS.includes(activeNav)) && (
-              <span className="motion-indicator absolute top-0 h-[3px] w-9 rounded-full bg-[#62d7e8]" aria-hidden="true" />
+              <span className="motion-indicator absolute inset-0 rounded-[22px] bg-[var(--ink)]" aria-hidden="true" />
             )}
-            <Icon d={ICONS.menu} size={21} />
-            <span className="text-[10.5px] font-bold leading-none">Menu</span>
+            <span className="relative"><Icon d={ICONS.menu} size={21} /></span>
+            <span className="relative text-[10.5px] font-extrabold leading-none">Menu</span>
             {menuNeedsAttention && (
-              <span className="absolute left-[calc(50%+9px)] top-1.5 h-2 w-2 rounded-full bg-[#f2c14e]" aria-hidden="true" />
+              <span className="absolute left-[calc(50%+9px)] top-1.5 h-2.5 w-2.5 rounded-full bg-white ring-2 ring-[var(--ink)]" aria-hidden="true" />
             )}
           </button>
         </nav>
@@ -2225,7 +2343,7 @@ function VisualSettingsPanel({
   ];
   return (
     <div>
-      <h3 className="text-[15px] font-bold text-[var(--text)]">Animasi UI</h3>
+      <h3 className="text-[17px] font-extrabold text-[var(--text)]">Animasi UI</h3>
       <p className="mt-1 text-sm leading-snug text-[var(--dim)]">
         Tersimpan lokal di browser ini, dan berlaku seketika di seluruh kantor.
         {systemReduced
@@ -2240,16 +2358,16 @@ function VisualSettingsPanel({
             aria-label={`Animasi UI ${option.label}`}
             aria-pressed={motion === option.id}
             onClick={() => onMotionChange(option.id)}
-            className={`rounded-3xl border-2 px-4 py-3.5 text-left active:scale-[0.99] ${
+            className={`rounded-[26px] border-2 px-5 py-4 text-left active:scale-[0.99] ${
               motion === option.id
-                ? "ui-shadow-soft border-[#62d7e8] bg-[var(--surface)]"
+                ? "ui-shadow-soft border-[var(--ink)] bg-white"
                 : "border-transparent bg-[var(--chip)]"
             }`}
           >
             <span className="flex items-center gap-2 text-[15px] font-bold text-[var(--text)]">
               {option.label}
               {motion === option.id && (
-                <span className="motion-pop ml-auto text-[12px] text-[var(--accent)]">dipakai</span>
+                <span className="ui-pill ui-pill-black motion-pop ml-auto">dipakai</span>
               )}
             </span>
             <span className="mt-1 block text-[13px] font-semibold leading-snug text-[var(--dim)]">
@@ -2259,7 +2377,7 @@ function VisualSettingsPanel({
         ))}
       </div>
 
-      <h3 className="mt-6 text-[15px] font-bold text-[var(--text)]">Kualitas visual kantor</h3>
+      <h3 className="mt-7 text-[17px] font-extrabold text-[var(--text)]">Kualitas visual kantor</h3>
       <p className="mt-1 text-sm leading-snug text-[var(--dim)]">
         Pilihan ini tersimpan lokal di browser ini. Di semua mode, loop kantor berhenti saat tab
         tidak terlihat atau panel besar terbuka, dan interior 360° hanya dibuat saat kamu masuk
@@ -2273,20 +2391,20 @@ function VisualSettingsPanel({
             aria-label={`Kualitas visual ${option.label}`}
             aria-pressed={value === option.id}
             onClick={() => onChange(option.id)}
-            className={`rounded-3xl border-2 px-4 py-3.5 text-left active:scale-[0.99] ${
+            className={`rounded-[26px] border-2 px-5 py-4 text-left active:scale-[0.99] ${
               value === option.id
-                ? "border-[#62d7e8] bg-[var(--surface)] shadow"
+                ? "border-[var(--ink)] bg-white ui-shadow-soft"
                 : "border-transparent bg-[var(--chip)]"
             }`}
           >
             <span className="flex items-center gap-2 text-[15px] font-bold text-[var(--text)]">
               {option.label}
               {option.id === "otomatis" && (
-                <span className="rounded-full bg-[#4caf7d] px-2 py-0.5 text-[10.5px] font-bold text-white">
+                <span className="ui-pill ui-pill-black">
                   bawaan aman
                 </span>
               )}
-              {value === option.id && <span className="motion-pop ml-auto text-[12px] text-[var(--accent)]">dipakai</span>}
+              {value === option.id && <span className="ui-pill ui-pill-black motion-pop ml-auto">dipakai</span>}
             </span>
             <span className="mt-1 block text-[13px] font-semibold leading-snug text-[var(--dim)]">
               {option.note}
@@ -2294,8 +2412,8 @@ function VisualSettingsPanel({
           </button>
         ))}
       </div>
-      <section aria-label="Kalau layar berkedip" className="mt-4 rounded-3xl bg-[#f2c14e]/18 p-4">
-        <h3 className="text-[15px] font-bold text-[var(--text)]">Kalau seluruh layar berkedip</h3>
+      <section aria-label="Kalau layar berkedip" className="ui-card-outline mt-4 p-5">
+        <h3 className="text-[17px] font-extrabold text-[var(--text)]">Kalau seluruh layar berkedip</h3>
         <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
           Pilih <strong className="text-[var(--text)]">Ringan</strong>, tutup tab mexoffice, lalu
           restart browser atau laptopnya. Perbarui driver GPU dan browser juga. Kalau layar tetap
@@ -2420,7 +2538,7 @@ function RoomInteriorView({
       type="button"
       aria-label={labelText}
       onClick={run}
-      className={`flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-white/12 px-3 py-2.5 text-[12.5px] font-bold text-[var(--hud-text)] hover:bg-white/20 active:scale-95 ${wide ? "" : "min-w-11"}`}
+      className={`flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[var(--chip)] px-3.5 py-2.5 text-[12.5px] font-extrabold text-[var(--ink)] hover:bg-[#e2e2e2] active:scale-95 ${wide ? "" : "min-w-11"}`}
     >
       <Icon d={icon} size={16} />
       {wide && <span className="hidden sm:inline">{labelText}</span>}
@@ -2429,7 +2547,7 @@ function RoomInteriorView({
 
   return (
     <div
-      className={`${leaving ? "interior-out pointer-events-none" : "interior-in"} absolute inset-0 z-50 bg-[#11181f]`}
+      className={`${leaving ? "interior-out pointer-events-none" : "interior-in"} absolute inset-0 z-50 bg-[var(--ink)]`}
       role="dialog"
       aria-modal={true}
       aria-label={`Di dalam ${zone.name}`}
@@ -2442,12 +2560,12 @@ function RoomInteriorView({
       />
 
       <header className="chrome-top-in pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 px-3 pt-3 sm:px-4">
-        <div className="min-w-0 rounded-2xl bg-[#20282f]/94 px-3.5 py-2 text-[var(--hud-text)] shadow-lg">
-          <p className="flex items-center gap-2 text-[16px] font-bold leading-tight">
+        <div className="ui-shadow-card min-w-0 rounded-[24px] bg-white px-4 py-3 text-[var(--ink)]">
+          <p className="flex items-center gap-2 text-[18px] font-extrabold leading-tight tracking-[-0.03em]">
             {zone.name}
-            <span className="rounded-full bg-[#e8762e] px-2 py-0.5 text-[10.5px] font-bold text-[#241203]">360°</span>
+            <span className="ui-pill ui-pill-black">360°</span>
           </p>
-          <p className="text-xs leading-tight text-[var(--hud-dim)]">
+          <p className="mt-0.5 text-xs font-semibold leading-tight text-[var(--dim)]">
             <span className="font-game">{clock}</span> · {phase} ·{" "}
             {people.length ? `${people.length} orang di dalam` : "lagi kosong"}
           </p>
@@ -2456,7 +2574,7 @@ function RoomInteriorView({
         <button
           type="button"
           onClick={onExit}
-          className="pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] shadow-lg hover:bg-[#8ce4f2] active:scale-95"
+          className="ui-button-black ui-shadow-card pointer-events-auto flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-extrabold active:scale-95"
         >
           <Icon d={ICONS.kembali} size={16} />
           Keluar
@@ -2465,15 +2583,15 @@ function RoomInteriorView({
 
       {failed && (
         <div className="absolute inset-0 grid place-items-center px-6">
-          <div className="sheet-up ui-shadow-card max-w-sm rounded-3xl bg-[#20282f] p-5 text-center text-[var(--hud-text)]">
-            <p className="text-base font-bold">Ruangan 3D-nya belum bisa dibuka di perangkat ini.</p>
-            <p className="mt-2 text-sm text-[var(--hud-dim)]">
+          <div className="sheet-up ui-card ui-shadow-card max-w-sm p-7 text-center">
+            <p className="text-[20px] font-extrabold leading-tight tracking-[-0.03em]">Ruangan 3D-nya belum bisa dibuka di perangkat ini.</p>
+            <p className="mt-2 text-sm font-semibold leading-relaxed text-[var(--dim)]">
               Kantormu tetap aman dan jalan seperti biasa. Coba lagi dari HP atau browser lain ya.
             </p>
             <button
               type="button"
               onClick={onExit}
-              className="mt-4 rounded-full bg-[#62d7e8] px-5 py-2.5 text-sm font-bold text-[#14242c] active:scale-95"
+              className="ui-button-black mt-5 min-h-11 rounded-full px-5 py-2.5 text-sm font-extrabold active:scale-95"
             >
               Kembali ke kantor
             </button>
@@ -2482,11 +2600,11 @@ function RoomInteriorView({
       )}
 
       {!failed && (
-        <div className="chrome-bottom-in ui-shadow-card absolute inset-x-3 bottom-3 z-10 mx-auto max-w-2xl rounded-[26px] bg-[#20282f]/94 px-3 py-2.5">
-          <p className="truncate px-1 text-[12.5px] leading-snug text-[var(--hud-dim)]" role="status">
+        <div className="chrome-bottom-in ui-shadow-card absolute inset-x-3 bottom-3 z-10 mx-auto max-w-2xl rounded-[28px] bg-white px-3.5 py-3 text-[var(--ink)] sm:bottom-4">
+          <p className="truncate px-1 text-[12.5px] font-semibold leading-snug text-[var(--dim)]" role="status">
             {people.length ? (
               <>
-                <span className="font-bold text-[#a5f0f8]">
+                <span className="font-extrabold text-[var(--ink)]">
                   {people.map((person) => person.name).join(" · ")}
                 </span>
                 {" — "}
@@ -2502,7 +2620,7 @@ function RoomInteriorView({
             {control("Zoom masuk", ICONS.zoom, () => engineRef.current?.zoomBy(0.78))}
             {control("Zoom keluar", ICONS.zoomKeluar, () => engineRef.current?.zoomBy(1.28))}
             {control("Atur ulang tampilan", ICONS.aturUlang, () => engineRef.current?.resetView())}
-            <p className="min-w-0 flex-1 truncate pl-1 text-right text-[11.5px] leading-snug text-[var(--hud-dim)]">
+            <p className="min-w-0 flex-1 truncate pl-1 text-right text-[11.5px] font-semibold leading-snug text-[var(--dim)]">
               Geser · cubit
             </p>
           </div>
@@ -2556,17 +2674,17 @@ function RoomInfoPanel({
   return (
     <section
       aria-label={`Info ${zone.name}`}
-      className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 overflow-y-auto rounded-3xl bg-[#20282f]/97 p-4 text-[var(--hud-text)] md:inset-x-auto md:right-4 md:top-3 md:bottom-auto md:max-h-[calc(100%-24px)] md:w-[332px] max-h-[44dvh]`}
+      className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 max-h-[48dvh] overflow-y-auto rounded-[32px] bg-white p-5 text-[var(--ink)] md:inset-x-auto md:bottom-auto md:right-4 md:top-4 md:max-h-[calc(100%-32px)] md:w-[348px]`}
     >
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-xl font-bold leading-tight">{zone.name}</h2>
-          <p className="mt-0.5 text-[13px] leading-snug text-[var(--hud-dim)]">{zone.desc}</p>
+          <h2 className="text-[24px] font-extrabold leading-none tracking-[-0.04em]">{zone.name}</h2>
+          <p className="mt-2 text-[13px] font-semibold leading-snug text-[var(--dim)]">{zone.desc}</p>
         </div>
         <button
           type="button"
           onClick={onBack}
-          className="flex shrink-0 items-center gap-1.5 rounded-full bg-[#62d7e8] px-3.5 py-2 text-[13px] font-bold text-[#14242c] shadow-lg hover:bg-[#8ce4f2] active:scale-95"
+          className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--chip)] px-4 py-2.5 text-[13px] font-extrabold text-[var(--ink)] active:scale-95"
         >
           <Icon d={ICONS.kembali} size={15} />
           Kembali
@@ -2577,19 +2695,19 @@ function RoomInfoPanel({
         type="button"
         onClick={onEnter}
         aria-label={`Masuk ke ${zone.name}`}
-        className="mt-3.5 flex w-full items-center justify-center gap-2 rounded-full bg-[#e8762e] px-4 py-3 text-[14.5px] font-bold text-[#241203] shadow-lg hover:bg-[#f08a3c] active:scale-95"
+        className="ui-button-black mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-[14.5px] font-extrabold active:scale-95"
       >
         <Icon d={ICONS.masuk} size={17} />
         Masuk ke dalam · kamera 360°
       </button>
 
       {prayer && (
-        <section aria-label={`Jadwal sholat ${prayer.city.name} hari ini`} className="mt-3.5 rounded-2xl bg-[#10241f] px-3.5 py-3 ring-1 ring-[#c9a45c]/50">
+        <section aria-label={`Jadwal sholat ${prayer.city.name} hari ini`} className="ui-card-black mt-4 p-4">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <h3 className="text-[13px] font-bold text-[#e3c07a]">Jadwal sholat hari ini</h3>
-            <p className="text-[11.5px] font-semibold text-[#a8d8c8]">{prayer.city.name} · {prayer.city.zone}</p>
+            <h3 className="text-[13px] font-bold text-white">Jadwal sholat hari ini</h3>
+            <p className="text-[11.5px] font-semibold text-[#bdbdbd]">{prayer.city.name} · {prayer.city.zone}</p>
           </div>
-          <p className="mt-1 text-[12.5px] font-semibold text-[#e6f2ec]">
+          <p className="mt-1 text-[12.5px] font-semibold text-white">
             {prayer.justEntered && prayer.current
               ? `Waktu ${prayer.current.name} baru masuk. Yang mau sholat jalan sendiri ke masjid.`
               : `Berikutnya ${prayer.next.name} pukul ${formatMinutes(prayer.next.minutes)}.`}
@@ -2601,65 +2719,65 @@ function RoomInfoPanel({
               return (
                 <li
                   key={time.name}
-                  className={`flex items-center gap-2 rounded-xl px-2.5 py-1.5 ${isNext ? "bg-[#e3c07a]/18" : "bg-white/5"}`}
+                  className={`flex items-center gap-2 rounded-xl px-2.5 py-1.5 ${isNext ? "bg-white/10" : "bg-white/5"}`}
                 >
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${isCurrent ? "bg-[#5ce8a0]" : "bg-white/20"}`} />
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${isCurrent ? "bg-white" : "bg-white/20"}`} />
                   <span className="min-w-0 flex-1 text-[13px] font-bold">{time.name}</span>
-                  {isCurrent && <span className="text-[10.5px] font-bold text-[#a8d8c8]">terakhir masuk</span>}
-                  {isNext && <span className="rounded-full bg-[#e3c07a] px-2 py-0.5 text-[10.5px] font-bold text-[#241203]">berikutnya</span>}
-                  <span className="font-game text-[14px] font-bold text-[#e3c07a]">{formatMinutes(time.minutes)}</span>
+                  {isCurrent && <span className="text-[10.5px] font-bold text-[#bdbdbd]">terakhir masuk</span>}
+                  {isNext && <span className="ui-pill ui-pill-white">berikutnya</span>}
+                  <span className="font-game text-[14px] font-extrabold text-white">{formatMinutes(time.minutes)}</span>
                 </li>
               );
             })}
           </ul>
-          <p className="mt-2 text-[11px] leading-snug text-[#7fa898]">
+          <p className="mt-2 text-[11px] leading-snug text-[#9a9a9a]">
             Perhitungan astronomis dari koordinat pusat {prayer.city.name}; bisa berbeda beberapa menit dari jadwal resmi setempat. Kota bisa diganti di Karakterku.
           </p>
         </section>
       )}
 
       <div className="mt-3.5 flex items-center gap-2">
-        <h3 className="text-[13px] font-bold">Status ruangan</h3>
-        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10.5px] font-bold text-[var(--hud-dim)]">data contoh</span>
+        <h3 className="text-[15px] font-extrabold">Status ruangan</h3>
+        <span className="ui-pill ui-pill-soft">data contoh</span>
       </div>
-      <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-2 rounded-2xl bg-white/6 px-3.5 py-3">
+      <dl className="ui-card-black mt-2 flex flex-wrap gap-x-4 gap-y-3 p-4">
         {status.map((row) => (
           <div key={row.label} className="min-w-[86px] flex-1">
-            <dt className="text-[10.5px] font-bold text-[var(--hud-dim)]">{row.label}</dt>
-            <dd className="mt-0.5 flex items-center gap-1.5 text-[13px] font-bold leading-tight text-[#a5f0f8]">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#4caf7d]" />
+            <dt className="text-[10.5px] font-extrabold text-[#9a9a9a]">{row.label}</dt>
+            <dd className="mt-1 flex items-center gap-1.5 text-[13px] font-extrabold leading-tight text-white">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-white" />
               {row.value}
             </dd>
           </div>
         ))}
       </dl>
 
-      <h3 className="mt-3.5 text-[13px] font-bold">
+      <h3 className="mt-4 text-[15px] font-extrabold">
         Di dalam sekarang
-        <span className="ml-2 rounded-full bg-[#62d7e8] px-2 py-0.5 text-[11px] font-bold text-[#14242c]">{people.length}</span>
+        <span className="ui-pill ui-pill-black ml-2 align-middle">{people.length}</span>
       </h3>
       {people.length === 0 ? (
-        <p className="mt-1.5 text-[13px] text-[var(--hud-dim)]">Lagi kosong. Jalan ke sini kalau mau mampir.</p>
+        <p className="mt-1.5 text-[13px] font-semibold text-[var(--dim)]">Lagi kosong. Jalan ke sini kalau mau mampir.</p>
       ) : (
         <ul className="mt-1.5 max-h-40 space-y-1 overflow-y-auto pr-1 md:max-h-64">
           {people.map((person) => {
             const npc = employees.find((n) => n.id === person.id);
             return (
-              <li key={person.id} className="flex items-center gap-2.5 rounded-2xl bg-white/6 px-2.5 py-1.5">
+              <li key={person.id} className="ui-inner-card flex items-center gap-3 px-3 py-2">
                 <Avatar
                   look={npc?.look ?? profile}
                   bg={avatarBg(person.id)}
-                  className="h-11 w-9 shrink-0 rounded-xl"
+                  className="h-12 w-10 shrink-0 rounded-[16px]"
                 />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13.5px] font-bold leading-tight">
                     {npc?.name ?? profile.displayName}
-                    <span className="ml-1.5 text-[11px] font-bold text-[var(--hud-dim)]">{npc?.role ?? "kamu"}</span>
+                    <span className="ml-1.5 text-[11px] font-bold text-[var(--dim)]">{npc?.role ?? "kamu"}</span>
                     {runningIds.has(person.id) && (
-                      <span className="ml-1.5 rounded-full bg-[#62d7e8] px-1.5 py-0.5 text-[10px] font-bold text-[#14242c]">lagi ngerjain tugas</span>
+                      <span className="ui-pill ui-pill-black ml-1.5">lagi ngerjain tugas</span>
                     )}
                   </p>
-                  <p className="truncate text-[12px] text-[var(--hud-dim)]">{person.activity}</p>
+                  <p className="truncate text-[12px] font-semibold text-[var(--dim)]">{person.activity}</p>
                 </div>
               </li>
             );
@@ -2671,12 +2789,12 @@ function RoomInfoPanel({
         <button
           type="button"
           onClick={onWalk}
-          className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/12 px-4 py-2.5 text-[13px] font-bold hover:bg-white/20 active:scale-95"
+          className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-95"
         >
           <Icon d={ICONS.pin} size={15} />
           Jalan ke sini
         </button>
-        <p className="text-[11.5px] leading-snug text-[var(--hud-dim)]">
+        <p className="text-[11.5px] font-semibold leading-snug text-[var(--dim)]">
           Ketuk lantai buat jalan ke titik itu. Buat pindah zoom, ketuk ruangan lain 3 kali cepat berturut-turut. Esc juga kembali.
         </p>
       </div>
@@ -2685,32 +2803,32 @@ function RoomInfoPanel({
 }
 
 /**
- * Every menu opens this same drawer: nearly full screen on a phone, a
- * panel down the right of the stage on a wide screen, with the sidebar
- * and top bar still in reach. It overlays the canvas instead of
- * resizing it, so the paused office keeps its last frame and no GPU
- * work is redone. Closing is never a puzzle: a labelled Tutup button
- * in the header, the dimmed office beside the panel (a phone panel
- * deliberately leaves that strip tappable), a big thumb button at the
- * bottom of a phone panel, Esc, and the navigation entry that opened
- * it all close the same drawer.
+ * Every menu opens this same floating panel card: nearly full screen
+ * on a phone, a large rounded card down the right of the stage on a
+ * wide screen, with the sidebar and title still in reach. It overlays
+ * the canvas instead of resizing it, so the paused office keeps its
+ * last frame and no GPU work is redone. Closing is never a puzzle: a
+ * labelled Tutup button in the header, the dimmed office beside the
+ * panel (a phone panel deliberately leaves that strip tappable), a
+ * big thumb button at the bottom of a phone panel, Esc, and the
+ * navigation entry that opened it all close the same panel.
  */
 function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const { panelLeaving } = useContext(MotionShellContext);
   return (
     <div className="fixed inset-0 z-40 sm:absolute" role="dialog" aria-label={title}>
-      <button type="button" aria-label="Tutup panel" onClick={onClose} className={`${panelLeaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/45`} />
-      <div className={`${panelLeaving ? "panel-out pointer-events-none" : "panel-in"} ui-shadow-panel absolute inset-y-0 right-0 flex w-[90%] flex-col border-l border-black/20 bg-[var(--bg)] sm:w-[min(560px,94%)]`}>
-        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-5">
-          <h2 className="min-w-0 truncate text-[17px] font-bold text-[var(--text)]">{title}</h2>
-          <button type="button" aria-label={`Tutup ${title.toLowerCase()}`} onClick={onClose} className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--text)] px-4 py-2 text-[13.5px] font-bold text-[var(--bg)] shadow active:scale-95">
+      <button type="button" aria-label="Tutup panel" onClick={onClose} className={`${panelLeaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/25`} />
+      <div className={`${panelLeaving ? "panel-out pointer-events-none" : "panel-in"} ui-panel absolute inset-2 flex flex-col overflow-hidden rounded-[30px] sm:inset-y-3 sm:left-auto sm:right-3 sm:w-[min(560px,calc(100%-24px))] sm:rounded-[34px]`}>
+        <div className="flex shrink-0 items-center justify-between gap-3 px-5 pb-3 pt-5 sm:px-6 sm:pt-6">
+          <h2 className="min-w-0 truncate text-[26px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)]">{title}</h2>
+          <button type="button" aria-label={`Tutup ${title.toLowerCase()}`} onClick={onClose} className="ui-button-black flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-4 py-2.5 text-[13.5px] font-extrabold active:scale-95">
             <Icon d={ICONS.tutup} size={15} />
             Tutup
           </button>
         </div>
-        <div className="panel-content-in min-h-0 flex-1 overflow-y-auto px-5 py-4 pb-safe-offset-5">{children}</div>
-        <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] p-3 pb-safe-offset-3 sm:hidden">
-          <button type="button" aria-label={`Tutup panel ${title.toLowerCase()}`} onClick={onClose} className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-full bg-[var(--text)] px-4 py-3 text-[15px] font-bold text-[var(--bg)] shadow active:scale-[0.98]">
+        <div className="panel-content-in min-h-0 flex-1 overflow-y-auto px-4 pb-safe-offset-5 pt-2 sm:px-5">{children}</div>
+        <div className="shrink-0 bg-[var(--panel)] p-3 pb-safe-offset-3 sm:hidden">
+          <button type="button" aria-label={`Tutup panel ${title.toLowerCase()}`} onClick={onClose} className="ui-button-black flex min-h-[54px] w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-[15px] font-extrabold active:scale-[0.98]">
             <Icon d={ICONS.tutup} size={16} />
             Tutup panel
           </button>
@@ -2761,47 +2879,47 @@ function ApprovalCards({
         key={card.id}
         role="alertdialog"
         aria-label={`Kartu izin: ${card.employeeName} mau ${card.title.toLowerCase()}`}
-        className={`${presence.leaving ? "sheet-down pointer-events-none" : "approval-in"} ui-shadow-card rounded-3xl border-2 bg-[#20282f]/98 p-4 text-[#e6f2f4] ${
-          critical ? "border-[#e63b3b]" : "border-[#f2c14e]"
+        className={`${presence.leaving ? "sheet-down pointer-events-none" : "approval-in"} ui-shadow-card rounded-[32px] bg-[var(--ink)] p-5 text-white ${
+          critical ? "border-4 border-white" : "border border-white/20"
         }`}
       >
-        <p className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wide">
-          <span className={`status-pulse h-2 w-2 shrink-0 rounded-full ${critical ? "bg-[#e63b3b]" : "bg-[#f2c14e]"}`} aria-hidden="true" />
-          <span className={critical ? "text-[#ffb4b4]" : "text-[#f2c14e]"}>
+        <p className="flex flex-wrap items-center gap-2">
+          <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wide ${critical ? "bg-white text-[var(--ink)]" : "bg-white/12 text-white"}`}>
+            <span className={`status-pulse h-2 w-2 shrink-0 rounded-full ${critical ? "bg-[var(--ink)]" : "bg-white"}`} aria-hidden="true" />
             {critical ? "Tugas berbahaya — selalu minta izin" : "Minta izin alat"}
           </span>
           {approvals.length > 1 && (
-            <span className="rounded-full bg-white/12 px-2 py-0.5 normal-case tracking-normal">
+            <span className="ui-pill bg-white/12 text-white">
               +{approvals.length - 1} kartu lagi menunggu
             </span>
           )}
         </p>
-        <h2 className="mt-1 text-[17px] font-bold leading-tight">
+        <h2 className="mt-3 text-[20px] font-extrabold leading-tight tracking-[-0.03em]">
           {card.employeeName} mau: {card.title}
         </h2>
         {card.criticalReason && (
-          <p className="mt-0.5 text-[13px] font-semibold text-[#ffb4b4]">
+          <p className="mt-2.5 rounded-[18px] bg-white px-3.5 py-2.5 text-[13px] font-extrabold leading-snug text-[var(--ink)]">
             Kenapa berbahaya: {card.criticalReason}.
           </p>
         )}
         {card.reason && (
-          <p className="mt-1 text-[13px] leading-snug text-[#a9bcc2]">Alasannya: {card.reason}</p>
+          <p className="mt-1 text-[13px] leading-snug text-[#bdbdbd]">Alasannya: {card.reason}</p>
         )}
-        <pre className="font-game mt-2.5 max-h-[32dvh] overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-black/35 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#a5f0f8]">
+        <pre className="font-game mt-2.5 max-h-[32dvh] overflow-auto whitespace-pre-wrap break-words rounded-[20px] bg-[var(--ink-soft)] px-4 py-3 ring-1 ring-white/15 text-[12.5px] leading-relaxed text-white">
           {card.detail}
         </pre>
-        <p className="mt-2 text-[12px] font-semibold text-[#a9bcc2]">
+        <p className="mt-2 text-[12px] font-semibold text-[#bdbdbd]">
           {card.employeeName} berhenti dan menunggu jawabanmu. Belum ada yang dijalankan.
         </p>
         {error && (
-          <p role="alert" className="motion-rise mt-2 text-[13px] font-semibold text-[#ffb4b4]">{error}</p>
+          <p role="alert" className="motion-rise mt-2.5 rounded-[18px] bg-white px-3.5 py-2.5 text-[13px] font-extrabold text-[var(--ink)]">{error}</p>
         )}
         <div className="mt-3 flex gap-2">
           <button
             type="button"
             disabled={answer.isPending || presence.leaving}
             onClick={() => answer.mutate({ id: card.id, approved: false })}
-            className="flex-1 rounded-full bg-white/12 px-4 py-3 text-sm font-bold active:scale-95 disabled:opacity-55"
+            className="min-h-12 flex-1 rounded-full bg-white/12 px-4 py-3 text-sm font-extrabold active:scale-95 disabled:opacity-55"
           >
             Tolak
           </button>
@@ -2809,8 +2927,8 @@ function ApprovalCards({
             type="button"
             disabled={answer.isPending || presence.leaving}
             onClick={() => answer.mutate({ id: card.id, approved: true })}
-            className={`flex-[1.4] rounded-full px-4 py-3 text-sm font-bold active:scale-95 disabled:opacity-55 ${
-              critical ? "bg-[#e63b3b] text-white" : "bg-[#62d7e8] text-[#14242c]"
+            className={`min-h-12 flex-[1.4] rounded-full bg-white px-4 py-3 text-sm font-extrabold text-[var(--ink)] active:scale-95 disabled:opacity-55 ${
+              critical ? "ring-4 ring-white/30" : ""
             }`}
           >
             {answer.isPending ? "Mengirim…" : critical ? "Ya, izinkan aksi berbahaya ini" : "Setuju, jalankan"}
@@ -2830,25 +2948,25 @@ function ProviderNotice({
 }) {
   if (provider.configured) {
     return (
-      <p className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl bg-[#4caf7d]/14 px-3.5 py-2.5 text-[13px] font-semibold text-[var(--text)]">
-        <span className="h-2 w-2 rounded-full bg-[#4caf7d]" aria-hidden="true" />
+      <p className="ui-card mt-3 flex flex-wrap items-center gap-2 px-4 py-3 text-[13px] font-bold text-[var(--text)]">
+        <span className="h-2 w-2 rounded-full bg-[var(--ink)]" aria-hidden="true" />
         Harness utama: {provider.label}{provider.model ? ` · ${provider.model}` : ""}
-        <button type="button" onClick={onOpenProvider} className="ml-auto rounded-full bg-[var(--surface)] px-3 py-1 text-[12px] font-bold active:scale-95">
+        <button type="button" onClick={onOpenProvider} className="ml-auto min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[12.5px] font-extrabold active:scale-95">
           Ganti
         </button>
       </p>
     );
   }
   return (
-    <div className="mt-3 rounded-2xl bg-[#f2c14e]/18 px-3.5 py-3 text-[13px] leading-snug text-[var(--text)]">
-      <p className="font-bold">Harness utama belum lengkap.</p>
+    <div className="ui-card-outline mt-3 p-5 text-[13px] leading-snug">
+      <p className="text-[15px] font-extrabold">Harness utama belum lengkap.</p>
       <p className="mt-0.5 text-[var(--dim)]">
         Pilih harness utama — API provider, Claude Code, Codex, OpenCode, Hermes, OpenClaw, OpenBot, atau custom — supaya karyawan bisa kerja. Karyawan yang otaknya sudah diganti sendiri tetap bisa jalan.
       </p>
       <button
         type="button"
         onClick={onOpenProvider}
-        className="mt-2 rounded-full bg-[#26313a] px-3.5 py-2 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95"
+        className="ui-button-black mt-3 min-h-11 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-95"
       >
         Atur harness
       </button>
@@ -2916,18 +3034,35 @@ function TasksBoard({
     onSuccess: onChanged,
     onError: () => setError("Tugas gagal dihapus. Coba lagi ya."),
   });
+  const activeTaskCount = tasks.filter((t) => t.status === "dikerjakan" || t.status === "antrean").length;
+  const completedTaskCount = tasks.filter((t) => t.status === "selesai").length;
+  const subtaskCount = tasks.filter((t) => t.parentTaskId).length;
   const delegationExample =
     "Koordinasikan pekerjaan ini: [tulis tujuan proyeknya]. Pecah jadi bagian-bagian yang jelas. Kerjakan sendiri bagian yang sesuai jobdeskmu, lalu delegasikan minimal satu sub-tugas yang berdiri sendiri ke rekan yang jobdesk-nya paling cocok. Tunggu hasilnya, periksa, lalu rangkum jadi hasil akhir yang rapi. Sebutkan siapa mengerjakan bagian apa.";
 
   return (
     <div>
+      <section aria-label={mode === "delegasi" ? "Statistik delegasi" : "Statistik tugas"} className="mb-3 grid grid-cols-3 gap-2 sm:gap-3">
+        <div className="ui-card p-4 sm:p-5">
+          <p className="ui-card-label text-[var(--dim)]">{mode === "delegasi" ? "Sub-tugas" : "Semua tugas"}</p>
+          <p className="ui-stat-number mt-2">{mode === "delegasi" ? subtaskCount : tasks.length}</p>
+        </div>
+        <div className="ui-card-black p-4 sm:p-5">
+          <p className="ui-card-label text-[#bdbdbd]">Lagi jalan</p>
+          <p className="ui-stat-number mt-2">{activeTaskCount}</p>
+        </div>
+        <div className="ui-card-outline p-4 sm:p-5">
+          <p className="ui-card-label text-[var(--dim)]">Selesai</p>
+          <p className="ui-stat-number mt-2">{completedTaskCount}</p>
+        </div>
+      </section>
       {mode === "delegasi" ? (
-        <section aria-label="Delegasi antar karyawan" className="rounded-3xl bg-[#26313a] p-4 text-[#e6f2f4]">
-          <h3 className="flex items-center gap-2 text-[16px] font-bold">
-            <span className="text-[#62d7e8]"><Icon d={ICONS.delegasi} size={18} /></span>
+        <section aria-label="Delegasi antar karyawan" className="ui-card-black p-5">
+          <h3 className="flex items-center gap-2.5 text-[18px] font-extrabold">
+            <span className="grid h-9 w-9 place-items-center rounded-full bg-white text-[var(--ink)]"><Icon d={ICONS.delegasi} size={17} /></span>
             Delegasi antar karyawan
           </h3>
-          <p className="mt-1.5 text-[13px] leading-snug text-[#a9bcc2]">
+          <p className="mt-1.5 text-[13px] leading-snug text-[#bdbdbd]">
             Delegasi jalan saat tugas dikerjakan, bukan tombol terpisah di tengah jalan. Pilih satu
             koordinator, kasih tugas besar yang memang punya bagian jobdesk rekan lain, lalu dia
             membagi sub-tugasnya. Sub-tugas masuk antrean rekan itu, hasilnya kembali untuk
@@ -2940,26 +3075,26 @@ function TasksBoard({
             <li>4. Lihat induk, sub-tugas, antrean, dan hasil akhirnya di pohon tugas.</li>
           </ol>
           {employees.length < 2 ? (
-            <p className="mt-3 rounded-2xl bg-[#f2c14e]/18 px-3.5 py-2.5 text-[13px] font-semibold leading-snug">
+            <p className="mt-3 rounded-[20px] bg-white px-4 py-3 text-[13px] font-extrabold leading-snug text-[var(--ink)]">
               Kantor ini baru punya {employees.length} karyawan. Tambah minimal satu rekan lagi
               supaya ada orang yang bisa menerima delegasi.
             </p>
           ) : (
             <>
-              <p className="mt-3 text-[11px] font-bold uppercase tracking-wide text-[#62d7e8]">
+              <p className="mt-3 text-[12px] font-extrabold text-white">
                 Contoh tugas yang memicu delegasi
               </p>
-              <p className="mt-1 rounded-2xl bg-white/10 px-3.5 py-2.5 text-[13px] leading-snug">
+              <p className="mt-1.5 rounded-[20px] bg-white/10 px-4 py-3 text-[13px] leading-snug">
                 {delegationExample}
               </p>
               <button
                 type="button"
                 onClick={() => { setBrief(delegationExample); setError(""); }}
-                className="mt-3 rounded-full bg-[#62d7e8] px-4 py-2.5 text-[13px] font-bold text-[#14242c] active:scale-95"
+                className="mt-3 min-h-11 rounded-full bg-white px-4 py-2.5 text-[13px] font-extrabold text-[var(--ink)] active:scale-95"
               >
                 Pakai contoh tugas delegasi
               </button>
-              <p className="mt-2 text-[12px] leading-snug text-[#a9bcc2]">
+              <p className="mt-2 text-[12px] leading-snug text-[#bdbdbd]">
                 Ganti bagian dalam kurung dengan proyekmu. Tugas kecil yang bisa selesai sendiri
                 memang tidak perlu didelegasikan. Batas server: kedalaman 2, maksimal 4 sub-tugas
                 per tugas, tidak melingkar, dan izin berbahaya tetap berlaku.
@@ -2972,13 +3107,13 @@ function TasksBoard({
           <p className="text-sm text-[var(--dim)]">
             Kasih kerjaan sesuai jobdesk yang kamu tulis. Karyawan kerja dengan otaknya sendiri dan bisa memakai alat mexoffice serta alat MCP yang dipasangkan ke dia. Tugas berbahaya selalu minta izin dulu lewat kartu izin, di tingkat mana pun.
           </p>
-          <section aria-label="Delegasi antar karyawan" className="mt-3 flex flex-wrap items-center gap-3 rounded-3xl bg-[#26313a] p-4 text-[#e6f2f4]">
+          <section aria-label="Delegasi antar karyawan" className="ui-card-outline mt-3 flex flex-wrap items-center gap-3 p-5">
             <div className="min-w-[210px] flex-1">
-              <h3 className="flex items-center gap-2 text-[15px] font-bold">
-                <span className="text-[#62d7e8]"><Icon d={ICONS.delegasi} size={17} /></span>
+              <h3 className="flex items-center gap-2.5 text-[16px] font-extrabold">
+                <span className="grid h-9 w-9 place-items-center rounded-full bg-[var(--ink)] text-white"><Icon d={ICONS.delegasi} size={16} /></span>
                 Delegasi antar karyawan
               </h3>
-              <p className="mt-1 text-[12.5px] leading-snug text-[#a9bcc2]">
+              <p className="mt-1.5 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">
                 Tugas besar bisa dipecah koordinator ke rekan sesuai jobdesk. Panduan, contoh tugas,
                 antrean, dan pohon tugasnya ada di menu Delegasi.
               </p>
@@ -2987,7 +3122,7 @@ function TasksBoard({
               <button
                 type="button"
                 onClick={onOpenDelegation}
-                className="shrink-0 rounded-full bg-[#62d7e8] px-4 py-2.5 text-[13px] font-bold text-[#14242c] active:scale-95"
+                className="ui-button-black min-h-11 shrink-0 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-95"
               >
                 Buka Delegasi
               </button>
@@ -2998,16 +3133,16 @@ function TasksBoard({
       <ProviderNotice provider={provider} onOpenProvider={onOpenProvider} />
 
       {!npc ? (
-        <div className="mt-3 rounded-3xl bg-[var(--chip)] p-6 text-center">
-          <p className="text-3xl" aria-hidden="true">🪑</p>
-          <p className="mt-2 font-bold text-[var(--text)]">Belum ada karyawan.</p>
+        <div className="mt-3 ui-card p-7 text-center">
+          <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[var(--ink)] text-white" aria-hidden="true"><Icon d={ICONS.tim} size={20} /></span>
+          <p className="mt-3 text-[17px] font-extrabold text-[var(--text)]">Belum ada karyawan.</p>
           <p className="mx-auto mt-1 max-w-sm text-sm text-[var(--dim)]">
             Pilih karakter, beri nama, dan tulis jobdesk-nya dulu. Setelah itu dia bisa menerima tugas di sini.
           </p>
           <button
             type="button"
             onClick={onAddEmployee}
-            className="mt-3 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] active:scale-95"
+            className="mt-3 min-h-11 rounded-full bg-[var(--ink)] px-4 py-2.5 text-sm font-extrabold text-white active:scale-95"
           >
             Tambah karyawan
           </button>
@@ -3024,9 +3159,9 @@ function TasksBoard({
                   aria-label={`Pilih ${n.name}, ${n.role}${busy ? ", lagi kerja" : ""}`}
                   aria-pressed={npc.id === n.id}
                   onClick={() => { onSelect(n.id); setError(""); }}
-                  className={`relative rounded-2xl border-2 px-1 py-2 text-center active:scale-95 ${
+                  className={`relative rounded-[22px] border-2 px-1 py-2 text-center active:scale-95 ${
                     npc.id === n.id
-                      ? "border-[#62d7e8] bg-[var(--surface)] shadow"
+                      ? "border-[var(--ink)] bg-white ui-shadow-soft"
                       : "border-transparent bg-[var(--chip)]"
                   }`}
                 >
@@ -3034,8 +3169,8 @@ function TasksBoard({
                   <span className="mt-1 block truncate text-[12.5px] font-bold text-[var(--text)]">{n.name}</span>
                   <span className="block truncate text-[10.5px] font-semibold leading-tight text-[var(--dim)]">{n.role}</span>
                   {busy && (
-                    <span className="motion-pop absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-[#62d7e8] px-1.5 py-0.5 text-[9.5px] font-bold text-[#2b2119]">
-                      <span className="h-1.5 w-1.5 status-pulse rounded-full bg-[#2b2119]" />
+                    <span className="motion-pop absolute right-1.5 top-1.5 flex items-center gap-1 rounded-full bg-[var(--ink)] px-1.5 py-0.5 text-[9.5px] font-bold text-white">
+                      <span className="h-1.5 w-1.5 status-pulse rounded-full bg-white" />
                       kerja
                     </span>
                   )}
@@ -3045,7 +3180,7 @@ function TasksBoard({
           </div>
 
           <form
-            className="mt-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
+            className="mt-3 ui-card p-5"
             onSubmit={(event) => {
               event.preventDefault();
               if (!brief.trim()) {
@@ -3057,17 +3192,17 @@ function TasksBoard({
             }}
           >
             <p className="text-[15px] font-bold text-[var(--text)]">
-              {npc.name} <span className="ml-1 rounded-full bg-[#26313a] px-2 py-0.5 align-middle text-[11px] font-bold text-[#a5f0f8]">{npc.role}</span>
-              {npc.harnessLabel && <span className="ml-1 rounded-full bg-[#62d7e8]/30 px-2 py-0.5 align-middle text-[11px] font-bold text-[var(--text)]">otak: {npc.harnessLabel}</span>}
+              {npc.name} <span className="ui-pill ui-pill-black ml-1 align-middle">{npc.role}</span>
+              {npc.harnessLabel && <span className="ml-1 rounded-full bg-[var(--chip)] px-2 py-0.5 align-middle text-[11px] font-bold text-[var(--text)]">otak: {npc.harnessLabel}</span>}
             </p>
-            <p className="mt-2 text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">Jobdesk tulisanmu</p>
+            <p className="mt-2 text-[11px] font-extrabold text-[var(--ink)]">Jobdesk tulisanmu</p>
             <p className="mt-0.5 whitespace-pre-wrap text-[13px] leading-snug text-[var(--dim)]">{npc.jobdesk}</p>
 
             {busyTask ? (
-              <div className="motion-rise mt-3 rounded-2xl bg-[#62d7e8]/25 px-3.5 py-2.5">
+              <div className="motion-rise mt-3 rounded-[20px] bg-[var(--surface-soft)] px-4 py-3">
                 <WorkingBar />
                 <p className="mt-2 text-[13.5px] font-semibold text-[var(--text)]">
-                  ⏳ {npc.name} lagi ngerjain: “{busyTask.brief}” — tunggu selesai dulu, atau pilih karyawan lain.
+                  {npc.name} lagi ngerjain: “{busyTask.brief}” — tunggu selesai dulu, atau pilih karyawan lain.
                 </p>
               </div>
             ) : (
@@ -3084,12 +3219,12 @@ function TasksBoard({
                   onChange={(event) => setBrief(event.target.value)}
                   placeholder={mode === "delegasi" ? "Tulis tujuan besarnya, bagian yang harus dikerjakan koordinator, dan bagian yang cocok didelegasikan ke rekan lain…" : "Tulis tugasnya: hasil yang kamu butuhkan, file yang harus dibaca atau dibuat, dan format jawabannya…"}
                   rows={4}
-                  className="mt-1.5 w-full resize-none rounded-2xl bg-[var(--chip)] px-3.5 py-2.5 text-[15px] text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]"
+                  className="mt-1.5 w-full resize-none rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-[15px] text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:border-[var(--ink)] focus:ring-[var(--ink)]"
                 />
                 <button
                   type="submit"
                   disabled={assign.isPending}
-                  className="mt-3 w-full rounded-full bg-[#62d7e8] py-3 text-[15px] font-bold text-[#2b2119] active:scale-[0.98] disabled:opacity-60"
+                  className="mt-3 min-h-12 w-full rounded-full bg-[var(--ink)] py-3 text-[15px] font-extrabold text-white active:scale-[0.98] disabled:opacity-60"
                 >
                   {assign.isPending ? "Mengirim tugas…" : mode === "delegasi" ? `Mulai delegasi lewat ${npc.name}` : `Kasih tugas ke ${npc.name}`}
                 </button>
@@ -3098,12 +3233,12 @@ function TasksBoard({
                 </p>
               </>
             )}
-            {error && <p role="alert" className="mt-2 text-sm font-semibold text-[#c2543a]">{error}</p>}
+            {error && <p role="alert" className="mt-2 text-sm font-semibold text-[var(--ink)]">{error}</p>}
           </form>
         </>
       )}
 
-      <h3 className="mt-5 text-[15px] font-bold text-[var(--text)]">
+      <h3 className="mt-6 text-[18px] font-extrabold text-[var(--text)]">
         {mode === "delegasi" ? "Pohon tugas delegasi" : "Papan tugas"}
         {tasks.length > 0 && (
           <span className="ml-2 text-[12.5px] font-semibold text-[var(--dim)]">
@@ -3112,9 +3247,9 @@ function TasksBoard({
         )}
       </h3>
       {tasks.length === 0 ? (
-        <div className="mt-2.5 rounded-3xl bg-[var(--chip)] p-6 text-center">
-          <p className="text-3xl">📋</p>
-          <p className="mt-2 font-bold text-[var(--text)]">Belum ada tugas.</p>
+        <div className="mt-2.5 ui-card p-7 text-center">
+          <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[var(--ink)] text-white" aria-hidden="true"><Icon d={ICONS.tugas} size={20} /></span>
+          <p className="mt-3 text-[17px] font-extrabold text-[var(--text)]">Belum ada tugas.</p>
           <p className="mx-auto mt-1 max-w-xs text-sm text-[var(--dim)]">
             {mode === "delegasi" ? "Kasih satu tugas besar di atas. Induknya muncul di sini, lalu sub-tugasnya menjorok di bawahnya." : "Kasih satu tugas di atas, nanti karyawan yang dipilih balik ke mejanya dan kerja dengan otaknya sendiri."}
           </p>
@@ -3132,7 +3267,7 @@ function TasksBoard({
               <li
                 key={task.id}
                 style={{ marginLeft: `${Math.min(task.depth, 2) * 18}px` }}
-                className="motion-card ui-shadow-soft rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
+                className="motion-card ui-card p-5"
               >
                 <div className="flex items-center gap-2.5">
                   {owner && <Avatar look={owner.look} bg={avatarBg(owner.id)} className="h-11 w-10 shrink-0 rounded-xl" />}
@@ -3146,11 +3281,11 @@ function TasksBoard({
                     {(task.parentTaskId || task.source === "rapat" || subtasks > 0) && (
                       <p className="mt-0.5 flex flex-wrap gap-1">
                         {task.parentTaskId ? (
-                          <span className="rounded-full bg-[#62d7e8]/30 px-2 py-0.5 text-[10.5px] font-bold text-[var(--text)]">
+                          <span className="rounded-full bg-[var(--chip)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--text)]">
                             ↳ sub-tugas tingkat {task.depth} dari {delegator?.name ?? "rekan"} · induk #{task.parentTaskId}
                           </span>
                         ) : task.source === "rapat" ? (
-                          <span className="rounded-full bg-[#62d7e8]/30 px-2 py-0.5 text-[10.5px] font-bold text-[var(--text)]">
+                          <span className="rounded-full bg-[var(--chip)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--text)]">
                             tindak lanjut rapat
                           </span>
                         ) : null}
@@ -3164,17 +3299,17 @@ function TasksBoard({
                   </div>
                   <span
                     key={task.status}
-                    className={`motion-pop flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-bold ${
+                    className={`motion-pop flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold ${
                       task.status === "dikerjakan"
-                        ? "bg-[#62d7e8] text-[#2b2119]"
+                        ? "bg-[var(--ink)] text-white"
                         : task.status === "antrean"
-                          ? "bg-[#f2c14e] text-[#2b2119]"
+                          ? "bg-[var(--chip)] text-[var(--ink)]"
                           : task.status === "selesai"
-                            ? "bg-[#4caf7d] text-white"
-                            : "bg-[#c2543a] text-white"
+                            ? "bg-[var(--surface-soft)] text-[var(--ink)] ring-1 ring-[var(--border)]"
+                            : "bg-white text-[var(--ink)] ring-2 ring-[var(--ink)]"
                     }`}
                   >
-                    {task.status === "dikerjakan" && <span className="h-1.5 w-1.5 status-pulse rounded-full bg-[#2b2119]" />}
+                    {task.status === "dikerjakan" && <span className="h-1.5 w-1.5 status-pulse rounded-full bg-white" />}
                     {task.status === "dikerjakan" ? "Dikerjakan" : task.status === "antrean" ? "Antrean" : task.status === "selesai" ? "Selesai" : "Belum berhasil"}
                   </span>
                 </div>
@@ -3202,7 +3337,7 @@ function TasksBoard({
 
 
                 {task.status === "selesai" && result && (
-                  <div className="motion-rise mt-2.5 rounded-2xl bg-[var(--chip)] px-3.5 py-3">
+                  <div className="motion-rise mt-2.5 ui-inner-card px-4 py-3.5">
                     <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-[var(--text)]">
                       {open || !long ? result : `${result.slice(0, 420)}…`}
                     </p>
@@ -3218,7 +3353,7 @@ function TasksBoard({
                             return next;
                           })
                         }
-                        className="mt-2 rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                        className="mt-2 min-h-10 rounded-full bg-white px-4 py-2 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
                       >
                         {open ? "Tutup" : "Baca selengkapnya"}
                       </button>
@@ -3239,7 +3374,7 @@ function TasksBoard({
                           setError("Belum bisa menyalin dari sini — buka hasilnya lalu salin manual ya.");
                         }
                       }}
-                      className="rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                      className="min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
                     >
                       {copiedId === task.id ? "Tersalin ✓" : "Salin hasil"}
                     </button>
@@ -3249,7 +3384,7 @@ function TasksBoard({
                       type="button"
                       aria-label={`Kasih lagi tugas ke ${owner?.name ?? "tim"}: ${task.brief.slice(0, 40)}`}
                       onClick={() => { onSelect(task.npcId); setBrief(task.brief); setError(""); }}
-                      className="rounded-full bg-[#62d7e8] px-3.5 py-1.5 text-[12.5px] font-bold text-[#2b2119] active:scale-95"
+                      className="rounded-full bg-[var(--ink)] px-3.5 py-1.5 text-[12.5px] font-bold text-white active:scale-95"
                     >
                       Kasih lagi
                     </button>
@@ -3259,7 +3394,7 @@ function TasksBoard({
                       type="button"
                       aria-label={`Hapus tugas ${owner?.name ?? ""}: ${task.brief.slice(0, 40)}`}
                       onClick={() => remove.mutate(task.id)}
-                      className="rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[12.5px] font-bold text-[#c2543a] active:scale-95"
+                      className="min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[12.5px] font-bold text-[var(--ink)] active:scale-95"
                     >
                       Hapus
                     </button>
@@ -3292,26 +3427,26 @@ function MeetingCard({
   const speaker = turn ? employees.find((n) => n.id === turn.npcId) : undefined;
   const total = session.meeting?.discussion.length ?? 0;
   return (
-    <div className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-3xl border-2 border-[#2b2119]/70 bg-[#f2f5f6] p-3.5 text-[#2b2119] sm:p-4`}>
-      <p className="flex items-center gap-2 text-[11.5px] font-bold uppercase tracking-wide text-[#147d96]">
-        <span className="h-2 w-2 shrink-0 status-pulse rounded-full bg-[#c2543a]" />
+    <div className={`${leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 z-30 mx-auto max-w-xl rounded-[32px] bg-white p-5 text-[var(--ink)] sm:bottom-4`}>
+      <p className="ui-pill ui-pill-black">
+        <span className="h-2 w-2 shrink-0 status-pulse rounded-full bg-white" />
         Rapat tim · ruang rapat
       </p>
-      <p className="mt-1 text-[15.5px] font-bold leading-snug">{session.topic}</p>
+      <p className="mt-3 text-[19px] font-extrabold leading-tight tracking-[-0.03em]">{session.topic}</p>
 
       {session.phase === "kumpul" && (
         <>
-          <p role="status" className="motion-rise mt-2 flex items-center gap-2 text-[14px] leading-snug text-[#3d4a54]">
+          <p role="status" className="motion-rise mt-2 flex items-center gap-2 text-[14px] leading-snug text-[#555555]">
             {arrived >= employees.length
               ? "Semua sudah kumpul. Tiap karyawan bicara dengan otaknya sendiri, satu-satu…"
               : `Tim lagi jalan ke ruang rapat… ${arrived} dari ${employees.length} sudah duduk.`}
           </p>
           <div className="mt-2.5 flex gap-1" aria-hidden="true">
             {employees.map((n, i) => (
-              <span key={`${n.id}-${i < arrived}`} className={`ui-motion h-2 flex-1 rounded-full ${i < arrived ? "motion-pop bg-[#1d8aa8]" : "bg-[#c8d4d9]"}`} />
+              <span key={`${n.id}-${i < arrived}`} className={`ui-motion h-2 flex-1 rounded-full ${i < arrived ? "motion-pop bg-[#111111]" : "bg-[#e1e1e1]"}`} />
             ))}
           </div>
-          <button type="button" onClick={onDismiss} className="mt-3 rounded-full bg-[#d5dee2] px-4 py-2 text-[13px] font-bold text-[#3d4a54] active:scale-95">
+          <button type="button" onClick={onDismiss} className="mt-3 rounded-full bg-[#eeeeee] px-4 py-2 text-[13px] font-bold text-[#555555] active:scale-95">
             Batalkan rapat
           </button>
         </>
@@ -3320,24 +3455,24 @@ function MeetingCard({
       {session.phase === "diskusi" && turn && speaker && (
         <>
           <div key={session.turn} className="motion-rise mt-2.5 flex items-start gap-3">
-            <Avatar look={speaker.look} bg={avatarBg(speaker.id)} className="h-16 w-14 shrink-0 rounded-2xl" />
+            <Avatar look={speaker.look} bg={avatarBg(speaker.id)} className="h-16 w-14 shrink-0 rounded-[20px]" />
             <div className="min-w-0 flex-1">
               <p className="text-[14.5px] font-bold leading-tight">
                 {speaker.name}
-                <span className="ml-2 rounded-full bg-[#26313a] px-2 py-0.5 align-middle text-[11px] font-bold text-[#a5f0f8]">{speaker.role}</span>
+                <span className="ui-pill ui-pill-black ml-2 align-middle">{speaker.role}</span>
               </p>
               <p className="mt-1 text-[14.5px] leading-snug">{turn.text}</p>
             </div>
           </div>
           <div className="mt-3 flex items-center gap-2">
-            <span className="text-[11.5px] font-bold text-[#6b7a83]">{session.turn + 1}/{total}</span>
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#c8d4d9]" aria-hidden="true">
-              <div className="ui-motion h-full w-full origin-left rounded-full bg-[#1d8aa8]" style={{ transform: `scaleX(${total ? (session.turn + 1) / total : 0})` }} />
+            <span className="text-[11.5px] font-bold text-[#6f6f6f]">{session.turn + 1}/{total}</span>
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#e1e1e1]" aria-hidden="true">
+              <div className="ui-motion h-full w-full origin-left rounded-full bg-[#111111]" style={{ transform: `scaleX(${total ? (session.turn + 1) / total : 0})` }} />
             </div>
-            <button type="button" onClick={onSkip} className="shrink-0 rounded-full bg-[#d5dee2] px-3.5 py-2 text-[12.5px] font-bold text-[#3d4a54] active:scale-95">
+            <button type="button" onClick={onSkip} className="shrink-0 rounded-full bg-[#eeeeee] px-3.5 py-2 text-[12.5px] font-bold text-[#555555] active:scale-95">
               Lewati diskusi
             </button>
-            <button type="button" onClick={onNext} className="shrink-0 rounded-full bg-[#62d7e8] px-4 py-2 text-[13px] font-bold text-[#2b2119] active:scale-95">
+            <button type="button" onClick={onNext} className="shrink-0 rounded-full bg-[var(--ink)] px-4 py-2 text-[13px] font-bold text-white active:scale-95">
               Berikutnya
             </button>
           </div>
@@ -3346,22 +3481,22 @@ function MeetingCard({
 
       {session.phase === "selesai" && session.meeting && (
         <>
-          <p role="status" className="motion-rise mt-2 text-[14px] font-bold text-[#1f6b48]">Rapat selesai ✅ Notulennya tersimpan.</p>
+          <p role="status" className="motion-rise mt-2 text-[14px] font-bold text-[#111111]">Rapat selesai. Notulennya tersimpan.</p>
           {session.meeting.decisions.length > 0 && (
             <ul className="motion-stagger mt-1.5 grid gap-1">
               {session.meeting.decisions.map((d) => (
                 <li key={d} className="flex gap-2 text-[13.5px] leading-snug">
-                  <span aria-hidden="true" className="font-bold text-[#1d8aa8]">•</span>
+                  <span aria-hidden="true" className="font-bold text-[#111111]">•</span>
                   <span>{d}</span>
                 </li>
               ))}
             </ul>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={onSeeResult} className="rounded-full bg-[#62d7e8] px-4 py-2.5 text-[13.5px] font-bold text-[#2b2119] active:scale-95">
+            <button type="button" onClick={onSeeResult} className="rounded-full bg-[var(--ink)] px-4 py-2.5 text-[13.5px] font-bold text-white active:scale-95">
               Lihat hasil &amp; tindak lanjut
             </button>
-            <button type="button" onClick={onDismiss} className="rounded-full bg-[#d5dee2] px-4 py-2.5 text-[13.5px] font-bold text-[#3d4a54] active:scale-95">
+            <button type="button" onClick={onDismiss} className="rounded-full bg-[#eeeeee] px-4 py-2.5 text-[13.5px] font-bold text-[#555555] active:scale-95">
               Selesai, bubarkan
             </button>
           </div>
@@ -3370,12 +3505,12 @@ function MeetingCard({
 
       {session.phase === "gagal" && (
         <>
-          <p role="alert" className="mt-2 text-[14px] font-semibold text-[#c2543a]">{session.error}</p>
+          <p role="alert" className="mt-2 text-[14px] font-semibold text-[var(--ink)]">{session.error}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={onRetry} className="rounded-full bg-[#62d7e8] px-4 py-2.5 text-[13.5px] font-bold text-[#2b2119] active:scale-95">
+            <button type="button" onClick={onRetry} className="rounded-full bg-[var(--ink)] px-4 py-2.5 text-[13.5px] font-bold text-white active:scale-95">
               Coba lagi
             </button>
-            <button type="button" onClick={onDismiss} className="rounded-full bg-[#d5dee2] px-4 py-2.5 text-[13.5px] font-bold text-[#3d4a54] active:scale-95">
+            <button type="button" onClick={onDismiss} className="rounded-full bg-[#eeeeee] px-4 py-2.5 text-[13.5px] font-bold text-[#555555] active:scale-95">
               Bubarkan
             </button>
           </div>
@@ -3444,33 +3579,33 @@ function MeetingsBoard({
         Tulis topiknya, semua karyawan kumpul dan bahas dari jobdesk yang kamu tulis — keputusan dan tindak lanjutnya tersimpan di sini, dan tindak lanjutnya bisa dijalankan jadi tugas delegasi beneran.
       </p>
       {notice && (
-        <p role="status" className="mt-2 rounded-2xl bg-[#4caf7d]/14 px-3.5 py-2.5 text-[13px] font-semibold text-[var(--text)]">
+        <p role="status" className="mt-2 rounded-[20px] bg-[var(--surface-soft)] px-4 py-3 text-[13px] font-semibold text-[var(--text)]">
           {notice}
         </p>
       )}
       <ProviderNotice provider={provider} onOpenProvider={onOpenProvider} />
-      <button type="button" onClick={onGoRoom} className="mt-2 rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95">
+      <button type="button" onClick={onGoRoom} className="mt-2 min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[12.5px] font-bold text-[var(--text)] active:scale-95">
         Lihat ruangannya dulu
       </button>
 
       {employees.length === 0 ? (
-        <div className="mt-3 rounded-3xl bg-[var(--chip)] p-6 text-center">
-          <p className="text-3xl" aria-hidden="true">🪑</p>
-          <p className="mt-2 font-bold text-[var(--text)]">Belum ada yang bisa diajak rapat.</p>
+        <div className="mt-3 ui-card p-7 text-center">
+          <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[var(--ink)] text-white" aria-hidden="true"><Icon d={ICONS.tim} size={20} /></span>
+          <p className="mt-3 text-[17px] font-extrabold text-[var(--text)]">Belum ada yang bisa diajak rapat.</p>
           <p className="mx-auto mt-1 max-w-sm text-sm text-[var(--dim)]">
             Tambah karyawan dan jobdesk-nya dulu. Setelah itu mereka bisa kumpul di ruang rapat.
           </p>
           <button
             type="button"
             onClick={onAddEmployee}
-            className="mt-3 rounded-full bg-[#62d7e8] px-4 py-2.5 text-sm font-bold text-[#14242c] active:scale-95"
+            className="mt-3 min-h-11 rounded-full bg-[var(--ink)] px-4 py-2.5 text-sm font-extrabold text-white active:scale-95"
           >
             Tambah karyawan
           </button>
         </div>
       ) : (
       <form
-        className="mt-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
+        className="mt-3 ui-card p-5"
         onSubmit={(event) => {
           event.preventDefault();
           if (!topic.trim()) {
@@ -3487,7 +3622,7 @@ function MeetingsBoard({
               key={preset}
               type="button"
               onClick={() => { setTopic(preset); setError(""); }}
-              className="rounded-full bg-[var(--chip)] px-3 py-1.5 text-left text-[12.5px] font-semibold leading-snug text-[var(--text)] active:scale-95"
+              className="min-h-10 rounded-full bg-[var(--chip)] px-3.5 py-2 text-left text-[12.5px] font-semibold leading-snug text-[var(--text)] active:scale-95"
             >
               {preset}
             </button>
@@ -3504,23 +3639,23 @@ function MeetingsBoard({
           onChange={(event) => setTopic(event.target.value)}
           placeholder="Misalnya: apa yang harus kita selesaikan lebih dulu minggu ini?"
           rows={2}
-          className="mt-1.5 w-full resize-none rounded-2xl bg-[var(--chip)] px-3.5 py-2.5 text-[15px] text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]"
+          className="mt-1.5 w-full resize-none rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-[15px] text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:border-[var(--ink)] focus:ring-[var(--ink)]"
         />
-        <button type="submit" className="mt-3 w-full rounded-full bg-[#62d7e8] py-3 text-[15px] font-bold text-[#2b2119] active:scale-[0.98]">
+        <button type="submit" className="mt-3 min-h-12 w-full rounded-full bg-[var(--ink)] py-3 text-[15px] font-extrabold text-white active:scale-[0.98]">
           Panggil semua ke ruang rapat
         </button>
-        {error && <p role="alert" className="mt-2 text-sm font-semibold text-[#c2543a]">{error}</p>}
+        {error && <p role="alert" className="mt-2 text-sm font-semibold text-[var(--ink)]">{error}</p>}
       </form>
       )}
 
-      <h3 className="mt-5 text-[15px] font-bold text-[var(--text)]">
+      <h3 className="mt-6 text-[18px] font-extrabold text-[var(--text)]">
         Hasil rapat
         {meetings.length > 0 && <span className="ml-2 text-[12.5px] font-semibold text-[var(--dim)]">{meetings.length} rapat tersimpan</span>}
       </h3>
       {meetings.length === 0 ? (
-        <div className="mt-2.5 rounded-3xl bg-[var(--chip)] p-6 text-center">
-          <p className="text-3xl">🪑</p>
-          <p className="mt-2 font-bold text-[var(--text)]">Belum pernah rapat.</p>
+        <div className="mt-2.5 ui-card p-7 text-center">
+          <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[var(--ink)] text-white" aria-hidden="true"><Icon d={ICONS.rapat} size={20} /></span>
+          <p className="mt-3 text-[17px] font-extrabold text-[var(--text)]">Belum pernah rapat.</p>
           <p className="mx-auto mt-1 max-w-xs text-sm text-[var(--dim)]">
             Ruangannya sudah siap. Kasih satu topik di atas, nanti karyawanmu jalan sendiri ke sana.
           </p>
@@ -3530,13 +3665,13 @@ function MeetingsBoard({
           {meetings.map((meeting) => {
             const open = openId === meeting.id;
             return (
-              <li key={meeting.id} id={`meeting-${meeting.id}`} className="scroll-mt-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+              <li key={meeting.id} id={`meeting-${meeting.id}`} className="scroll-mt-3 ui-card p-5">
                 <p className="text-[11.5px] font-semibold text-[var(--dim)]">{taskTime(meeting.createdAt)}</p>
                 <p className="mt-0.5 text-[15px] font-bold leading-snug text-[var(--text)]">{meeting.topic}</p>
 
                 {meeting.decisions.length > 0 && (
                   <>
-                    <p className="mt-2.5 text-[12px] font-bold uppercase tracking-wide text-[var(--accent)]">Keputusan</p>
+                    <p className="mt-2.5 text-[12px] font-extrabold text-[var(--ink)]">Keputusan</p>
                     <ul className="mt-1 grid gap-1">
                       {meeting.decisions.map((d) => (
                         <li key={d} className="flex gap-2 text-[13.5px] leading-snug text-[var(--text)]">
@@ -3551,13 +3686,13 @@ function MeetingsBoard({
                 {meeting.followups.length > 0 && (
                   <>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <p className="text-[12px] font-bold uppercase tracking-wide text-[var(--accent)]">Tindak lanjut</p>
+                      <p className="text-[12px] font-extrabold text-[var(--ink)]">Tindak lanjut</p>
                       <button
                         type="button"
                         disabled={delegate.isPending}
                         aria-label={`Jalankan semua tindak lanjut rapat: ${meeting.topic.slice(0, 40)}`}
                         onClick={() => delegate.mutate({ id: meeting.id })}
-                        className="ml-auto rounded-full bg-[#62d7e8] px-3.5 py-1.5 text-[12.5px] font-bold text-[#2b2119] active:scale-95 disabled:opacity-55"
+                        className="ml-auto rounded-full bg-[var(--ink)] px-3.5 py-1.5 text-[12.5px] font-bold text-white active:scale-95 disabled:opacity-55"
                       >
                         Jalankan semua tindak lanjut
                       </button>
@@ -3575,7 +3710,7 @@ function MeetingsBoard({
                             !task.parentTaskId && task.status !== "gagal",
                         );
                         return (
-                          <li key={key} className="flex items-start gap-2.5 rounded-2xl bg-[var(--chip)] px-3 py-2.5">
+                          <li key={key} className="flex items-start gap-2.5 ui-inner-card px-3.5 py-3">
                             {owner && <Avatar look={owner.look} bg={avatarBg(owner.id)} className="h-11 w-10 shrink-0 rounded-xl" />}
                             <div className="min-w-0 flex-1">
                               <p className="text-[13px] font-bold leading-tight text-[var(--text)]">
@@ -3587,7 +3722,7 @@ function MeetingsBoard({
                                 disabled={!owner || Boolean(existing) || delegate.isPending}
                                 aria-label={`Jalankan tugas tindak lanjut ke ${owner?.name ?? f.npcId}: ${f.task.slice(0, 40)}`}
                                 onClick={() => delegate.mutate({ id: meeting.id, npcId: f.npcId })}
-                                className="mt-1.5 rounded-full bg-[#26313a] px-3.5 py-1.5 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95 disabled:opacity-55"
+                                className="mt-1.5 min-h-10 rounded-full bg-[var(--ink)] px-4 py-2 text-[12.5px] font-bold text-white active:scale-95 disabled:opacity-55"
                               >
                                 {!owner
                                   ? "Karyawan sudah dihapus"
@@ -3611,7 +3746,7 @@ function MeetingsBoard({
 
                 {open && (
                   <>
-                    <p className="mt-3 text-[12px] font-bold uppercase tracking-wide text-[var(--accent)]">Diskusinya</p>
+                    <p className="mt-3 text-[12px] font-extrabold text-[var(--ink)]">Diskusinya</p>
                     <div className="mt-1.5 grid gap-2">
                       {meeting.discussion.map((turn, i) => {
                         const speaker = employees.find((n) => n.id === turn.npcId);
@@ -3634,7 +3769,7 @@ function MeetingsBoard({
                     type="button"
                     aria-label={`${open ? "Tutup" : "Baca"} diskusi rapat: ${meeting.topic.slice(0, 40)}`}
                     onClick={() => setOpenId(open ? null : meeting.id)}
-                    className="rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                    className="min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
                   >
                     {open ? "Tutup diskusi" : "Baca diskusinya"}
                   </button>
@@ -3663,7 +3798,7 @@ function MeetingsBoard({
                         setError("Belum bisa menyalin dari sini — buka diskusinya lalu salin manual ya.");
                       }
                     }}
-                    className="rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                    className="min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
                   >
                     {copiedId === meeting.id ? "Tersalin ✓" : "Salin notulen"}
                   </button>
@@ -3671,7 +3806,7 @@ function MeetingsBoard({
                     type="button"
                     aria-label={`Hapus rapat: ${meeting.topic.slice(0, 40)}`}
                     onClick={() => remove.mutate(meeting.id)}
-                    className="rounded-full bg-[var(--chip)] px-3.5 py-1.5 text-[12.5px] font-bold text-[#c2543a] active:scale-95"
+                    className="min-h-10 rounded-full bg-[var(--chip)] px-4 py-2 text-[12.5px] font-bold text-[var(--ink)] active:scale-95"
                   >
                     Hapus
                   </button>
@@ -3710,7 +3845,7 @@ function ColorDots<T extends string>({
           aria-label={`${labelPrefix} ${o.label}`}
           aria-pressed={value === o.id}
           onClick={() => onChange(o.id)}
-          className={`h-10 w-10 rounded-full border-2 active:scale-90 ${value === o.id ? "border-[#2b2119] ring-2 ring-[#62d7e8] ring-offset-2 ring-offset-[var(--bg)]" : "border-black/20"}`}
+          className={`h-10 w-10 rounded-full border-2 active:scale-90 ${value === o.id ? "border-[var(--ink)] ring-2 ring-[var(--ink)] ring-offset-2 ring-offset-white" : "border-black/20"}`}
           style={{ backgroundColor: o.hex }}
         />
       ))}
@@ -3752,7 +3887,7 @@ function NotesBoard({ notes, onChanged, showToast }: { notes: Note[]; onChanged:
     <div>
       <p className="text-sm text-[var(--dim)]">Ide, pengingat, atau daftar garapan — tempel di sini, nanti muncul beneran di papan di atrium.</p>
       <form
-        className="mt-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5"
+        className="mt-3 ui-card p-5"
         onSubmit={(event) => {
           event.preventDefault();
           if (!text.trim()) {
@@ -3770,7 +3905,7 @@ function NotesBoard({ notes, onChanged, showToast }: { notes: Note[]; onChanged:
           onChange={(event) => setText(event.target.value)}
           placeholder="Misalnya: ingat cek prioritas minggu ini…"
           rows={2}
-          className="mt-1.5 w-full resize-none rounded-2xl bg-[var(--chip)] px-3.5 py-2.5 text-[15px] text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]"
+          className="mt-1.5 w-full resize-none rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-[15px] text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:border-[var(--ink)] focus:ring-[var(--ink)]"
         />
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <ColorDots
@@ -3779,28 +3914,28 @@ function NotesBoard({ notes, onChanged, showToast }: { notes: Note[]; onChanged:
             onChange={setColor}
             labelPrefix="Warna catatan"
           />
-          <button type="submit" disabled={add.isPending} className="rounded-full bg-[#62d7e8] px-5 py-2.5 text-sm font-bold text-[#2b2119] active:scale-95 disabled:opacity-60">
+          <button type="submit" disabled={add.isPending} className="rounded-full bg-[var(--ink)] px-5 py-2.5 text-sm font-extrabold text-white active:scale-95 disabled:opacity-60">
             {add.isPending ? "Nempel…" : "Tempel catatan"}
           </button>
         </div>
-        {error && <p role="alert" className="mt-2 text-sm font-semibold text-[#c2543a]">{error}</p>}
+        {error && <p role="alert" className="mt-2 text-sm font-semibold text-[var(--ink)]">{error}</p>}
       </form>
 
       {notes.length === 0 ? (
-        <div className="mt-4 rounded-3xl bg-[#46525c] p-6 text-center shadow-inner">
-          <p className="text-3xl">📌</p>
-          <p className="mt-2 font-bold text-[#d7e6ea]">Papannya masih kosong.</p>
-          <p className="mx-auto mt-1 max-w-xs text-sm text-[#a9bcc2]">Ide pertama biasanya yang paling berani. Tempel satu di atas.</p>
+        <div className="ui-card-black mt-4 p-7 text-center">
+          <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-white text-[var(--ink)]" aria-hidden="true"><Icon d={ICONS.papan} size={20} /></span>
+          <p className="mt-3 text-[17px] font-extrabold text-white">Papannya masih kosong.</p>
+          <p className="mx-auto mt-1 max-w-xs text-sm text-[#bdbdbd]">Ide pertama biasanya yang paling berani. Tempel satu di atas.</p>
         </div>
       ) : (
-        <ul className="mt-4 grid grid-cols-2 gap-3 rounded-3xl bg-[#46525c] p-3.5 shadow-inner sm:grid-cols-3">
-          {notes.map((note, i) => (
+        <ul className="ui-card-black mt-4 grid grid-cols-2 gap-3 p-4 sm:grid-cols-3">
+          {notes.map((note) => (
             <li
               key={note.id}
-              className="relative flex min-h-[132px] flex-col p-3 pt-4 text-[#2b2119] shadow-[0_5px_12px_rgba(60,40,15,0.35)]"
-              style={{ backgroundColor: NOTE_HEX[note.color], transform: `rotate(${((i * 37) % 7) - 3}deg)` }}
+              className="relative flex min-h-[140px] flex-col rounded-[20px] p-3.5 pt-4 text-[var(--ink)]"
+              style={{ backgroundColor: NOTE_HEX[note.color] }}
             >
-              <span className={`absolute -top-1.5 left-1/2 h-3.5 w-3.5 -translate-x-1/2 rounded-full shadow ${i % 2 ? "bg-[#1d8aa8]" : "bg-[#e0654a]"}`} />
+              <span className="absolute -top-1.5 left-1/2 h-3.5 w-3.5 -translate-x-1/2 rounded-full bg-[var(--ink)] ring-2 ring-white" />
               {editing?.id === note.id ? (
                 <>
                   <textarea
@@ -3818,7 +3953,7 @@ function NotesBoard({ notes, onChanged, showToast }: { notes: Note[]; onChanged:
                         type="button"
                         aria-label={`Ganti warna jadi ${c.label}`}
                         onClick={() => setEditing({ ...editing, color: c.id })}
-                        className={`h-6 w-6 rounded-full border ${editing.color === c.id ? "border-[#2b2119] ring-2 ring-white" : "border-black/20"}`}
+                        className={`h-6 w-6 rounded-full border ${editing.color === c.id ? "border-[var(--ink)] ring-2 ring-white" : "border-black/20"}`}
                         style={{ backgroundColor: NOTE_HEX[c.id] }}
                       />
                     ))}
@@ -3833,11 +3968,11 @@ function NotesBoard({ notes, onChanged, showToast }: { notes: Note[]; onChanged:
                         }
                         update.mutate({ ...editing, text: editing.text.trim() });
                       }}
-                      className="rounded-full bg-[#2b2119] px-3 py-1.5 text-xs font-bold text-white"
+                      className="min-h-9 rounded-full bg-[var(--ink)] px-3.5 py-2 text-xs font-extrabold text-white"
                     >
                       Simpan
                     </button>
-                    <button type="button" onClick={() => setEditing(null)} className="rounded-full bg-black/10 px-3 py-1.5 text-xs font-bold">
+                    <button type="button" onClick={() => setEditing(null)} className="min-h-9 rounded-full bg-black/10 px-3.5 py-2 text-xs font-extrabold">
                       Batal
                     </button>
                   </div>
@@ -3849,10 +3984,10 @@ function NotesBoard({ notes, onChanged, showToast }: { notes: Note[]; onChanged:
                     {new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(note.createdAt))}
                   </p>
                   <div className="mt-1.5 flex gap-1.5">
-                    <button type="button" aria-label={`Ubah catatan: ${note.text.slice(0, 40)}`} onClick={() => setEditing({ id: note.id, text: note.text, color: note.color })} className="rounded-full bg-black/10 px-3 py-1.5 text-xs font-bold active:scale-95">
+                    <button type="button" aria-label={`Ubah catatan: ${note.text.slice(0, 40)}`} onClick={() => setEditing({ id: note.id, text: note.text, color: note.color })} className="min-h-9 rounded-full bg-black/10 px-3.5 py-2 text-xs font-extrabold active:scale-95">
                       Ubah
                     </button>
-                    <button type="button" aria-label={`Copot catatan: ${note.text.slice(0, 40)}`} onClick={() => remove.mutate(note.id)} className="rounded-full bg-black/10 px-3 py-1.5 text-xs font-bold text-[#8a2f1c] active:scale-95">
+                    <button type="button" aria-label={`Copot catatan: ${note.text.slice(0, 40)}`} onClick={() => remove.mutate(note.id)} className="min-h-9 rounded-full bg-black/10 px-3.5 py-2 text-xs font-extrabold text-[var(--ink)] active:scale-95">
                       Copot
                     </button>
                   </div>
@@ -3875,7 +4010,7 @@ function ChoiceRow<T extends string>({ options, value, onChange }: { options: Ar
           type="button"
           aria-pressed={value === o.id}
           onClick={() => onChange(o.id)}
-          className={`rounded-full px-3.5 py-2 text-[13px] font-bold active:scale-95 ${value === o.id ? "bg-[#26313a] text-[#a5f0f8]" : "bg-[var(--chip)] text-[var(--text)]"}`}
+          className={`min-h-11 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-95 ${value === o.id ? "bg-[var(--ink)] text-white" : "bg-[var(--chip)] text-[var(--text)]"}`}
         >
           {o.label}
         </button>
@@ -3887,14 +4022,14 @@ function ChoiceRow<T extends string>({ options, value, onChange }: { options: Ar
 function Field({ label: labelText, children }: { label: string; children: ReactNode }) {
   return (
     <div className="mt-4">
-      <p className="mb-2 text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">{labelText}</p>
+      <p className="mb-2 text-[13px] font-extrabold text-[var(--ink)]">{labelText}</p>
       {children}
     </div>
   );
 }
 
 const INPUT_CLASS =
-  "w-full rounded-2xl bg-[var(--chip)] px-3.5 py-2.5 text-[15px] text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:ring-2 focus:ring-[var(--accent)]";
+  "min-h-12 w-full rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-[15px] font-semibold text-[var(--text)] outline-none placeholder:font-semibold placeholder:text-[var(--dim)] focus:border-[var(--ink)] focus:ring-2 focus:ring-[var(--ink)]";
 
 function EmployeeEditor({
   initial,
@@ -3966,6 +4101,7 @@ function EmployeeEditor({
 
   return (
     <form
+      className="ui-card p-5"
       onSubmit={(event) => {
         event.preventDefault();
         if (!name.trim()) {
@@ -4014,7 +4150,7 @@ function EmployeeEditor({
       </Field>
 
       {source === "library" ? (
-        <div className="mt-3 grid grid-cols-4 gap-1.5 sm:gap-2" role="group" aria-label="Pustaka karakter">
+        <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4" role="group" aria-label="Pustaka karakter">
           {CHARACTER_LIBRARY.map((character) => (
             <button
               key={character.id}
@@ -4022,9 +4158,9 @@ function EmployeeEditor({
               aria-label={`Pilih ${character.label}`}
               aria-pressed={libraryId === character.id}
               onClick={() => setLibraryId(character.id)}
-              className={`rounded-2xl border-2 px-1 py-2 text-center active:scale-95 ${
+              className={`rounded-[22px] border-2 px-1 py-2 text-center active:scale-95 ${
                 libraryId === character.id
-                  ? "border-[#62d7e8] bg-[var(--surface)] shadow"
+                  ? "border-[var(--ink)] bg-white ui-shadow-soft"
                   : "border-transparent bg-[var(--chip)]"
               }`}
             >
@@ -4034,25 +4170,23 @@ function EmployeeEditor({
           ))}
         </div>
       ) : (
-        <div className="mt-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <div className="ui-inner-card mt-3 p-4">
           <div className="flex flex-wrap items-center gap-4">
             {imageDataUrl ? (
               <Avatar
                 look={{ ...GENERIC_LOOK, imageUrl: imageDataUrl }}
-                bg="#c3e2ec"
-                className="h-32 w-28 shrink-0 rounded-3xl"
+                bg="#eeeeee"
+                className="h-32 w-28 shrink-0 rounded-[26px]"
               />
             ) : (
-              <div className="grid h-32 w-28 shrink-0 place-items-center rounded-3xl bg-[var(--chip)] text-3xl" aria-hidden="true">
-                🧍
-              </div>
+              <div className="grid h-32 w-28 shrink-0 place-items-center rounded-[26px] bg-[var(--chip)] text-[var(--dim)]" aria-hidden="true"><Icon d={ICONS.karakter} size={34} /></div>
             )}
             <div className="min-w-[190px] flex-1">
               <p className="font-bold text-[var(--text)]">Gambar karakter sendiri</p>
               <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
                 Paling rapi memakai gambar satu karakter tampak penuh, latar transparan, PNG atau WebP. Gambar diperkecil otomatis dan disimpan lokal.
               </p>
-              <label className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#26313a] px-4 py-2.5 text-sm font-bold text-[#a5f0f8] active:scale-95">
+              <label className="mt-3 inline-flex cursor-pointer items-center gap-1.5 min-h-11 rounded-full bg-[var(--ink)] px-4 py-2.5 text-sm font-extrabold text-white active:scale-95">
                 <Icon d={ICONS.upload} size={16} />
                 {imageBusy ? "Mengolah gambar…" : imageDataUrl ? "Ganti gambar" : "Pilih gambar"}
                 <input
@@ -4071,7 +4205,7 @@ function EmployeeEditor({
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
         <div>
-          <label htmlFor="employee-name" className="text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+          <label htmlFor="employee-name" className="text-[13px] font-extrabold text-[var(--ink)]">
             Nama karyawan
           </label>
           <input
@@ -4086,7 +4220,7 @@ function EmployeeEditor({
           />
         </div>
         <div>
-          <label htmlFor="employee-role" className="text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+          <label htmlFor="employee-role" className="text-[13px] font-extrabold text-[var(--ink)]">
             Jabatan <span className="normal-case">(boleh kosong)</span>
           </label>
           <input
@@ -4101,7 +4235,7 @@ function EmployeeEditor({
         </div>
       </div>
 
-      <label htmlFor="employee-jobdesk" className="mt-4 block text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+      <label htmlFor="employee-jobdesk" className="mt-4 block text-[13px] font-extrabold text-[var(--ink)]">
         Jobdesk
       </label>
       <textarea
@@ -4121,7 +4255,7 @@ function EmployeeEditor({
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
         <div>
-          <label htmlFor="employee-harness" className="text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+          <label htmlFor="employee-harness" className="text-[13px] font-extrabold text-[var(--ink)]">
             Otak (harness)
           </label>
           <select
@@ -4143,7 +4277,7 @@ function EmployeeEditor({
           </p>
         </div>
         <div>
-          <label htmlFor="employee-permission" className="text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+          <label htmlFor="employee-permission" className="text-[13px] font-extrabold text-[var(--ink)]">
             Izin alat
           </label>
           <select
@@ -4166,7 +4300,7 @@ function EmployeeEditor({
         </div>
       </div>
 
-      <label htmlFor="employee-workspace" className="mt-4 block text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+      <label htmlFor="employee-workspace" className="mt-4 block text-[13px] font-extrabold text-[var(--ink)]">
         Folder kerja <span className="normal-case">(boleh kosong)</span>
       </label>
       <input
@@ -4189,9 +4323,9 @@ function EmployeeEditor({
           {skills.map((skill) => (
             <label
               key={skill.id}
-              className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 ${
+              className={`flex cursor-pointer items-start gap-2.5 rounded-[22px] border-2 px-3.5 py-2.5 ${
                 skillIds.includes(skill.id)
-                  ? "border-[#62d7e8] bg-[var(--surface)]"
+                  ? "border-[var(--ink)] bg-white"
                   : "border-transparent bg-[var(--chip)]"
               }`}
             >
@@ -4200,7 +4334,7 @@ function EmployeeEditor({
                 aria-label={`Pasang skill ${skill.name}`}
                 checked={skillIds.includes(skill.id)}
                 onChange={() => toggle(skillIds, setSkillIds, skill.id)}
-                className="mt-1 h-4 w-4 shrink-0"
+                className="mt-1 h-5 w-5 shrink-0 accent-black"
               />
               <span className="min-w-0 flex-1">
                 <span className="text-[14px] font-bold text-[var(--text)]">
@@ -4248,9 +4382,9 @@ function EmployeeEditor({
                     {server.tools.map((tool) => (
                       <label
                         key={tool.key}
-                        className={`flex cursor-pointer items-start gap-2.5 rounded-2xl border-2 px-3.5 py-2.5 ${
+                        className={`flex cursor-pointer items-start gap-2.5 rounded-[22px] border-2 px-3.5 py-2.5 ${
                           mcpTools.includes(tool.key)
-                            ? "border-[#62d7e8] bg-[var(--surface)]"
+                            ? "border-[var(--ink)] bg-white"
                             : "border-transparent bg-[var(--chip)]"
                         }`}
                       >
@@ -4259,7 +4393,7 @@ function EmployeeEditor({
                           aria-label={`Izinkan alat MCP ${tool.name} dari ${server.name}`}
                           checked={mcpTools.includes(tool.key)}
                           onChange={() => toggle(mcpTools, setMcpTools, tool.key)}
-                          className="mt-1 h-4 w-4 shrink-0"
+                          className="mt-1 h-5 w-5 shrink-0 accent-black"
                         />
                         <span className="min-w-0 flex-1">
                           <span className="flex flex-wrap items-center gap-1.5">
@@ -4283,7 +4417,7 @@ function EmployeeEditor({
       </Field>
       </div>
 
-      <label htmlFor="employee-memory" className="mt-4 block text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">
+      <label htmlFor="employee-memory" className="mt-4 block text-[13px] font-extrabold text-[var(--ink)]">
         Memori karyawan
       </label>
       <textarea
@@ -4297,7 +4431,7 @@ function EmployeeEditor({
         className={`${INPUT_CLASS} mt-1.5 resize-none leading-relaxed`}
       />
 
-      {error && <p role="alert" className="mt-3 text-sm font-semibold text-[#c2543a]">{error}</p>}
+      {error && <p role="alert" className="mt-3 text-sm font-semibold text-[var(--ink)]">{error}</p>}
       <div className="mt-5 flex gap-2">
         <button
           type="button"
@@ -4309,7 +4443,7 @@ function EmployeeEditor({
         <button
           type="submit"
           disabled={save.isPending || imageBusy}
-          className="flex-1 rounded-full bg-[#62d7e8] px-5 py-3 text-[15px] font-bold text-[#14242c] active:scale-[0.98] disabled:opacity-55"
+          className="flex-1 rounded-full bg-[var(--ink)] px-5 py-3 text-[15px] font-extrabold text-white active:scale-[0.98] disabled:opacity-55"
         >
           {save.isPending ? "Menyimpan…" : initial ? "Simpan perubahan" : "Masukkan ke kantor"}
         </button>
@@ -4455,7 +4589,7 @@ function HarnessSettingsPanel({
   }
   if (settings.isError || !settings.data || !form) {
     return (
-      <div className="rounded-3xl bg-[#c2543a]/12 p-4">
+      <div className="rounded-3xl bg-[var(--surface-soft)] ring-1 ring-[var(--ink)] p-4">
         <p className="font-bold text-[var(--text)]">Pengaturan harness belum bisa dibuka.</p>
         <p className="mt-1 text-sm text-[var(--dim)]">
           Pastikan server lokal mexoffice masih jalan, lalu coba lagi.
@@ -4463,7 +4597,7 @@ function HarnessSettingsPanel({
         <button
           type="button"
           onClick={() => settings.refetch()}
-          className="mt-3 rounded-full bg-[#26313a] px-4 py-2.5 text-sm font-bold text-[#a5f0f8] active:scale-95"
+          className="mt-3 min-h-11 rounded-full bg-[var(--ink)] px-4 py-2.5 text-sm font-extrabold text-white active:scale-95"
         >
           Coba lagi
         </button>
@@ -4496,9 +4630,35 @@ function HarnessSettingsPanel({
         ? "Token gateway OpenClaw"
         : "API key";
 
+  const mainSaved = settings.data.brains[form.mainHarness];
+  const mainDraft = form.brains[form.mainHarness];
+  const permissionLabel =
+    PERMISSION_OPTIONS.find((option) => option.id === form.permissionMode)?.label ?? form.permissionMode;
+
   return (
     <div>
-      <p className="text-sm leading-snug text-[var(--dim)]">
+      <section aria-label="Ringkasan harness" className="ui-card-black p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="ui-card-label text-[#bdbdbd]">Harness utama</p>
+            <h3 className="mt-2 truncate text-[26px] font-extrabold leading-none tracking-[-0.04em]">{mainSaved.label}</h3>
+            <p className="mt-2 truncate text-[13px] font-semibold text-[#bdbdbd]">
+              {mainDraft.model || "Model bawaan atau belum diisi"}
+            </p>
+          </div>
+          <span className={`ui-pill shrink-0 ${mainSaved.configured ? "ui-pill-white" : "bg-white/12 text-white ring-1 ring-white/35"}`}>
+            {mainSaved.configured ? "Siap" : "Belum lengkap"}
+          </span>
+        </div>
+        <div className="mt-5 flex flex-wrap items-end justify-between gap-3 border-t border-white/15 pt-4">
+          <div>
+            <p className="ui-stat-number">{BRAIN_OPTIONS.length}</p>
+            <p className="mt-1 text-[12px] font-bold text-[#bdbdbd]">jalur otak</p>
+          </div>
+          <span className="ui-pill bg-white/12 text-white">Izin: {permissionLabel}</span>
+        </div>
+      </section>
+      <p className="mt-4 text-sm leading-snug text-[var(--dim)]">
         Kantor ini punya satu <strong className="text-[var(--text)]">harness utama</strong> — semua
         karyawan baru otomatis memakainya. Otak karyawan tertentu bisa diganti sendiri dari panel Tim,
         jadi satu kantor bisa isinya campuran API, Claude Code, Codex, OpenCode, Hermes, OpenClaw, dan
@@ -4509,7 +4669,7 @@ function HarnessSettingsPanel({
 
       {groups.map((group) => (
         <div key={group} className="mt-4">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">{group}</p>
+          <p className="text-[13px] font-extrabold text-[var(--ink)]">{group}</p>
           <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label={group}>
             {BRAIN_OPTIONS.filter((brain) => brain.group === group).map((brain) => {
               const item = settings.data.brains[brain.id];
@@ -4525,15 +4685,15 @@ function HarnessSettingsPanel({
                     setNotice("");
                     setError("");
                   }}
-                  className={`relative rounded-2xl border-2 px-3 py-2.5 text-left active:scale-95 ${
+                  className={`relative min-h-[68px] rounded-[22px] border-2 px-3.5 py-3 text-left active:scale-95 ${
                     selected === brain.id
-                      ? "border-[#62d7e8] bg-[var(--surface)] shadow"
+                      ? "border-[var(--ink)] bg-white ui-shadow-soft"
                       : "border-transparent bg-[var(--chip)]"
                   }`}
                 >
                   <span className="flex items-center gap-1.5 text-[13.5px] font-bold leading-tight text-[var(--text)]">
                     <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${item.configured ? "bg-[#4caf7d]" : "bg-[var(--dim)]/50"}`}
+                      className={`h-2 w-2 shrink-0 rounded-full ${item.configured ? "bg-[var(--ink)]" : "bg-white ring-2 ring-[var(--gray-mid)]"}`}
                       aria-hidden="true"
                     />
                     {brain.label}
@@ -4548,16 +4708,16 @@ function HarnessSettingsPanel({
         </div>
       ))}
 
-      <section aria-label={`Pengaturan ${saved.label}`} className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+      <section aria-label={`Pengaturan ${saved.label}`} className="mt-4 ui-card p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="min-w-0 flex-1 text-[16px] font-bold text-[var(--text)]">{saved.label}</h3>
+          <h3 className="min-w-0 flex-1 text-[18px] font-extrabold text-[var(--text)]">{saved.label}</h3>
           {form.mainHarness === selected ? (
-            <span className="rounded-full bg-[#4caf7d] px-3 py-1.5 text-[12px] font-bold text-white">Harness utama</span>
+            <span className="ui-pill ui-pill-black">Harness utama</span>
           ) : (
             <button
               type="button"
               onClick={() => setForm({ ...form, mainHarness: selected })}
-              className="rounded-full bg-[#26313a] px-3.5 py-2 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95"
+              className="min-h-10 rounded-full bg-[var(--ink)] px-4 py-2 text-[12.5px] font-extrabold text-white active:scale-95"
             >
               Jadikan harness utama
             </button>
@@ -4648,7 +4808,7 @@ function HarnessSettingsPanel({
                 <button
                   type="button"
                   onClick={() => update({ apiKey: "", clearApiKey: true })}
-                  className="rounded-full bg-[#c2543a]/14 px-2.5 py-1 font-bold text-[#c2543a] active:scale-95"
+                  className="rounded-full bg-[var(--chip)] px-2.5 py-1 font-bold text-[var(--ink)] active:scale-95"
                 >
                   {draft.clearApiKey ? "Kunci akan dihapus saat disimpan" : "Hapus kunci"}
                 </button>
@@ -4697,12 +4857,12 @@ function HarnessSettingsPanel({
         )}
 
         {notice && (
-          <p role="status" className="mt-3 rounded-2xl bg-[#4caf7d]/14 px-3.5 py-2.5 text-[13px] font-semibold text-[var(--text)]">
+          <p role="status" className="mt-3 rounded-[20px] bg-[var(--surface-soft)] px-4 py-3 text-[13px] font-semibold text-[var(--text)]">
             {notice}
           </p>
         )}
         {error && (
-          <p role="alert" className="mt-3 rounded-2xl bg-[#c2543a]/12 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
+          <p role="alert" className="mt-3 rounded-2xl bg-[var(--surface-soft)] ring-1 ring-[var(--ink)] px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
             {error}
           </p>
         )}
@@ -4710,14 +4870,14 @@ function HarnessSettingsPanel({
           type="button"
           disabled={test.isPending || save.isPending}
           onClick={() => test.mutate()}
-          className="mt-4 rounded-full bg-[var(--chip)] px-5 py-2.5 text-sm font-bold text-[var(--text)] active:scale-95 disabled:opacity-55"
+          className="mt-4 min-h-11 rounded-full bg-[var(--chip)] px-5 py-2.5 text-sm font-extrabold text-[var(--text)] active:scale-95 disabled:opacity-55"
         >
           {test.isPending ? `Menghubungi ${saved.label}…` : `Tes koneksi ${saved.label}`}
         </button>
       </section>
 
-      <section aria-label="Izin alat kantor" className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <h3 className="text-[16px] font-bold text-[var(--text)]">Izin alat kantor</h3>
+      <section aria-label="Izin alat kantor" className="mt-4 ui-card p-5">
+        <h3 className="text-[18px] font-extrabold text-[var(--text)]">Izin alat kantor</h3>
         <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
           Berlaku untuk semua karyawan, dan bisa diganti per karyawan di panel Tim. Saat kartu izin
           muncul, karyawan berhenti dan menunggu jawabanmu — aksinya ditampilkan persis.
@@ -4730,9 +4890,9 @@ function HarnessSettingsPanel({
               aria-label={`Mode izin ${option.label}`}
               aria-pressed={form.permissionMode === option.id}
               onClick={() => setForm({ ...form, permissionMode: option.id })}
-              className={`rounded-2xl border-2 px-3.5 py-2.5 text-left active:scale-[0.99] ${
+              className={`rounded-[22px] border-2 px-3.5 py-2.5 text-left active:scale-[0.99] ${
                 form.permissionMode === option.id
-                  ? "border-[#62d7e8] bg-[var(--surface)] shadow"
+                  ? "border-[var(--ink)] bg-white ui-shadow-soft"
                   : "border-transparent bg-[var(--chip)]"
               }`}
             >
@@ -4741,7 +4901,7 @@ function HarnessSettingsPanel({
             </button>
           ))}
         </div>
-        <p className="mt-3 rounded-2xl bg-[#c2543a]/12 px-3.5 py-2.5 text-[12.5px] font-semibold leading-snug text-[var(--text)]">
+        <p className="mt-3 rounded-2xl bg-[var(--surface-soft)] ring-1 ring-[var(--ink)] px-3.5 py-2.5 text-[12.5px] font-semibold leading-snug text-[var(--text)]">
           Tugas berbahaya selalu minta izin dan tidak bisa dimatikan: hapus file, perintah terminal
           merusak, keluar folder kerja, kirim data ke luar, install, push ke GitHub, dan yang
           mengeluarkan biaya. Harness eksternal juga punya alat bawaannya sendiri — atur izin di
@@ -4761,8 +4921,8 @@ function HarnessSettingsPanel({
         />
       </section>
 
-      <section aria-label="Memori kantor" className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <h3 className="text-[16px] font-bold text-[var(--text)]">Memori kantor</h3>
+      <section aria-label="Memori kantor" className="mt-4 ui-card p-5">
+        <h3 className="text-[18px] font-extrabold text-[var(--text)]">Memori kantor</h3>
         <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
           Dibaca semua karyawan saat ngobrol, tugas, dan rapat. Keputusan rapat ditambahkan sendiri ke
           sini; kamu bisa melihat dan mengedit semuanya. Memori tiap karyawan ada di panel Tim.
@@ -4782,7 +4942,7 @@ function HarnessSettingsPanel({
         type="button"
         disabled={save.isPending || test.isPending}
         onClick={() => save.mutate(form)}
-        className="mt-4 w-full rounded-full bg-[#62d7e8] px-5 py-3.5 text-[15px] font-bold text-[#14242c] active:scale-[0.98] disabled:opacity-55"
+        className="mt-4 min-h-12 w-full rounded-full bg-[var(--ink)] px-5 py-3.5 text-[15px] font-extrabold text-white active:scale-[0.98] disabled:opacity-55"
       >
         {save.isPending ? "Menyimpan…" : "Simpan pengaturan harness"}
       </button>
@@ -4943,27 +5103,27 @@ function AbilitiesPanel({
   return (
     <div>
       {notice && (
-        <p role="status" className="mb-4 rounded-2xl bg-[#4caf7d]/14 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
+        <p role="status" className="mb-4 rounded-[20px] bg-[var(--surface-soft)] px-4 py-3 text-[13px] font-semibold leading-snug text-[var(--text)]">
           {notice}
         </p>
       )}
       {error && (
-        <p role="alert" className="mb-4 rounded-2xl bg-[#c2543a]/12 px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
+        <p role="alert" className="mb-4 rounded-2xl bg-[var(--surface-soft)] ring-1 ring-[var(--ink)] px-3.5 py-2.5 text-[13px] font-semibold leading-snug text-[var(--text)]">
           {error}
         </p>
       )}
 
-      <section aria-label="Skill dan alat per karyawan" className="rounded-3xl bg-[#26313a] p-4 text-[#e6f2f4]">
-        <h3 className="text-[15px] font-bold">
+      <section aria-label="Skill dan alat per karyawan" className="ui-card-black p-5">
+        <h3 className="text-[18px] font-extrabold">
           {section === "skill" ? "Pasang skill ke karyawan" : "Pilih alat MCP per karyawan"}
         </h3>
-        <p className="mt-1 text-[12.5px] leading-snug text-[#a9bcc2]">
+        <p className="mt-1 text-[12.5px] leading-snug text-[#bdbdbd]">
           {section === "skill"
             ? "Skill di bawah belum otomatis dipakai siapa pun. Ketuk nama karyawan untuk langsung membuka Skill & alat miliknya."
             : "Server MCP di bawah belum otomatis dipakai siapa pun. Ketuk nama karyawan untuk memilih alat yang boleh dia lihat."}
         </p>
         {employees.length === 0 ? (
-          <p className="mt-3 rounded-2xl bg-white/10 px-3.5 py-2.5 text-[13px] font-semibold">
+          <p className="mt-3 rounded-[20px] bg-white/10 px-4 py-3 text-[13px] font-semibold">
             Belum ada karyawan. Tambah karyawan dari menu Tim dulu.
           </p>
         ) : (
@@ -4974,7 +5134,7 @@ function AbilitiesPanel({
                 type="button"
                 aria-label={`Skill dan alat ${employee.name}`}
                 onClick={() => onEditEmployeeSkills(employee)}
-                className="rounded-full bg-[#62d7e8] px-3.5 py-2.5 text-[13px] font-bold text-[#14242c] active:scale-95"
+                className="min-h-11 rounded-full bg-white px-4 py-2.5 text-[13px] font-extrabold text-[var(--ink)] active:scale-95"
               >
                 {employee.name} · Skill &amp; alat
               </button>
@@ -4984,13 +5144,13 @@ function AbilitiesPanel({
       </section>
 
       {section === "mcp" && (
-      <section aria-label="Server MCP" className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+      <section aria-label="Server MCP" className="mt-4 ui-card p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="min-w-0 flex-1 text-[16px] font-bold text-[var(--text)]">Server MCP</h3>
+          <h3 className="min-w-0 flex-1 text-[18px] font-extrabold text-[var(--text)]">Server MCP</h3>
           <button
             type="button"
             onClick={() => setServerFormOpen((open) => !open)}
-            className="rounded-full bg-[#26313a] px-3.5 py-2 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95"
+            className="min-h-10 rounded-full bg-[var(--ink)] px-4 py-2 text-[12.5px] font-extrabold text-white active:scale-95"
           >
             {serverFormOpen ? "Tutup formulir" : "Pasang server MCP"}
           </button>
@@ -5004,14 +5164,14 @@ function AbilitiesPanel({
         </p>
 
         {mcpServers.length === 0 && !serverFormOpen && (
-          <p className="mt-3 rounded-2xl bg-[var(--chip)] px-3.5 py-2.5 text-[13px] font-semibold text-[var(--dim)]">
+          <p className="mt-3 rounded-[20px] bg-[var(--chip)] px-4 py-3 text-[13px] font-semibold text-[var(--dim)]">
             Belum ada server MCP. Karyawan tetap punya alat kantor bawaan.
           </p>
         )}
 
         <div className="mt-3 grid gap-3">
           {mcpServers.map((server) => (
-            <article key={server.id} className="rounded-2xl bg-[var(--chip)] px-3.5 py-3">
+            <article key={server.id} className="ui-inner-card px-4 py-3.5">
               <p className="flex flex-wrap items-center gap-1.5 text-[14px] font-bold text-[var(--text)]">
                 {server.name}
                 <span className="rounded-full bg-[var(--surface)] px-2 py-0.5 text-[10.5px] font-bold text-[var(--dim)]">
@@ -5025,7 +5185,7 @@ function AbilitiesPanel({
                   : `${server.url}${server.hasToken ? " · token tersimpan lokal" : ""}${server.headerKeys.length ? ` · header: ${server.headerKeys.join(", ")}` : ""}`}
               </p>
               {server.lastError && (
-                <p className="mt-1.5 rounded-xl bg-[#c2543a]/12 px-3 py-2 text-[12.5px] font-semibold leading-snug text-[var(--text)]">
+                <p className="mt-1.5 rounded-[18px] bg-white px-3.5 py-2.5 ring-1 ring-[var(--ink)] text-[12.5px] font-semibold leading-snug text-[var(--text)]">
                   Belum terhubung: {server.lastError}
                 </p>
               )}
@@ -5034,7 +5194,7 @@ function AbilitiesPanel({
                   {server.tools.map((tool) => {
                     const users = usersOf(tool.key);
                     return (
-                      <li key={tool.key} className="rounded-xl bg-[var(--surface)] px-3 py-2">
+                      <li key={tool.key} className="rounded-[18px] bg-white px-3.5 py-2.5">
                         <p className="flex flex-wrap items-center gap-1.5">
                           <span className="font-game text-[12.5px] font-bold text-[var(--text)]">{tool.name}</span>
                           <ToolLevelBadge level={tool.level} />
@@ -5056,7 +5216,7 @@ function AbilitiesPanel({
                   disabled={refreshServer.isPending}
                   aria-label={`Lihat alat ${server.name} lagi`}
                   onClick={() => refreshServer.mutate(server.id)}
-                  className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95 disabled:opacity-55"
+                  className="min-h-10 rounded-full bg-white px-4 py-2 text-[12.5px] font-bold text-[var(--text)] active:scale-95 disabled:opacity-55"
                 >
                   {refreshServer.isPending ? "Menghubungi server…" : "Lihat alat lagi"}
                 </button>
@@ -5066,14 +5226,14 @@ function AbilitiesPanel({
                       type="button"
                       disabled={removeServer.isPending}
                       onClick={() => removeServer.mutate(server.id)}
-                      className="rounded-full bg-[#c2543a] px-3.5 py-1.5 text-[12.5px] font-bold text-white active:scale-95 disabled:opacity-55"
+                      className="min-h-10 rounded-full bg-[var(--ink)] px-4 py-2 text-[12.5px] font-bold text-white active:scale-95 disabled:opacity-55"
                     >
                       Ya, hapus server ini
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmId("")}
-                      className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                      className="min-h-10 rounded-full bg-white px-4 py-2 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
                     >
                       Batal
                     </button>
@@ -5083,7 +5243,7 @@ function AbilitiesPanel({
                     type="button"
                     aria-label={`Hapus server MCP ${server.name}`}
                     onClick={() => setConfirmId(`mcp-${server.id}`)}
-                    className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[#c2543a] active:scale-95"
+                    className="min-h-10 rounded-full bg-white px-4 py-2 text-[12.5px] font-bold text-[var(--ink)] active:scale-95"
                   >
                     Hapus
                   </button>
@@ -5095,7 +5255,7 @@ function AbilitiesPanel({
 
         {serverFormOpen && (
           <form
-            className="mt-3 rounded-2xl border border-[var(--border)] p-3.5"
+            className="ui-inner-card mt-3 p-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (!serverName.trim()) return setError("Nama server MCP belum diisi.");
@@ -5167,7 +5327,7 @@ function AbilitiesPanel({
             <button
               type="submit"
               disabled={addServer.isPending}
-              className="mt-4 w-full rounded-full bg-[#62d7e8] px-5 py-3 text-[14px] font-bold text-[#14242c] active:scale-[0.98] disabled:opacity-55"
+              className="mt-4 min-h-12 w-full rounded-full bg-[var(--ink)] px-5 py-3 text-[14px] font-extrabold text-white active:scale-[0.98] disabled:opacity-55"
             >
               {addServer.isPending ? "Menghubungi server dan membaca alatnya…" : "Pasang dan lihat alatnya"}
             </button>
@@ -5177,9 +5337,9 @@ function AbilitiesPanel({
       )}
 
       {section === "skill" && (
-      <section aria-label="Skill kantor" className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
+      <section aria-label="Skill kantor" className="mt-4 ui-card p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="min-w-0 flex-1 text-[16px] font-bold text-[var(--text)]">Skill</h3>
+          <h3 className="min-w-0 flex-1 text-[18px] font-extrabold text-[var(--text)]">Skill</h3>
           <button
             type="button"
             onClick={() => {
@@ -5190,7 +5350,7 @@ function AbilitiesPanel({
               setSkillTools([]);
               setSkillFormOpen((open) => !open);
             }}
-            className="rounded-full bg-[#26313a] px-3.5 py-2 text-[12.5px] font-bold text-[#a5f0f8] active:scale-95"
+            className="min-h-10 rounded-full bg-[var(--ink)] px-4 py-2 text-[12.5px] font-extrabold text-white active:scale-95"
           >
             {skillFormOpen ? "Tutup formulir" : "Buat skill sendiri"}
           </button>
@@ -5205,7 +5365,7 @@ function AbilitiesPanel({
           {skills.map((skill) => {
             const users = employees.filter((employee) => employee.skillIds.includes(skill.id));
             return (
-              <article key={skill.id} className="rounded-2xl bg-[var(--chip)] px-3.5 py-3">
+              <article key={skill.id} className="ui-inner-card px-4 py-3.5">
                 <p className="flex flex-wrap items-center gap-1.5 text-[14px] font-bold text-[var(--text)]">
                   {skill.name}
                   {skill.example && (
@@ -5246,7 +5406,7 @@ function AbilitiesPanel({
                         setSkillTools(skill.tools);
                         setSkillFormOpen(true);
                       }}
-                      className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                      className="min-h-10 rounded-full bg-white px-4 py-2 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
                     >
                       Edit
                     </button>
@@ -5256,14 +5416,14 @@ function AbilitiesPanel({
                           type="button"
                           disabled={removeSkill.isPending}
                           onClick={() => removeSkill.mutate(skill.id)}
-                          className="rounded-full bg-[#c2543a] px-3.5 py-1.5 text-[12.5px] font-bold text-white active:scale-95 disabled:opacity-55"
+                          className="min-h-10 rounded-full bg-[var(--ink)] px-4 py-2 text-[12.5px] font-bold text-white active:scale-95 disabled:opacity-55"
                         >
                           Ya, hapus skill ini
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmId("")}
-                          className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
+                          className="min-h-10 rounded-full bg-white px-4 py-2 text-[12.5px] font-bold text-[var(--text)] active:scale-95"
                         >
                           Batal
                         </button>
@@ -5273,7 +5433,7 @@ function AbilitiesPanel({
                         type="button"
                         aria-label={`Hapus skill ${skill.name}`}
                         onClick={() => setConfirmId(`skill-${skill.id}`)}
-                        className="rounded-full bg-[var(--surface)] px-3.5 py-1.5 text-[12.5px] font-bold text-[#c2543a] active:scale-95"
+                        className="min-h-10 rounded-full bg-white px-4 py-2 text-[12.5px] font-bold text-[var(--ink)] active:scale-95"
                       >
                         Hapus
                       </button>
@@ -5287,7 +5447,7 @@ function AbilitiesPanel({
 
         {skillFormOpen && (
           <form
-            className="mt-3 rounded-2xl border border-[var(--border)] p-3.5"
+            className="ui-inner-card mt-3 p-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (!skillName.trim()) return setError("Nama skill belum diisi.");
@@ -5320,28 +5480,28 @@ function AbilitiesPanel({
             </p>
             <div className="mt-2 grid gap-1.5">
               {BUILTIN_TOOLS.map((tool) => (
-                <label key={tool.id} className="flex cursor-pointer items-center gap-2.5 rounded-2xl bg-[var(--chip)] px-3.5 py-2.5">
+                <label key={tool.id} className="flex cursor-pointer items-center gap-2.5 rounded-[20px] bg-[var(--chip)] px-4 py-3">
                   <input
                     type="checkbox"
                     aria-label={`Izinkan ${tool.label} di skill ini`}
                     checked={skillTools.includes(tool.id)}
                     onChange={() => setSkillTools((list) =>
                       list.includes(tool.id) ? list.filter((item) => item !== tool.id) : [...list, tool.id])}
-                    className="h-4 w-4 shrink-0"
+                    className="h-5 w-5 shrink-0 accent-black"
                   />
                   <span className="text-[13px] font-bold text-[var(--text)]">{tool.label}</span>
                   <span className="font-game text-[11px] text-[var(--dim)]">{tool.id}</span>
                 </label>
               ))}
               {mcpServers.flatMap((server) => server.tools).map((tool) => (
-                <label key={tool.key} className="flex cursor-pointer items-start gap-2.5 rounded-2xl bg-[var(--chip)] px-3.5 py-2.5">
+                <label key={tool.key} className="flex cursor-pointer items-start gap-2.5 rounded-[20px] bg-[var(--chip)] px-4 py-3">
                   <input
                     type="checkbox"
                     aria-label={`Izinkan alat MCP ${tool.name} dari ${tool.serverName} di skill ini`}
                     checked={skillTools.includes(tool.key)}
                     onChange={() => setSkillTools((list) =>
                       list.includes(tool.key) ? list.filter((item) => item !== tool.key) : [...list, tool.key])}
-                    className="mt-0.5 h-4 w-4 shrink-0"
+                    className="mt-0.5 h-5 w-5 shrink-0 accent-black"
                   />
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
@@ -5358,7 +5518,7 @@ function AbilitiesPanel({
             <button
               type="submit"
               disabled={saveSkill.isPending}
-              className="mt-4 w-full rounded-full bg-[#62d7e8] px-5 py-3 text-[14px] font-bold text-[#14242c] active:scale-[0.98] disabled:opacity-55"
+              className="mt-4 min-h-12 w-full rounded-full bg-[var(--ink)] px-5 py-3 text-[14px] font-extrabold text-white active:scale-[0.98] disabled:opacity-55"
             >
               {saveSkill.isPending ? "Menyimpan…" : editingSkillId ? "Simpan skill" : "Buat skill"}
             </button>
@@ -5466,28 +5626,28 @@ function CharacterEditor({ initial, onSaved }: { initial: OfficeProfile; onSaved
         save.mutate();
       }}
     >
-      <div className="flex gap-4">
+      <div className="ui-card flex flex-col gap-4 p-5 sm:flex-row">
         <div className="shrink-0 text-center">
-          <Avatar look={draft} bg="#c3e2ec" className="h-44 w-[150px] rounded-3xl shadow" />
-          <p className="mt-1.5 max-w-[150px] truncate text-sm font-bold text-[var(--text)]">{draft.displayName || "Tanpa nama"}</p>
+          <Avatar look={draft} bg="#eeeeee" className="mx-auto h-44 w-[150px] rounded-[28px]" />
+          <p className="mx-auto mt-2 max-w-[150px] truncate text-sm font-extrabold text-[var(--text)]">{draft.displayName || "Tanpa nama"}</p>
         </div>
         <div className="min-w-0 flex-1">
-          <label htmlFor="display-name" className="text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">Nama karakter</label>
+          <label htmlFor="display-name" className="text-[13px] font-extrabold text-[var(--ink)]">Nama karakter</label>
           <input id="display-name" aria-label="Nama karakter" maxLength={LIMITS.name} required value={draft.displayName} onChange={(e) => set({ displayName: e.target.value })} className={`${INPUT_CLASS} mt-1.5`} />
-          <label htmlFor="office-name" className="mt-3.5 block text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">Nama kantor</label>
+          <label htmlFor="office-name" className="mt-3.5 block text-[13px] font-extrabold text-[var(--ink)]">Nama kantor</label>
           <input id="office-name" aria-label="Nama kantor" maxLength={LIMITS.officeName} required value={draft.officeName} onChange={(e) => set({ officeName: e.target.value })} className={`${INPUT_CLASS} mt-1.5`} />
-          <label htmlFor="status" className="mt-3.5 block text-[13px] font-bold uppercase tracking-wide text-[var(--dim)]">Status</label>
+          <label htmlFor="status" className="mt-3.5 block text-[13px] font-extrabold text-[var(--ink)]">Status</label>
           <input id="status" aria-label="Status" maxLength={LIMITS.status} value={draft.status} onChange={(e) => set({ status: e.target.value })} placeholder="Misalnya: fokus kerja, jangan diganggu" className={`${INPUT_CLASS} mt-1.5`} />
         </div>
       </div>
 
-      <div className="mt-6 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <h3 className="text-[15px] font-bold text-[var(--text)]">Gambar karakter sendiri</h3>
+      <div className="mt-6 ui-card p-5">
+        <h3 className="text-[17px] font-extrabold text-[var(--text)]">Gambar karakter sendiri</h3>
         <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
           Boleh kosong. Kalau diupload, gambar satu karakter tampak penuh dengan latar transparan akan menggantikan karakter generik di bawah.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#26313a] px-4 py-2.5 text-sm font-bold text-[#a5f0f8] active:scale-95">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 min-h-11 rounded-full bg-[var(--ink)] px-4 py-2.5 text-sm font-extrabold text-white active:scale-95">
             <Icon d={ICONS.upload} size={16} />
             {imageBusy ? "Mengolah gambar…" : draft.imageUrl ? "Ganti gambar" : "Upload gambar"}
             <input
@@ -5503,7 +5663,7 @@ function CharacterEditor({ initial, onSaved }: { initial: OfficeProfile; onSaved
             <button
               type="button"
               onClick={() => set({ imageUrl: undefined })}
-              className="rounded-full bg-[var(--chip)] px-4 py-2.5 text-sm font-bold text-[#c2543a] active:scale-95"
+              className="min-h-11 rounded-full bg-[var(--chip)] px-4 py-2.5 text-sm font-extrabold text-[var(--ink)] active:scale-95"
             >
               Hapus gambar
             </button>
@@ -5511,8 +5671,8 @@ function CharacterEditor({ initial, onSaved }: { initial: OfficeProfile; onSaved
         </div>
       </div>
 
-      <div className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <h3 className="text-[15px] font-bold text-[var(--text)]">Karakter generik</h3>
+      <div className="mt-4 ui-card p-5">
+        <h3 className="text-[17px] font-extrabold text-[var(--text)]">Karakter generik</h3>
         {draft.imageUrl && (
           <p className="mt-1 text-[12.5px] text-[var(--dim)]">Gambar upload sedang dipakai; pilihan ini kembali terlihat kalau gambarnya dihapus.</p>
         )}
@@ -5536,8 +5696,8 @@ function CharacterEditor({ initial, onSaved }: { initial: OfficeProfile; onSaved
         </Field>
       </div>
 
-      <div className="mt-4 rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4">
-        <h3 className="text-[15px] font-bold text-[var(--text)]">Sayap belakang</h3>
+      <div className="mt-4 ui-card p-5">
+        <h3 className="text-[17px] font-extrabold text-[var(--text)]">Sayap belakang</h3>
         <p className="mt-1 text-[13px] leading-snug text-[var(--dim)]">
           Satu ruangan ibadah universal di sebelah gym dan kolam. Pilihannya mengubah label, isi ruangan, panel, dan interior 360°-nya. Karyawan tidak dipaksa beribadah; yang mau saja yang mampir.
         </p>
@@ -5564,8 +5724,8 @@ function CharacterEditor({ initial, onSaved }: { initial: OfficeProfile; onSaved
         )}
       </div>
 
-      {error && <p role="alert" className="mt-3 text-sm font-semibold text-[#c2543a]">{error}</p>}
-      <button type="submit" disabled={save.isPending || imageBusy} className="mt-5 w-full rounded-full bg-[#62d7e8] py-3.5 text-[15px] font-bold text-[#2b2119] active:scale-[0.98] disabled:opacity-60">
+      {error && <p role="alert" className="mt-3 text-sm font-semibold text-[var(--ink)]">{error}</p>}
+      <button type="submit" disabled={save.isPending || imageBusy} className="mt-5 min-h-12 w-full rounded-full bg-[var(--ink)] py-3.5 text-[15px] font-extrabold text-white active:scale-[0.98] disabled:opacity-60">
         {save.isPending ? "Menyimpan…" : "Simpan & masuk kantor"}
       </button>
     </form>
