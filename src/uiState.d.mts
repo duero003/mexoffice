@@ -91,3 +91,26 @@ export function chatPhoneSurface(options?: {
   editorOpen?: boolean;
   profileOpen?: boolean;
 }): "daftar" | "utas";
+export const CHAT_DRAFTS_STORAGE_KEY: string;
+export interface ChatDraft {
+  text: string;
+  mode: "pesan" | "tugas";
+  replyToId: number | null;
+  voiceReply: boolean;
+  taskEmployeeId: string;
+}
+export const EMPTY_CHAT_DRAFT: ChatDraft;
+export function normalizeChatDrafts(value: unknown): Record<string, ChatDraft>;
+export function updateChatDraft(
+  current: unknown,
+  conversationId: string,
+  patch: Partial<ChatDraft>,
+): Record<string, ChatDraft>;
+export function shortChatStatus(
+  status: { state: string; label: string } | null | undefined,
+  queue?: Array<{ status: string }>,
+): string;
+export function chatDeliveryState(
+  message: { authorType: string; readByIds?: string[] } | null | undefined,
+): "terkirim" | "dibaca" | null;
+export function chatDayKey(iso: string): string;

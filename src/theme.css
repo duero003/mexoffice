@@ -241,8 +241,9 @@ button:disabled {
 
 /* Chat is one work surface, not a stack of dashboard cards. On a
    wide screen the list lives in the flat sidebar and the thread gets
-   the whole main area. On a phone one of them fills the area under
-   the top bar, and the composer never leaves the screen. */
+   the whole main area. The office top bar is gone in Chat (v0.3.14),
+   so on a phone one surface fills the screen edge to edge and the
+   composer never leaves it. */
 .ui-chat-shell {
   height: 100%;
   min-height: 0;

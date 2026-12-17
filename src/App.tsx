@@ -7,6 +7,8 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -69,23 +71,31 @@ import {
   type VisualQuality,
 } from "./visualQuality.mjs";
 import {
+  CHAT_DRAFTS_STORAGE_KEY,
   CHAT_PINNED_STORAGE_KEY,
+  EMPTY_CHAT_DRAFT,
   SIDEBAR_STORAGE_KEY,
   arrangeChatConversations,
+  chatDayKey,
+  chatDeliveryState,
   chatPhoneSurface,
   cleanViewState,
   escapeUiAction,
   isCleanViewKey,
   navForPanel,
+  normalizeChatDrafts,
   normalizePinnedConversationIds,
   normalizeSidebarMode,
   officePausedForUi,
   panelAfterNav,
   panelSurface,
+  shortChatStatus,
   sidebarAfterAction,
   sidebarSurface,
   togglePinnedConversation,
+  updateChatDraft,
   type ChatConversationFilter,
+  type ChatDraft,
   type MainNavId,
   type PanelId,
   type SidebarMode,
@@ -236,6 +246,7 @@ const ICONS = {
   cari: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3",
   semat: "M9 3.5h6 M10 3.5v6l-2.2 3.5h8.4L14 9.5v-6 M12 13v7.5",
   lanjut: "M9 6l6 6-6 6",
+  balas: "M9 15 4 10l5-5 M4 10h9a7 7 0 0 1 7 7v1",
 };
 
 /**
@@ -507,14 +518,17 @@ function AvatarStack({
   people,
   limit = 5,
   className = "",
+  compact = false,
 }: {
   people: NpcDef[];
   limit?: number;
   className?: string;
+  compact?: boolean;
 }) {
   if (people.length === 0) return null;
   const shown = people.slice(0, limit);
   const extra = people.length - shown.length;
+  const face = compact ? "h-10 w-[34px] rounded-[12px]" : "h-12 w-10 rounded-[16px]";
   return (
     <div className={`flex -space-x-2 ${className}`} aria-hidden="true">
       {shown.map((person) => (
@@ -522,11 +536,11 @@ function AvatarStack({
           key={person.id}
           look={person.look}
           bg={avatarBg(person.id)}
-          className="h-12 w-10 shrink-0 rounded-[16px] border-2 border-white"
+          className={`${face} shrink-0 border-2 border-white`}
         />
       ))}
       {extra > 0 && (
-        <span className="grid h-12 min-w-10 shrink-0 place-items-center rounded-[16px] border-2 border-white bg-[var(--ink)] px-1 text-[12px] font-extrabold text-white">
+        <span className={`grid ${compact ? "h-10 min-w-[34px] rounded-[12px]" : "h-12 min-w-10 rounded-[16px]"} shrink-0 place-items-center border-2 border-white bg-[var(--ink)] px-1 text-[12px] font-extrabold text-white`}>
           +{extra}
         </span>
       )}
@@ -1644,7 +1658,7 @@ export function App() {
               </button>
             </div>
             <p className="ui-wrap-text mt-2 px-1 text-[11.5px] font-semibold text-[var(--dim)]">
-              {profile.officeName} · v0.3.13
+              {profile.officeName} · v0.3.14
             </p>
           </div>
         )}
@@ -1819,7 +1833,11 @@ export function App() {
           sidebar is hidden, the column and bar start at the left. */}
       <div className="ui-office-column flex min-w-0 flex-1 flex-col">
         {/* One fixed 56px line: office name, real harness and visual
-            status, room, and clock. It is never hidden. */}
+            status, room, and clock. Chat is the one exception the
+            owner circled (v0.3.14): there the office bar is gone
+            outright, so the thread reads like a chat app, and the
+            Kantor button in the chat list is the way back. */}
+        {panel !== "chat" && (
         <header className="ui-top-bar flex items-center gap-2 px-4 lg:px-6">
           {uiHidden ? (
             <button
@@ -1897,6 +1915,7 @@ export function App() {
             </span>
           </button>
         </header>
+        )}
 
         {/* The office itself, with no frame and no stage card around
             it. Full-page menus replace this area; floating menus live
@@ -2306,7 +2325,7 @@ export function App() {
 
       {panel === "chat" && (
         <div className="absolute inset-0 z-40" role="region" aria-label="Chat">
-          <div className={`${panelLeaving ? "page-out pointer-events-none" : "page-in"} ui-page absolute inset-0 flex flex-col overflow-hidden pt-[56px] md:p-3 md:pt-[68px] lg:p-4 lg:pt-[72px]`}>
+          <div className={`${panelLeaving ? "page-out pointer-events-none" : "page-in"} ui-page absolute inset-0 flex flex-col overflow-hidden`}>
             {chatWorkspace.main}
           </div>
         </div>
@@ -3047,13 +3066,61 @@ function CapabilityBadges({ capabilities }: { capabilities?: ModelCapabilities }
   );
 }
 
-function chatTime(iso: string): string {
+/** The bubble's clock only. The day belongs to the date separator. */
+function chatClock(iso: string): string {
   return new Intl.DateTimeFormat("id-ID", {
-    day: "numeric",
-    month: "short",
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(iso));
+}
+
+function chatDateLabel(iso: string): string {
+  const date = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (chatDayKey(iso) === chatDayKey(today.toISOString())) return "Hari ini";
+  if (chatDayKey(iso) === chatDayKey(yesterday.toISOString())) return "Kemarin";
+  return new Intl.DateTimeFormat("id-ID", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" as const }),
+  }).format(date);
+}
+
+/**
+ * One tick once the local server stored the owner's message, two
+ * once an employee's job for it really started. The label says it
+ * in words too, so colour never carries the state alone.
+ */
+function ChatTicks({ message }: { message: ChatMessage }) {
+  const state = chatDeliveryState(message);
+  if (!state) return null;
+  const label = state === "dibaca" ? "Dibaca karyawan" : "Terkirim";
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className={state === "dibaca" ? "text-[#8fd8c8]" : "text-[#c9c9c9]"}
+    >
+      <svg
+        width={state === "dibaca" ? 18 : 13}
+        height="11"
+        viewBox={state === "dibaca" ? "0 0 18 11" : "0 0 13 11"}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M1 6.5 4.5 10 11 1.5" />
+        {state === "dibaca" && <path d="M7 6.5 10.5 10 17 1.5" />}
+      </svg>
+    </span>
+  );
 }
 
 function fileSize(bytes: number): string {
@@ -3431,16 +3498,26 @@ function useChatWorkspace({
       return [];
     }
   });
-  const [text, setText] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [mode, setMode] = useState<"pesan" | "tugas">("pesan");
-  const [taskEmployeeId, setTaskEmployeeId] = useState("");
-  const [voiceReply, setVoiceReply] = useState(false);
-  const [notice, setNotice] = useState("");
+  // One draft per conversation, kept in this browser. Leaving Chat
+  // for another menu, or closing the office, never throws a
+  // half-written message away. Picked files cannot go to local
+  // storage, so they stay in memory per conversation instead.
+  const [drafts, setDrafts] = useState<Record<string, ChatDraft>>(() => {
+    try {
+      return normalizeChatDrafts(localStorage.getItem(CHAT_DRAFTS_STORAGE_KEY));
+    } catch {
+      return {};
+    }
+  });
+  const [filesByConversation, setFilesByConversation] = useState<Record<string, File[]>>({});
+  const [notice, setNotice] = useState<{ conversationId: string; text: string } | null>(null);
   const [error, setError] = useState("");
+  const [attachOpen, setAttachOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [speakingId, setSpeakingId] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const longPressRef = useRef<number | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordingChunksRef = useRef<Blob[]>([]);
   const recordingStreamRef = useRef<MediaStream | null>(null);
@@ -3467,6 +3544,36 @@ function useChatWorkspace({
     : [];
   const queue = active ? chat.queue.filter((job) => job.conversationId === active.id) : [];
   const unreadActive = messages.filter((message) => message.authorType !== "bos" && !message.readAt).length;
+  const draft = (active ? drafts[active.id] : undefined) ?? EMPTY_CHAT_DRAFT;
+  const { text, mode, voiceReply } = draft;
+  const taskEmployeeId = active && active.memberIds.includes(draft.taskEmployeeId)
+    ? draft.taskEmployeeId
+    : active?.memberIds[0] ?? "";
+  const files = active ? filesByConversation[active.id] ?? [] : [];
+  const quotedMessage = draft.replyToId
+    ? messages.find((message) => message.id === draft.replyToId) ?? null
+    : null;
+  const saveDraft = (conversationId: string, patch: Partial<ChatDraft>) => {
+    setDrafts((current) => {
+      const next = updateChatDraft(current, conversationId, patch);
+      try {
+        localStorage.setItem(CHAT_DRAFTS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // The draft still applies now if this browser refuses storage.
+      }
+      return next;
+    });
+  };
+  const patchDraft = (patch: Partial<ChatDraft>) => {
+    if (active) saveDraft(active.id, patch);
+  };
+  const setText = (next: string | ((current: string) => string)) =>
+    patchDraft({ text: typeof next === "function" ? next(text) : next });
+  const setFilesFor = (conversationId: string, next: File[]) =>
+    setFilesByConversation((current) => ({ ...current, [conversationId]: next }));
+  const setFiles = (next: File[] | ((current: File[]) => File[])) => {
+    if (active) setFilesFor(active.id, typeof next === "function" ? next(files) : next);
+  };
   const employeeName = (id: string | null) =>
     employees.find((employee) => employee.id === id)?.name ?? "Karyawan lama";
   const npcFor = (id: string | null) => npcs.find((npc) => npc.id === id);
@@ -3475,6 +3582,8 @@ function useChatWorkspace({
     return own[own.length - 1];
   };
   const conversationPreview = (conversation: ChatConversation) => {
+    const ownDraft = drafts[conversation.id]?.text.replace(/\s+/g, " ").trim();
+    if (ownDraft) return `Draf: ${ownDraft}`;
     const last = lastMessage(conversation.id);
     if (!last) return "Belum ada pesan";
     const body = (last.text || "Berkas terlampir").replace(/\s+/g, " ").trim();
@@ -3521,16 +3630,11 @@ function useChatWorkspace({
   };
 
   useEffect(() => {
-    setText("");
-    setFiles([]);
-    setMode("pesan");
-    setVoiceReply(false);
-    setNotice("");
+    // A conversation change only closes the small surfaces. The
+    // draft itself belongs to its conversation and stays put.
     setError("");
+    setAttachOpen(false);
     setProfileOpen(false);
-    setTaskEmployeeId(active?.memberIds[0] ?? "");
-    // A conversation change is the boundary for an unsent composer.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.id]);
 
   useEffect(() => {
@@ -3540,11 +3644,7 @@ function useChatWorkspace({
     setProfileOpen(false);
     setQuery("");
     setConversationFilter("semua");
-    setText("");
-    setFiles([]);
-    setMode("pesan");
-    setVoiceReply(false);
-    setNotice("");
+    setAttachOpen(false);
     setError("");
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
       recordingChunksRef.current = [];
@@ -3556,12 +3656,6 @@ function useChatWorkspace({
     setSpeakingId(null);
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   }, [open]);
-
-  useEffect(() => {
-    if (active && !active.memberIds.includes(taskEmployeeId)) {
-      setTaskEmployeeId(active.memberIds[0] ?? "");
-    }
-  }, [active, taskEmployeeId]);
 
   useEffect(() => {
     if (!open || !active || !unreadActive || editor || profileOpen) return;
@@ -3576,7 +3670,16 @@ function useChatWorkspace({
     if (!open || editor || profileOpen) return;
     const element = scrollRef.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [active?.id, editor, messages.length, open, profileOpen, queue.length]);
+  }, [active?.id, editor, messages.length, notice, open, profileOpen, queue.length]);
+
+  // One line to start, like a chat app, then the column grows with
+  // the message up to a ceiling instead of eating the thread.
+  useEffect(() => {
+    const element = composerRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 132)}px`;
+  }, [active?.id, editor, open, profileOpen, text]);
 
   useEffect(() => () => {
     if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop();
@@ -3585,32 +3688,36 @@ function useChatWorkspace({
   }, []);
 
   const send = useMutation({
-    mutationFn: async () => {
-      if (!active) throw new Error("Percakapannya tidak ketemu.");
-      return api.sendChatMessage({
-        conversationId: active.id,
-        text: text.trim(),
+    mutationFn: async (vars: {
+      conversationId: string;
+      text: string;
+      files: File[];
+      mode: "pesan" | "tugas";
+      taskEmployeeId: string;
+      voiceReply: boolean;
+      replyToId: number | null;
+    }) =>
+      api.sendChatMessage({
+        conversationId: vars.conversationId,
+        text: vars.text,
         playerName,
-        files: await Promise.all(files.map(async (file) => ({
+        files: await Promise.all(vars.files.map(async (file) => ({
           name: file.name,
           dataBase64: await fileBase64(file),
         }))),
-        mode,
-        taskEmployeeId: mode === "tugas" ? taskEmployeeId : "",
-        voiceReply: mode === "pesan" && voiceReply,
-      });
-    },
-    onSuccess: (result) => {
-      setText("");
-      setFiles([]);
-      setVoiceReply(false);
+        mode: vars.mode,
+        taskEmployeeId: vars.mode === "tugas" ? vars.taskEmployeeId : "",
+        voiceReply: vars.mode === "pesan" && vars.voiceReply,
+        replyToId: vars.replyToId,
+      }),
+    onSuccess: (result, vars) => {
+      saveDraft(vars.conversationId, { ...EMPTY_CHAT_DRAFT });
+      setFilesFor(vars.conversationId, []);
+      setAttachOpen(false);
       setError("");
-      setNotice(
-        result.notice ||
-          (result.task
-            ? `Tugas #${result.task.id} dibuat. Hasil dan berkasnya akan dilaporkan ke chat ini.`
-            : ""),
-      );
+      const line = result.notice ||
+        (result.task ? `Tugas #${result.task.id} dibuat · hasilnya kembali ke chat ini` : "");
+      setNotice(line ? { conversationId: vars.conversationId, text: line } : null);
       onChanged();
     },
     onError: (e) => setError(errorMessage(e, "Pesan gagal dikirim. Coba lagi ya.")),
@@ -3621,7 +3728,9 @@ function useChatWorkspace({
       api.transferChatMessage(vars.messageId, vars.employeeId, playerName),
     onSuccess: (result) => {
       chooseConversation(result.conversationId);
-      setNotice(result.notice);
+      setNotice(result.notice
+        ? { conversationId: result.conversationId, text: result.notice }
+        : null);
       setError("");
       onChanged();
       showToast("Berkas dialihkan ke rekan yang mampu.");
@@ -3950,7 +4059,7 @@ function useChatWorkspace({
       sidebar,
       openConversation: chooseConversation,
       main: (
-        <section className="ui-chat-shell min-h-0 flex-1 overflow-hidden bg-white md:rounded-[16px] md:border md:border-[var(--border)]" aria-label="Chat kosong">
+        <section className="ui-chat-shell min-h-0 flex-1 overflow-hidden bg-white" aria-label="Chat kosong">
           <div className="flex h-full min-h-0 flex-col px-3 pb-safe-offset-3 pt-3 md:hidden">{listContent(true)}</div>
           <div className="hidden h-full place-items-center p-6 text-center md:grid">
             <div className="max-w-sm">
@@ -4069,6 +4178,73 @@ function useChatWorkspace({
     </div>
   ) : null;
 
+  // The clean thread (v0.3.14), from the owner's circled screenshot:
+  // one header row, the messages, one composer row. Brain, connection,
+  // and capabilities live in the profile the header opens; voice reply
+  // and file limits live in the attachment menu; a task is one small
+  // toggle beside the column, not half the screen.
+  const authorName = (message: ChatMessage) =>
+    message.authorType === "bos"
+      ? playerName
+      : message.authorType === "sistem"
+        ? "Kantor"
+        : employeeName(message.employeeId);
+  const quoteExcerpt = (message: ChatMessage) =>
+    (message.text ||
+      message.attachmentIds
+        .map((id) => chat.files.find((file) => file.id === id)?.name)
+        .filter(Boolean)
+        .join(", ") ||
+      "Berkas terlampir").replace(/\s+/g, " ").trim();
+  const runningJob = queue.find((job) => job.status === "dikerjakan");
+  const queuedJob = queue.find((job) => job.status === "antrean");
+  const headerStatus = active.employee
+    ? shortChatStatus(
+        displayChatStatus(chat, active.employee.id, activities[active.employee.id]),
+        queue,
+      )
+    : runningJob
+      ? `${employeeName(runningJob.employeeId)} lagi menjawab…`
+      : queuedJob
+        ? `${employeeName(queuedJob.employeeId)} antre menjawab`
+        : `${active.group?.roomName ? `${active.group.roomName} · ` : ""}${active.memberIds.length} anggota`;
+  const startReply = (message: ChatMessage) => {
+    patchDraft({ replyToId: message.id });
+    composerRef.current?.focus();
+  };
+  const clearLongPress = () => {
+    if (longPressRef.current !== null) window.clearTimeout(longPressRef.current);
+    longPressRef.current = null;
+  };
+  const longPressReply = (message: ChatMessage) => ({
+    onPointerDown: (event: ReactPointerEvent) => {
+      // Touch only: on a desktop the reply button does this job, and a
+      // mouse held down is someone selecting text to copy.
+      if (event.pointerType === "mouse") return;
+      if ((event.target as HTMLElement).closest("button, a, audio, input, select, textarea")) return;
+      clearLongPress();
+      longPressRef.current = window.setTimeout(() => startReply(message), 500);
+    },
+    onPointerUp: clearLongPress,
+    onPointerLeave: clearLongPress,
+    onPointerCancel: clearLongPress,
+    onContextMenu: (event: ReactMouseEvent) => {
+      if (longPressRef.current !== null) event.preventDefault();
+    },
+  });
+  const mentionMatch = mode === "pesan" && active.group
+    ? text.match(/(?:^|\s)@([^\s@]*)$/)
+    : null;
+  const mentionQuery = mentionMatch?.[1]?.toLocaleLowerCase("id-ID") ?? "";
+  const mentionOptions = mentionMatch
+    ? [
+        ...active.memberIds
+          .map((id) => employeeName(id))
+          .filter((name) => name.toLocaleLowerCase("id-ID").includes(mentionQuery)),
+        ...("semua".includes(mentionQuery) ? ["semua"] : []),
+      ]
+    : [];
+
   const threadContent = editor ? (
           <ChatGroupEditor
             key={editor === "baru" ? "baru" : editor.id}
@@ -4093,7 +4269,7 @@ function useChatWorkspace({
           />
   ) : profileContent ? profileContent : (
     <>
-            <header className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3 py-3 sm:px-4">
+            <header className="flex shrink-0 items-center gap-1 border-b border-[var(--border)] bg-white px-2 py-1.5 sm:px-3">
               <button
                 type="button"
                 onClick={() => {
@@ -4101,7 +4277,7 @@ function useChatWorkspace({
                   setProfileOpen(false);
                 }}
                 aria-label="Kembali ke daftar percakapan"
-                className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--chip)] active:scale-95 md:hidden"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95 md:hidden"
               >
                 <Icon d={ICONS.kembali} size={16} />
               </button>
@@ -4112,46 +4288,23 @@ function useChatWorkspace({
                   else if (active.group) setEditor(active.group);
                 }}
                 aria-label={active.employee ? `Buka profil ${active.title}` : `Buka pengaturan grup ${active.title}`}
-                className="flex min-h-[68px] min-w-0 flex-1 items-center gap-3 rounded-[16px] px-2 py-1.5 text-left hover:bg-[var(--surface-soft)] active:scale-[0.99]"
+                title={active.employee ? `Profil ${active.title}` : `Pengaturan grup ${active.title}`}
+                className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-[12px] px-1.5 py-1 text-left hover:bg-[var(--surface-soft)] active:scale-[0.99]"
               >
                 {activeNpc ? (
-                  <Avatar look={activeNpc.look} bg={avatarBg(activeNpc.id)} className="h-14 w-12 shrink-0 rounded-[16px]" />
+                  <Avatar look={activeNpc.look} bg={avatarBg(activeNpc.id)} className="h-10 w-[34px] shrink-0 rounded-[12px]" />
                 ) : (
-                  <AvatarStack people={activeMemberNpcs} limit={3} className="shrink-0" />
+                  <AvatarStack people={activeMemberNpcs} limit={3} className="shrink-0" compact />
                 )}
                 <span className="min-w-0 flex-1">
-                  <span className="ui-wrap-text block text-[18px] font-extrabold tracking-[-0.03em]">{active.title}</span>
-                  {active.employee ? (
-                    <>
-                      <span className="mt-0.5 block min-w-0">
-                        <ChatStatusLabel compact status={displayChatStatus(chat, active.employee.id, activities[active.employee.id])} />
-                      </span>
-                      <EmployeeHarnessLine
-                        provider={provider}
-                        employee={active.employee}
-                        className="mt-1 text-[11.5px] font-bold text-[var(--gray-strong)]"
-                      />
-                      <span className="mt-1 flex flex-wrap gap-1">
-                        <CapabilityBadges capabilities={chat.capabilities[active.employee.id]} />
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="ui-wrap-text mt-0.5 block text-[11.5px] font-semibold text-[var(--dim)]">
-                        {active.group?.roomName ? `${active.group.roomName} · ` : ""}
-                        {active.memberIds.map((id) => employeeName(id)).join(", ")}
-                      </span>
-                      <span className="ui-wrap-text mt-0.5 block text-[11.5px] font-semibold text-[var(--dim)]">
-                        {active.group?.autoReply.enabled
-                          ? `Maksimal ${active.group.autoReply.maxResponders} penyahut, cooldown ${active.group.autoReply.cooldownSeconds} detik`
-                          : "Penyahut otomatis mati"}
-                      </span>
-                    </>
-                  )}
-                </span>
-                <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--chip)] px-3 py-2 text-[11.5px] font-extrabold">
-                  {active.employee ? "Profil" : "Pengaturan"}
-                  <Icon d={ICONS.lanjut} size={13} />
+                  <span className="ui-wrap-text block text-[15.5px] font-extrabold tracking-[-0.02em]">{active.title}</span>
+                  <span
+                    className={`ui-one-line text-[11.5px] font-semibold ${runningJob ? "text-[var(--office-teal)]" : "text-[var(--dim)]"}`}
+                    title={headerStatus}
+                    role="status"
+                  >
+                    {headerStatus}
+                  </span>
                 </span>
               </button>
             </header>
@@ -4163,42 +4316,78 @@ function useChatWorkspace({
                   <p className="mt-2 text-[13px] font-semibold leading-snug text-[var(--dim)]">
                     {active.group
                       ? "Sebut @nama untuk jawaban wajib, atau tulis topiknya dan karyawan yang relevan boleh menyahut dalam batas grup."
-                      : "Tanya langsung, lampirkan berkas, rekam voice note, atau ubah mode menjadi Tugas kalau perlu alat dan hasil lengkap."}
+                      : "Tanya langsung, lampirkan berkas, atau rekam voice note. Tombol tugas di samping kolom mengirimnya sebagai tugas beralat."}
                   </p>
                 </div>
               )}
-              <div className="grid gap-3">
-                {messages.map((message) => {
+              <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5">
+                {messages.map((message, index) => {
                   const own = message.authorType === "bos";
                   const system = message.authorType === "sistem";
                   const senderNpc = npcFor(message.employeeId);
                   const attachments = message.attachmentIds
                     .map((id) => chat.files.find((file) => file.id === id))
                     .filter((file): file is ChatFile => Boolean(file));
+                  const quoted = message.replyToId
+                    ? messages.find((candidate) => candidate.id === message.replyToId)
+                    : undefined;
+                  const previous = messages[index - 1];
+                  const separator = !previous ||
+                    chatDayKey(previous.createdAt) !== chatDayKey(message.createdAt)
+                    ? (
+                      <p className="mx-auto my-3 w-fit max-w-full rounded-full bg-white px-3 py-1 text-center text-[11px] font-extrabold text-[var(--dim)] ring-1 ring-[var(--border)]">
+                        {chatDateLabel(message.createdAt)}
+                      </p>
+                    )
+                    : null;
                   if (system) {
                     return (
-                      <p key={message.id} role="status" className="motion-rise mx-auto max-w-[92%] rounded-[16px] bg-white px-4 py-3 text-center text-[12.5px] font-bold leading-snug ring-1 ring-[var(--border)]">
-                        {message.text}
-                        <span className="mt-1 block text-[10.5px] font-semibold text-[var(--dim)]">{chatTime(message.createdAt)}</span>
-                      </p>
+                      <div key={message.id} className="contents">
+                        {separator}
+                        <p role="status" className="motion-rise mx-auto my-1 max-w-[92%] rounded-full bg-white px-3.5 py-1.5 text-center text-[11.5px] font-bold leading-snug text-[var(--gray-strong)] ring-1 ring-[var(--border)]">
+                          {message.text} · {chatClock(message.createdAt)}
+                        </p>
+                      </div>
                     );
                   }
                   return (
-                    <article key={message.id} className={`motion-rise flex min-w-0 gap-2.5 ${own ? "justify-end" : "justify-start"}`}>
-                      {!own && senderNpc && (
-                        <Avatar look={senderNpc.look} bg={avatarBg(senderNpc.id)} className="mt-1 h-11 w-9 shrink-0 rounded-[16px]" />
-                      )}
-                      <div className={`min-w-0 max-w-[88%] rounded-[20px] px-4 py-3 sm:max-w-[76%] ${own ? "rounded-br-md bg-[var(--ink)] text-white" : "rounded-bl-md bg-white ring-1 ring-[var(--border)]"}`}>
-                        <p className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-extrabold ${own ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>
-                          <span>{own ? playerName : employeeName(message.employeeId)}</span>
-                          <span>{chatTime(message.createdAt)}</span>
-                          {message.kind === "tugas" && <span>Tugas #{message.taskId}</span>}
-                          {message.kind === "hasil-tugas" && <span>Hasil tugas #{message.taskId}</span>}
-                          {message.voice && <span>Balasan voice</span>}
-                        </p>
-                        {message.text && (
-                          <p className="mt-1.5 whitespace-pre-wrap break-words text-[14.5px] leading-relaxed">{message.text}</p>
+                    <div key={message.id} className="contents">
+                      {separator}
+                      <article
+                        className={`group motion-rise flex min-w-0 gap-2 ${own ? "justify-end" : "justify-start"}`}
+                        {...longPressReply(message)}
+                      >
+                        {!own && active.group && senderNpc && (
+                          <Avatar look={senderNpc.look} bg={avatarBg(senderNpc.id)} className="mt-0.5 h-9 w-[31px] shrink-0 rounded-[12px]" />
                         )}
+                        <div className={`relative min-w-0 max-w-[86%] rounded-[16px] px-3.5 py-2.5 sm:max-w-[72%] ${own ? "rounded-br-md bg-[var(--ink)] text-white" : "rounded-bl-md bg-white ring-1 ring-[var(--border)]"}`}>
+                          <button
+                            type="button"
+                            onClick={() => startReply(message)}
+                            aria-label={`Balas dengan kutipan pesan ${authorName(message)}`}
+                            title="Balas dengan kutipan"
+                            className={`pointer-events-none absolute top-0 z-10 grid h-11 w-11 place-items-center rounded-full bg-white text-[var(--gray-strong)] opacity-0 ring-1 ring-[var(--border)] active:scale-95 group-hover:pointer-events-auto group-hover:opacity-100 focus:pointer-events-auto focus:opacity-100 ${own ? "-left-12" : "-right-12"}`}
+                          >
+                            <Icon d={ICONS.balas} size={16} />
+                          </button>
+                          {!own && active.group && (
+                            <p className="text-[11.5px] font-extrabold text-[var(--office-teal)]">
+                              {employeeName(message.employeeId)}
+                            </p>
+                          )}
+                          {quoted && (
+                            <div className={`mb-1.5 rounded-[12px] px-2.5 py-1.5 ${own ? "bg-white/10" : "bg-[var(--surface-soft)]"}`}>
+                              <p className={`text-[11px] font-extrabold ${own ? "text-[#8fd8c8]" : "text-[var(--office-teal)]"}`}>
+                                {authorName(quoted)}
+                              </p>
+                              <p className={`line-clamp-2 text-[12px] leading-snug ${own ? "text-[#d7dcde]" : "text-[var(--gray-strong)]"}`}>
+                                {quoteExcerpt(quoted)}
+                              </p>
+                            </div>
+                          )}
+                          {message.text && (
+                            <p className="whitespace-pre-wrap break-words text-[14.5px] leading-relaxed">{message.text}</p>
+                          )}
                         {attachments.map((file) => <ChatAttachment key={file.id} file={file} dark={own} />)}
                         {(message.voice || message.kind === "hasil-tugas" || message.transferToIds.length > 0) && (
                           <div className="mt-3 flex flex-wrap gap-1.5">
@@ -4226,16 +4415,34 @@ function useChatWorkspace({
                             ))}
                           </div>
                         )}
-                      </div>
-                    </article>
+                          <p className={`mt-1 flex items-center justify-end gap-1.5 text-[10.5px] font-semibold ${own ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>
+                            {message.kind === "tugas" && (
+                              <span className="mr-auto inline-flex items-center gap-1 font-extrabold">
+                                <Icon d={ICONS.tugas} size={12} />
+                                Jadi tugas #{message.taskId}
+                              </span>
+                            )}
+                            {message.kind === "hasil-tugas" && (
+                              <span className="mr-auto font-extrabold">Hasil tugas #{message.taskId}</span>
+                            )}
+                            <span>{chatClock(message.createdAt)}</span>
+                            <ChatTicks message={message} />
+                          </p>
+                        </div>
+                      </article>
+                    </div>
                   );
                 })}
+                {notice?.conversationId === active.id && (
+                  <p role="status" className="motion-rise mx-auto my-1 max-w-[92%] rounded-full bg-white px-3.5 py-1.5 text-center text-[11.5px] font-bold leading-snug text-[var(--gray-strong)] ring-1 ring-[var(--border)]">
+                    {notice.text}
+                  </p>
+                )}
                 {queue.map((job) => (
-                  <p key={job.id} role="status" className="motion-rise flex w-fit max-w-[92%] items-center gap-2 rounded-[16px] bg-white px-4 py-3 text-[12.5px] font-bold ring-1 ring-[var(--border)]">
+                  <p key={job.id} role="status" className="motion-rise mt-1 flex w-fit max-w-[92%] items-center gap-2 rounded-[16px] rounded-bl-md bg-white px-3.5 py-2 text-[12px] font-bold text-[var(--gray-strong)] ring-1 ring-[var(--border)]">
                     <TypingDots className="shrink-0 text-[var(--dim)]" />
                     <span>
                       {employeeName(job.employeeId)} {job.status === "dikerjakan" ? "lagi menjawab" : "antre menjawab"}
-                      {job.reason === "mention" ? " karena di-mention" : job.reason === "relevan" ? " karena relevan" : ""}
                     </span>
                   </p>
                 ))}
@@ -4243,7 +4450,13 @@ function useChatWorkspace({
             </div>
 
             <form
-              className="shrink-0 border-t border-[var(--border)] bg-white px-3 pb-safe-offset-3 pt-3 sm:px-4 sm:pt-4 md:pb-4"
+              className="relative shrink-0 border-t border-[var(--border)] bg-white px-2 pb-safe-offset-3 pt-2 sm:px-3 md:pb-3"
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && attachOpen) {
+                  event.stopPropagation();
+                  setAttachOpen(false);
+                }
+              }}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!active.memberIds.length) {
@@ -4259,79 +4472,130 @@ function useChatWorkspace({
                   return;
                 }
                 setError("");
-                send.mutate();
+                send.mutate({
+                  conversationId: active.id,
+                  text: text.trim(),
+                  files,
+                  mode,
+                  taskEmployeeId,
+                  voiceReply,
+                  replyToId: quotedMessage?.id ?? null,
+                });
               }}
             >
-              {notice && <p role="status" className="mb-2 rounded-[16px] bg-[var(--surface-soft)] px-3.5 py-2.5 text-[12.5px] font-bold leading-snug">{notice}</p>}
-              {error && <p role="alert" className="mb-2 text-[13px] font-bold">{error}</p>}
-              <div className="grid grid-cols-2 gap-1 rounded-[20px] bg-[var(--chip)] p-1" role="group" aria-label="Mode kiriman chat">
-                <button
-                  type="button"
-                  aria-pressed={mode === "pesan"}
-                  onClick={() => setMode("pesan")}
-                  className={`flex min-h-[56px] items-center gap-2.5 rounded-[16px] px-3.5 py-2.5 text-left active:scale-[0.98] ${mode === "pesan" ? "bg-[var(--ink)] text-white" : "text-[var(--dim)] hover:bg-white hover:text-[var(--ink)]"}`}
+              {attachOpen && (
+                <div
+                  className="ui-shadow-card absolute bottom-full left-2 z-20 mb-2 w-[min(300px,calc(100%-16px))] rounded-[16px] bg-white p-2 ring-1 ring-[var(--border)]"
+                  role="group"
+                  aria-label="Lampiran dan balasan voice"
                 >
-                  <Icon d={ICONS.chat} size={18} />
-                  <span className="min-w-0">
-                    <span className="block text-[13.5px] font-extrabold leading-tight">Pesan</span>
-                    <span className={`block text-[11px] font-semibold leading-tight ${mode === "pesan" ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>Jawaban chat</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={mode === "tugas"}
-                  onClick={() => setMode("tugas")}
-                  className={`flex min-h-[56px] items-center gap-2.5 rounded-[16px] px-3.5 py-2.5 text-left active:scale-[0.98] ${mode === "tugas" ? "bg-[var(--ink)] text-white" : "text-[var(--dim)] hover:bg-white hover:text-[var(--ink)]"}`}
-                >
-                  <Icon d={ICONS.tugas} size={18} />
-                  <span className="min-w-0">
-                    <span className="block text-[13.5px] font-extrabold leading-tight">Tugas</span>
-                    <span className={`block text-[11px] font-semibold leading-tight ${mode === "tugas" ? "text-[#c9c9c9]" : "text-[var(--dim)]"}`}>Antrean + alat</span>
-                  </span>
-                </button>
-              </div>
-              <p className="mt-2 text-[12px] font-semibold leading-snug text-[var(--dim)]" role="status">
-                {mode === "pesan"
-                  ? "Jawaban chat biasa. Berkas tetap bisa dilampirkan, dan @mention grup tetap berlaku."
-                  : "Masuk antrean kerja dan boleh memakai alat, skill, serta MCP. Kartu izin tetap berlaku; hasil dan berkasnya kembali ke percakapan ini."}
-              </p>
+                  <label className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[12px] px-3 py-2 text-[13px] font-extrabold hover:bg-[var(--surface-soft)] active:scale-[0.98] ${files.length >= 3 ? "pointer-events-none opacity-45" : ""}`}>
+                    <Icon d={ICONS.lampiran} size={16} />
+                    Berkas, gambar, atau audio
+                    <input
+                      type="file"
+                      multiple
+                      accept={CHAT_FILE_ACCEPT}
+                      aria-label="Lampirkan gambar, dokumen, atau audio"
+                      disabled={files.length >= 3}
+                      onChange={(event) => {
+                        addFiles([...(event.target.files ?? [])]);
+                        event.target.value = "";
+                        setAttachOpen(false);
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                  {mode === "pesan" && (
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[12px] px-3 py-2 text-[13px] font-extrabold hover:bg-[var(--surface-soft)]">
+                      <input
+                        type="checkbox"
+                        checked={voiceReply}
+                        aria-label="Minta balasan voice"
+                        onChange={(event) => patchDraft({ voiceReply: event.target.checked })}
+                        className="h-5 w-5 accent-black"
+                      />
+                      Balasan voice
+                    </label>
+                  )}
+                  <p className="px-3 py-2 text-[11.5px] font-semibold leading-snug text-[var(--dim)]">
+                    Maksimal 3 berkas, 8 MB per berkas, 12 MB total. Dokumen diekstrak lokal.
+                    {mode === "tugas" ? " Tugas boleh memakai alat, skill, dan MCP; kartu izin tetap berlaku." : ""}
+                  </p>
+                </div>
+              )}
+              {error && <p role="alert" className="mb-2 px-1 text-[13px] font-bold">{error}</p>}
+              {recording && (
+                <p role="status" className="mb-2 px-1 text-[12.5px] font-extrabold text-[var(--office-teal)]">
+                  Merekam voice note… ketuk mikrofon untuk berhenti.
+                </p>
+              )}
+              {quotedMessage && (
+                <div className="mb-2 flex items-center gap-2 rounded-[12px] bg-[var(--surface-soft)] py-1.5 pl-3 pr-1.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-extrabold text-[var(--office-teal)]">
+                      Membalas {authorName(quotedMessage)}
+                    </p>
+                    <p className="ui-one-line text-[12px] font-semibold text-[var(--gray-strong)]" title={quoteExcerpt(quotedMessage)}>
+                      {quoteExcerpt(quotedMessage)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Batalkan kutipan"
+                    onClick={() => patchDraft({ replyToId: null })}
+                    className="grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95"
+                  >
+                    <Icon d={ICONS.tutup} size={14} />
+                  </button>
+                </div>
+              )}
               {mode === "tugas" && (
-                <div className="mt-2 flex items-center gap-2">
-                  <label htmlFor="chat-task-employee" className="shrink-0 text-[12.5px] font-extrabold">Pelaksana</label>
+                <div className="mb-2 flex items-center gap-2 px-1">
+                  <Icon d={ICONS.tugas} size={15} />
+                  <label htmlFor="chat-task-employee" className="shrink-0 text-[12.5px] font-extrabold">Tugas untuk</label>
                   <select
                     id="chat-task-employee"
+                    aria-label="Pelaksana tugas"
                     value={taskEmployeeId}
-                    onChange={(event) => setTaskEmployeeId(event.target.value)}
-                    className="min-h-11 min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3.5 text-[13px] font-extrabold outline-none focus:ring-2 focus:ring-[var(--ink)] sm:max-w-64"
+                    onChange={(event) => patchDraft({ taskEmployeeId: event.target.value })}
+                    className="min-h-11 min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3.5 text-[13px] font-extrabold outline-none focus:ring-2 focus:ring-[var(--ink)] sm:max-w-56"
                   >
                     {active.memberIds.map((id) => <option key={id} value={id}>{employeeName(id)}</option>)}
                   </select>
-                </div>
-              )}
-              {mode === "pesan" && active.group && (
-                <div className="mt-2 flex min-w-0 flex-wrap gap-1" aria-label="Mention anggota grup">
-                  {active.memberIds.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setText((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}@${employeeName(id)} `)}
-                      className="min-h-10 rounded-full bg-[var(--surface-soft)] px-3 py-2 text-[11.5px] font-extrabold active:scale-95"
-                    >
-                      @{employeeName(id)}
-                    </button>
-                  ))}
+                  <span className="hidden text-[11.5px] font-semibold text-[var(--dim)] sm:block">
+                    alat + kartu izin berlaku
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setText((current) => `${current}${current && !current.endsWith(" ") ? " " : ""}@semua `)}
-                    className="min-h-10 rounded-full bg-[var(--surface-soft)] px-3 py-2 text-[11.5px] font-extrabold active:scale-95"
+                    aria-label="Batalkan mode tugas"
+                    onClick={() => patchDraft({ mode: "pesan" })}
+                    className="ml-auto grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95"
                   >
-                    @semua
+                    <Icon d={ICONS.tutup} size={14} />
                   </button>
+                </div>
+              )}
+              {mentionOptions.length > 0 && (
+                <div className="mb-2 flex min-w-0 flex-wrap gap-1 px-1" aria-label="Mention anggota grup">
+                  {mentionOptions.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => {
+                        setText((current) => current.replace(/@([^\s@]*)$/, `@${name} `));
+                        composerRef.current?.focus();
+                      }}
+                      className="min-h-11 rounded-full bg-[var(--surface-soft)] px-3.5 py-2 text-[12px] font-extrabold active:scale-95"
+                    >
+                      @{name}
+                    </button>
+                  ))}
                 </div>
               )}
 
               {files.length > 0 && (
-                <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Berkas yang akan dikirim">
+                <ul className="mb-2 flex flex-wrap gap-1.5" aria-label="Berkas yang akan dikirim">
                   {files.map((file, index) => (
                     <li key={`${file.name}-${index}`} className="flex min-h-11 max-w-full items-center gap-2 rounded-full bg-[var(--surface-soft)] py-1.5 pl-3.5 pr-1.5 text-[12px] font-bold">
                       <span className="ui-one-line max-w-[220px]" title={`${file.name} · ${fileSize(file.size)}`}>{file.name} · {fileSize(file.size)}</span>
@@ -4343,73 +4607,69 @@ function useChatWorkspace({
                 </ul>
               )}
 
-              <label htmlFor="chat-message" className="mt-3 block text-[12.5px] font-extrabold">
-                {mode === "tugas" ? "Brief tugas" : "Pesan"}
-              </label>
-              <textarea
-                id="chat-message"
-                value={text}
-                maxLength={4000}
-                rows={2}
-                onChange={(event) => setText(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
-                }}
-                placeholder={mode === "tugas"
-                  ? "Tulis tugas lengkapnya. Alat dan kartu izin tetap berlaku."
-                  : active.group
-                    ? "Tulis pesan. @nama wajib menjawab."
-                    : `Tulis pesan ke ${active.title}.`}
-                className="mt-1.5 min-h-[68px] w-full resize-none rounded-[20px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 text-[15px] font-semibold leading-snug outline-none placeholder:text-[var(--dim)] focus:border-[var(--ink)] focus:ring-2 focus:ring-[var(--ink)]"
-              />
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <label className={`flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--chip)] px-3.5 py-2.5 text-[12.5px] font-extrabold active:scale-95 ${files.length >= 3 ? "pointer-events-none opacity-45" : ""}`}>
-                  <Icon d={ICONS.lampiran} size={15} />
-                  Berkas
-                  <input
-                    type="file"
-                    multiple
-                    accept={CHAT_FILE_ACCEPT}
-                    aria-label="Lampirkan gambar, dokumen, atau audio"
-                    disabled={files.length >= 3}
-                    onChange={(event) => {
-                      addFiles([...(event.target.files ?? [])]);
-                      event.target.value = "";
-                    }}
-                    className="sr-only"
-                  />
+              <div className="flex items-end gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Lampiran"
+                  title="Lampiran"
+                  aria-expanded={attachOpen}
+                  onClick={() => setAttachOpen((current) => !current)}
+                  className={`grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95 ${attachOpen ? "bg-[var(--chip)] text-[var(--ink)]" : "text-[var(--gray-strong)] hover:bg-[var(--surface-soft)]"}`}
+                >
+                  <Icon d={ICONS.lampiran} size={18} />
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mode === "tugas"}
+                  aria-label={mode === "tugas" ? "Mode tugas menyala. Kembali ke pesan" : "Kirim sebagai tugas"}
+                  title={mode === "tugas" ? "Mode tugas menyala" : "Kirim sebagai tugas"}
+                  onClick={() => patchDraft({ mode: mode === "tugas" ? "pesan" : "tugas" })}
+                  className={`grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95 ${mode === "tugas" ? "bg-[var(--ink)] text-white" : "text-[var(--gray-strong)] hover:bg-[var(--surface-soft)]"}`}
+                >
+                  <Icon d={ICONS.tugas} size={18} />
+                </button>
+                <label htmlFor="chat-message" className="sr-only">
+                  {mode === "tugas" ? "Brief tugas" : "Pesan"}
                 </label>
+                <textarea
+                  ref={composerRef}
+                  id="chat-message"
+                  value={text}
+                  maxLength={4000}
+                  rows={1}
+                  onChange={(event) => setText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      event.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  placeholder={mode === "tugas"
+                    ? "Tulis tugasnya"
+                    : active.group
+                      ? "Tulis pesan · @nama"
+                      : "Tulis pesan"}
+                  className="max-h-[132px] min-h-11 min-w-0 flex-1 resize-none overflow-y-auto rounded-[22px] border border-[var(--border)] bg-[var(--surface-soft)] px-4 py-2.5 text-[15px] font-semibold leading-snug outline-none placeholder:text-[var(--dim)] focus:border-[var(--ink)] focus:ring-2 focus:ring-[var(--ink)]"
+                />
                 <button
                   type="button"
                   disabled={files.length >= 3 && !recording}
                   onClick={() => void toggleRecording()}
                   aria-pressed={recording}
-                  className={`flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-2.5 text-[12.5px] font-extrabold active:scale-95 disabled:opacity-45 ${recording ? "bg-[var(--ink)] text-white" : "bg-[var(--chip)]"}`}
+                  aria-label={recording ? "Berhenti rekam" : "Voice note"}
+                  title={recording ? "Berhenti rekam" : "Voice note"}
+                  className={`grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95 disabled:opacity-45 ${recording ? "bg-[var(--ink)] text-white" : "text-[var(--gray-strong)] hover:bg-[var(--surface-soft)]"}`}
                 >
-                  <Icon d={recording ? ICONS.berhenti : ICONS.mikrofon} size={15} />
-                  {recording ? "Berhenti rekam" : "Voice note"}
+                  <Icon d={recording ? ICONS.berhenti : ICONS.mikrofon} size={18} />
                 </button>
-                {mode === "pesan" && (
-                  <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-[var(--surface-soft)] px-3.5 py-2.5 text-[12.5px] font-extrabold">
-                    <input
-                      type="checkbox"
-                      checked={voiceReply}
-                      aria-label="Minta balasan voice"
-                      onChange={(event) => setVoiceReply(event.target.checked)}
-                      className="h-5 w-5 accent-black"
-                    />
-                    Balasan voice
-                  </label>
-                )}
-                <span className="hidden min-w-0 flex-1 text-[11px] font-semibold leading-snug text-[var(--dim)] lg:block">
-                  Maksimal 3 berkas, 8 MB per berkas, 12 MB total. Dokumen diekstrak lokal.
-                </span>
-                <button type="submit" disabled={send.isPending || recording} className="ui-button-black ml-auto flex min-h-12 shrink-0 items-center gap-1.5 rounded-full px-5 py-3 text-sm font-extrabold active:scale-95 disabled:opacity-50">
-                  <Icon d={ICONS.kirim} size={15} />
-                  {send.isPending ? "Mengirim…" : mode === "tugas" ? "Kirim tugas" : "Kirim pesan"}
+                <button
+                  type="submit"
+                  disabled={send.isPending || recording || (!text.trim() && !files.length)}
+                  aria-label={send.isPending ? "Mengirim…" : mode === "tugas" ? "Kirim tugas" : "Kirim pesan"}
+                  title={mode === "tugas" ? "Kirim tugas" : "Kirim pesan"}
+                  className="ui-button-black grid h-11 w-11 shrink-0 place-items-center rounded-full active:scale-95 disabled:opacity-40"
+                >
+                  <Icon d={ICONS.kirim} size={17} />
                 </button>
               </div>
             </form>
@@ -4425,7 +4685,7 @@ function useChatWorkspace({
     sidebar,
     openConversation: chooseConversation,
     main: (
-      <section className="ui-chat-shell min-h-0 flex-1 overflow-hidden bg-white md:rounded-[16px] md:border md:border-[var(--border)]" aria-label="Chat dan grup">
+      <section className="ui-chat-shell min-h-0 flex-1 overflow-hidden bg-white" aria-label="Chat dan grup">
         <div className={`${phoneSurface === "daftar" ? "flex" : "hidden"} h-full min-h-0 flex-col px-3 pb-safe-offset-3 pt-3 md:hidden`}>
           {listContent(true)}
         </div>

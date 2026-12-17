@@ -262,6 +262,10 @@ export interface ChatMessage {
   voice: boolean;
   transferToIds: string[];
   sourceMessageId: number | null;
+  /** The quoted message in this same conversation, if any. */
+  replyToId: number | null;
+  /** Employees whose chat or task job for this message really started. */
+  readByIds: string[];
   readAt: string | null;
   createdAt: string;
 }
@@ -482,6 +486,7 @@ export const api = {
     mode: "pesan" | "tugas";
     taskEmployeeId: string;
     voiceReply: boolean;
+    replyToId?: number | null;
   }) =>
     request<{
       message: ChatMessage;

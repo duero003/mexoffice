@@ -28,6 +28,9 @@
 // Alat holds Harness, Skill, the MCP catalog, and the owner's own MCP
 // servers. The grouping lives here so the sidebar, the icon rail, the
 // phone bar, and the verification all read the same six.
+// v0.3.14 adds the clean chat thread's state here too: one draft per
+// conversation, the header's one short status line, delivery ticks
+// from real server state, and the date separator's calendar day.
 
 /** Every panel the shell can open, one at a time. */
 export const PANEL_IDS = [
@@ -288,4 +291,116 @@ export function arrangeChatConversations(conversations, query = "", pinnedIds = 
  */
 export function chatPhoneSurface({ selectedId = null, editorOpen = false, profileOpen = false } = {}) {
   return selectedId || editorOpen || profileOpen ? "utas" : "daftar";
+}
+
+/** Where unsent chat drafts are kept, in this browser only. */
+export const CHAT_DRAFTS_STORAGE_KEY = "mexoffice.chatDrafts.v1";
+
+/** One conversation's unsent composer. Files stay in memory: a File
+ * object cannot be written to local storage, and pretending it was
+ * saved would lose it silently on reload. */
+export const EMPTY_CHAT_DRAFT = {
+  text: "",
+  mode: "pesan",
+  replyToId: null,
+  voiceReply: false,
+  taskEmployeeId: "",
+};
+
+function normalizeChatDraft(value) {
+  if (!value || typeof value !== "object") return null;
+  const draft = {
+    text: typeof value.text === "string" ? value.text.slice(0, 4000) : "",
+    mode: value.mode === "tugas" ? "tugas" : "pesan",
+    replyToId: Number.isInteger(value.replyToId) && value.replyToId > 0
+      ? value.replyToId
+      : null,
+    voiceReply: Boolean(value.voiceReply),
+    taskEmployeeId: typeof value.taskEmployeeId === "string" ? value.taskEmployeeId : "",
+  };
+  return draft.text || draft.mode === "tugas" || draft.replyToId || draft.voiceReply
+    ? draft
+    : null;
+}
+
+/**
+ * Drafts from local storage or from code, keyed by conversation.
+ * Broken JSON, unknown shapes, and empty composers never become
+ * drafts, so a sent message cannot come back from storage.
+ */
+export function normalizeChatDrafts(value) {
+  let parsed = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return {};
+    }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const drafts = {};
+  for (const [id, draft] of Object.entries(parsed)) {
+    const clean = normalizeChatDraft(draft);
+    if (id.trim() && clean) drafts[id] = clean;
+  }
+  return drafts;
+}
+
+/**
+ * Change one conversation's draft without touching the others.
+ * Clearing the text, quote, and switches removes the draft outright.
+ * This is what lets the owner leave Chat, open another menu, and
+ * find the half-written message still in its own conversation.
+ */
+export function updateChatDraft(current, conversationId, patch) {
+  const drafts = normalizeChatDrafts(current);
+  if (typeof conversationId !== "string" || !conversationId) return drafts;
+  const next = normalizeChatDraft({
+    ...EMPTY_CHAT_DRAFT,
+    ...(drafts[conversationId] ?? {}),
+    ...(patch && typeof patch === "object" ? patch : {}),
+  });
+  if (next) drafts[conversationId] = next;
+  else delete drafts[conversationId];
+  return drafts;
+}
+
+/**
+ * The thread header's one short status line. A job that is really
+ * running wins, then a real queue, then the employee's own state.
+ * Brain, connection detail, and capabilities live in the profile,
+ * so the header stays one row like a chat app.
+ */
+export function shortChatStatus(status, queue = []) {
+  const jobs = Array.isArray(queue) ? queue : [];
+  if (jobs.some((job) => job?.status === "dikerjakan")) return "lagi menjawab…";
+  if (jobs.some((job) => job?.status === "antrean")) return "antre menjawab";
+  if (!status) return "tidak tersambung";
+  if (status.state === "online") return "online";
+  if (status.state === "belum-dites") return "belum dites";
+  if (status.state === "istirahat") return "istirahat";
+  if (status.state === "sibuk") {
+    return /menjawab/i.test(String(status.label ?? "")) ? "lagi menjawab…" : "sibuk";
+  }
+  return "tidak tersambung";
+}
+
+/**
+ * Ticks on the owner's own bubble, from real server state only:
+ * "terkirim" once the local server stored the message, "dibaca"
+ * once an employee's chat or task job for it really started.
+ * Employee and system messages get no ticks.
+ */
+export function chatDeliveryState(message) {
+  if (!message || message.authorType !== "bos") return null;
+  return Array.isArray(message.readByIds) && message.readByIds.length
+    ? "dibaca"
+    : "terkirim";
+}
+
+/** Local calendar day of one message, for the date separator. */
+export function chatDayKey(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }

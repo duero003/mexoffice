@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { inflateRawSync, inflateSync } from "node:zlib";
 import { buildMcpPresetServer, mcpPresetById } from "./src/mcpCatalog.mjs";
 
-// mexoffice v0.3.13: kantor harness lokal.
+// mexoffice v0.3.14: kantor harness lokal.
 //
 // Satu server lokal tanpa dependency runtime. Ia menyimpan kantor, memori,
 // dan pengaturan harness di folder data/ milik pengguna, lalu menjalankan
@@ -64,6 +64,11 @@ import { buildMcpPresetServer, mcpPresetById } from "./src/mcpCatalog.mjs";
 // Preset yang disambungkan melewati validasi, tes alat, penyimpanan
 // lokal, dan kartu izin yang persis sama dengan server MCP manual;
 // yang hanya menerima OAuth tidak pernah pura-pura tersambung.
+// v0.3.14 membuat utas chat bersih seperti aplikasi chat. Server
+// menyimpan dua hal yang tampilannya butuhkan supaya jujur: kutipan
+// balasan yang harus berasal dari percakapan yang sama dan ikut masuk
+// konteks karyawan, serta tanda dibaca yang hanya menyala saat job
+// chat atau tugas karyawan untuk pesan itu benar-benar dimulai.
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -392,10 +397,14 @@ function normalizeData(raw) {
     .map((message) => ({
       employeeId: null, text: "", attachmentIds: [], mentionIds: [],
       taskId: null, kind: "pesan", voice: false, transferToIds: [],
-      sourceMessageId: null, readAt: null, ...message,
+      sourceMessageId: null, replyToId: null, readByIds: [], readAt: null, ...message,
       attachmentIds: Array.isArray(message.attachmentIds) ? message.attachmentIds : [],
       mentionIds: Array.isArray(message.mentionIds) ? message.mentionIds : [],
       transferToIds: Array.isArray(message.transferToIds) ? message.transferToIds : [],
+      replyToId: Number.isInteger(message.replyToId) ? message.replyToId : null,
+      readByIds: Array.isArray(message.readByIds)
+        ? message.readByIds.filter((id) => typeof id === "string")
+        : [],
     }));
   data.chatFiles = (Array.isArray(data.chatFiles) ? data.chatFiles : [])
     .filter((file) => file && typeof file.id === "string" && typeof file.storedName === "string")
@@ -1767,7 +1776,7 @@ function mcpErrorText(error) {
 const MCP_INITIALIZE = {
   protocolVersion: MCP_PROTOCOL_VERSION,
   capabilities: {},
-  clientInfo: { name: "mexoffice", version: "0.3.13" },
+  clientInfo: { name: "mexoffice", version: "0.3.14" },
 };
 
 /**
@@ -2240,6 +2249,7 @@ async function pumpTasks() {
           const row = current.tasks.find((candidate) => candidate.id === task.id);
           if (!row || row.status !== "antrean") return false;
           row.status = "dikerjakan";
+          if (row.chatMessageId) markChatMessageRead(current, row.chatMessageId, row.npcId);
           return true;
         });
         if (!started) {
@@ -2758,6 +2768,18 @@ function rememberChat(current, message) {
   }
 }
 
+/**
+ * The owner's double tick, earned only when an employee's chat or
+ * task job for the message really starts. Queueing a message is
+ * "terkirim", never "dibaca".
+ */
+function markChatMessageRead(current, messageId, employeeId) {
+  const message = current.chatMessages.find((candidate) => candidate.id === messageId);
+  if (!message || !employeeId) return;
+  if (!Array.isArray(message.readByIds)) message.readByIds = [];
+  if (!message.readByIds.includes(employeeId)) message.readByIds.push(employeeId);
+}
+
 function addChatMessage(current, fields) {
   const message = {
     id: current.counters.chatMessage++,
@@ -2770,6 +2792,8 @@ function addChatMessage(current, fields) {
     voice: false,
     transferToIds: [],
     sourceMessageId: null,
+    replyToId: null,
+    readByIds: [],
     readAt: fields.authorType === "bos" ? new Date().toISOString() : null,
     createdAt: new Date().toISOString(),
     ...fields,
@@ -3421,6 +3445,19 @@ function capabilityRefusal(conversationId, employee, files) {
   };
 }
 
+/** The quoted message as one context line, for a prompt or a task brief. */
+function quotedChatText(current, message, playerName) {
+  if (!message) return "";
+  const author = message.authorType === "bos"
+    ? playerName
+    : message.authorType === "sistem"
+      ? "Kantor"
+      : current.employees.find((candidate) => candidate.id === message.employeeId)?.name ||
+        "Karyawan lama";
+  const body = String(message.text || "(berkas terlampir)").replace(/\s+/g, " ").trim();
+  return `${author}: "${body.slice(0, 500)}"`;
+}
+
 function chatHistoryPrompt(conversationId, employee, throughId, playerName) {
   return data.chatMessages
     .filter((message) => message.conversationId === conversationId && message.id <= throughId)
@@ -3437,7 +3474,13 @@ function chatHistoryPrompt(conversationId, employee, throughId, playerName) {
         : message.attachmentIds
             .map((id) => data.chatFiles.find((file) => file.id === id))
             .filter((file) => file && file.recipientIds.includes(employee.id));
+      const quoted = message.replyToId
+        ? data.chatMessages.find((candidate) =>
+            candidate.id === message.replyToId &&
+            candidate.conversationId === conversationId)
+        : null;
       return [
+        ...(quoted ? [`(membalas kutipan ${quotedChatText(data, quoted, playerName)})`] : []),
         `${author}: ${message.text || "(berkas)"}`,
         ...(files.length ? [attachmentPrompt(files, [], 3000)] : []),
       ].join("\n");
@@ -3556,6 +3599,7 @@ async function executeChatJob(jobId) {
         text: reply.text.slice(0, 60_000),
         attachmentIds: reply.files.map((file) => file.id),
         voice: Boolean(job.voice && capabilities.voice),
+        sourceMessageId: message.id,
       });
     });
   } catch (error) {
@@ -3602,6 +3646,7 @@ async function pumpChatQueue() {
           const row = current.chatQueue.find((candidate) => candidate.id === job.id);
           if (!row || row.status !== "antrean") return false;
           row.status = "dikerjakan";
+          markChatMessageRead(current, row.messageId, row.employeeId);
           return true;
         });
         if (!started) {
@@ -3626,9 +3671,17 @@ async function sendChat({
   taskEmployeeId = "",
   voiceReply = false,
   forcedEmployeeId = "",
+  replyToId = null,
 }) {
   const members = conversationMembers(data, conversationId);
   if (!members?.length) throw new HttpError(404, "Percakapannya tidak ketemu atau anggotanya sudah tidak ada.");
+  const quoted = replyToId === null || replyToId === undefined
+    ? null
+    : data.chatMessages.find((message) =>
+        message.id === replyToId && message.conversationId === conversationId);
+  if ((replyToId !== null && replyToId !== undefined) && !quoted) {
+    throw new HttpError(400, "Pesan yang dikutip tidak ada di percakapan ini.");
+  }
   const taskEmployee = mode === "tugas"
     ? data.employees.find((employee) => employee.id === (taskEmployeeId || members[0]))
     : null;
@@ -3684,10 +3737,12 @@ async function sendChat({
       text,
       attachmentIds: files.map((file) => file.id),
       mentionIds: selection.mentionIds,
+      replyToId: quoted ? quoted.id : null,
       kind: mode === "tugas" && !refusal && !voiceWithoutTranscript ? "tugas" : "pesan",
     });
     let task = null;
     if (taskEmployee && refusal) {
+      markChatMessageRead(current, message.id, taskEmployee.id);
       addChatMessage(current, {
         conversationId,
         authorType: "karyawan",
@@ -3699,7 +3754,12 @@ async function sendChat({
     } else if (taskEmployee && !voiceWithoutTranscript) {
       task = addTask(current, {
         npcId: taskEmployee.id,
-        brief: (effectiveText || "Kerjakan berkas yang terlampir di chat.").slice(0, 4000),
+        brief: [
+          effectiveText || "Kerjakan berkas yang terlampir di chat.",
+          ...(quoted
+            ? ["", `Konteks kutipan dari chat: ${quotedChatText(current, quoted, playerName)}`]
+            : []),
+        ].join("\n").slice(0, 4000),
         harnessId: brainIdFor(taskEmployee),
         playerName,
         source: "chat",
@@ -3790,7 +3850,7 @@ async function handleApi(request, response, url) {
   const body = method === "POST" || method === "PUT" ? await readBody(request) : {};
 
   if (method === "GET" && pathname === "/api/health") {
-    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.13" });
+    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.14" });
   }
 
   if (method === "GET" && pathname === "/api/office") {
@@ -4108,6 +4168,11 @@ async function handleApi(request, response, url) {
     const playerName = cleanString(body.playerName || "Pemilik", "Nama pemilik", { min: 1, max: 40 });
     const mode = body.mode === "tugas" ? "tugas" : body.mode === "pesan" || !body.mode ? "pesan" : "";
     if (!mode) throw new HttpError(400, "Mode chat tidak dikenal.");
+    const replyToId = body.replyToId === null || body.replyToId === undefined
+      ? null
+      : Number.isInteger(body.replyToId) && body.replyToId > 0
+        ? body.replyToId
+        : (() => { throw new HttpError(400, "Kutipan pesannya tidak valid."); })();
     const result = await sendChat({
       conversationId,
       text,
@@ -4116,6 +4181,7 @@ async function handleApi(request, response, url) {
       mode,
       taskEmployeeId: typeof body.taskEmployeeId === "string" ? body.taskEmployeeId : "",
       voiceReply: Boolean(body.voiceReply),
+      replyToId,
     });
     return sendJson(response, 201, result);
   }
@@ -4262,9 +4328,12 @@ async function handleApi(request, response, url) {
     }
     await mutateData((current) => {
       const conversationId = directConversationId(employee.id);
-      addChatMessage(current, { conversationId, authorType: "bos", text: message });
+      const own = addChatMessage(current, {
+        conversationId, authorType: "bos", text: message, readByIds: [employee.id],
+      });
       addChatMessage(current, {
         conversationId, authorType: "karyawan", employeeId: employee.id, text: reply,
+        sourceMessageId: own.id,
       });
     });
     void pumpTasks().then(() => pumpChatQueue());
@@ -4500,7 +4569,7 @@ const server = createServer(async (request, response) => {
 void pumpTasks().then(() => pumpChatQueue());
 
 server.listen(PORT, HOST, () => {
-  console.log(`mexoffice v0.3.13: kantor harness jalan di http://${HOST}:${PORT}`);
+  console.log(`mexoffice v0.3.14: kantor harness jalan di http://${HOST}:${PORT}`);
   console.log(`Data lokal: ${DATA_DIR}`);
   console.log("Tekan Ctrl+C untuk berhenti.");
 });
