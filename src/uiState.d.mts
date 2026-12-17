@@ -69,10 +69,12 @@ export interface ChatConversationLike {
   searchText?: string;
   group?: unknown;
 }
+export type ChatConversationFilter = "semua" | "langsung" | "grup";
 export function arrangeChatConversations<T extends ChatConversationLike>(
   conversations: T[],
   query?: string,
   pinnedIds?: string[],
+  filter?: ChatConversationFilter,
 ): { pinned: T[]; direct: T[]; groups: T[]; total: number };
 export function chatPhoneSurface(options?: {
   selectedId?: string | null;

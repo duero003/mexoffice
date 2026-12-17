@@ -2,6 +2,11 @@
 @import "tailwindcss-safe-area";
 
 @theme {
+  /* Utility names stay stable, but their values follow the softened
+     Figma palette. A bg-white card is warm paper and bg-black is soft
+     charcoal, never a hard white or dense black surface. */
+  --color-white: #fbf8f2;
+  --color-black: #343b40;
   --text-xs: 12px;
   --text-xs--line-height: 16px;
   --text-sm: 14px;
@@ -23,66 +28,61 @@
 }
 
 :root {
-  /* The v0.3.5 dashboard language: white and black only, with soft
-     gray for secondary text, hairlines, and quiet surfaces. The
-     isometric office keeps every one of its own colours and its day
-     and night; only the interface framing it is monochrome, and it
-     does not change identity with the system theme or office clock. */
+  /* The owner's Figma structure, with its contrast softened for the
+     coloured isometric office. Warm paper and soft charcoal carry the
+     work surfaces. Muted blue, teal, and wood appear only where they
+     identify a real status or a small office accent, so the interface
+     belongs beside the building without competing with it. Text pairs
+     stay comfortably readable: charcoal and the secondary gray both
+     clear WCAG AA on the paper surfaces. */
   color-scheme: light;
-  --bg: #e9e9e9;
-  --surface: #ffffff;
-  --surface-soft: #f4f4f4;
-  --panel: #f7f7f7;
-  --text: #111111;
-  --dim: #686868;
-  --border: #e1e1e1;
-  --accent: #111111;
-  --on-accent: #ffffff;
-  --ink: #111111;
-  --ink-soft: #242424;
-  --gray-strong: #3a3a3a;
-  --gray-mid: #9a9a9a;
-  --gray-soft: #eeeeee;
-  --hud: #111111;
-  --hud-text: #ffffff;
-  --hud-dim: #bdbdbd;
-  --chip: #eeeeee;
+  --bg: #e4ded3;
+  --surface: #fbf8f2;
+  --surface-soft: #f1ebe1;
+  --panel: #f6f1e8;
+  --text: #343b40;
+  --dim: #5d666b;
+  --border: #d8cfc0;
+  --accent: #356d66;
+  --on-accent: #fbf8f2;
+  --ink: #343b40;
+  --ink-soft: #465057;
+  --gray-strong: #4b545a;
+  --gray-mid: #7a8287;
+  --gray-soft: #ece5d9;
+  --hud: #343b40;
+  --hud-text: #fbf8f2;
+  --hud-dim: #c7cdd0;
+  --chip: #ece5d9;
+  --office-blue: #486678;
+  --office-teal: #356d66;
+  --office-wood: #815736;
+  --office-blue-soft: #dfe7eb;
+  --office-teal-soft: #e0e9e4;
+  --office-wood-soft: #eee2d3;
 
-  /* Design read: a living office app shell for its owner, in the
-     black and white capsule language he chose, dial ENERGY 2 /
-     RHYTHM 2 / MOTION 2. The capsule is the identity motif, so it
-     belongs to the shell and the active navigation pill. Cards use
-     a smaller, quieter radius and flat cards carry no shadow. Only
-     a surface that really floats over the office gets elevation. */
-  --radius: 20px;
-  --radius-inner: 16px;
-  --radius-panel: 24px;
-  --shadow-panel: -10px 14px 36px rgba(17, 17, 17, 0.13), 0 2px 8px rgba(17, 17, 17, 0.05);
-  --shadow-card: 0 10px 28px rgba(17, 17, 17, 0.1), 0 2px 6px rgba(17, 17, 17, 0.05);
-  --shadow-soft: 0 1px 2px rgba(17, 17, 17, 0.03);
+  /* Design read: a living office app shell for its owner, following
+     his flat Figma layout in warm office neutrals, dial ENERGY 2 /
+     RHYTHM 2 / MOTION 2. The isometric office is the identity and the
+     focal point. The shell stays flat and attached to the screen
+     edges, work cards share one medium radius ladder, and a pill is
+     reserved for active navigation, compact status, and primary
+     actions. Only a surface that really floats gets elevation. */
+  --radius: 14px;
+  --radius-inner: 12px;
+  --radius-panel: 16px;
+  --shadow-panel: -8px 12px 30px rgba(52, 59, 64, 0.14), 0 2px 8px rgba(52, 59, 64, 0.06);
+  --shadow-card: 0 8px 24px rgba(52, 59, 64, 0.11), 0 2px 6px rgba(52, 59, 64, 0.05);
+  --shadow-soft: 0 1px 2px rgba(52, 59, 64, 0.04);
 
-  /* Capsule geometry, kept as arithmetic instead of lookalike corner
-     values. Every left sidebar has the same 12px black inset and the
-     same 12px breathing room above and below, so both ends can be
-     seen instead of the black layer running flat into the screen
-     corners. The icon rail is a mathematical capsule: 100px and
-     76px wide, with 50px and 38px radii. The menu and chat sidebars
-     use larger radii scaled to their work: 88px around 76px for the
-     menu, 100px around 88px for the wider conversation list. In
-     every state the outer radius is the inner radius plus the inset,
-     so all four black and white arc centres coincide and the black
-     edge keeps one width around the whole silhouette. The top bar is
-     56px high, so its half capsule radius is exactly 28px. */
-  --capsule-inset: 12px;
-  --capsule-block-gap: 12px;
-  --sidebar-rail-width: 100px;
-  --sidebar-menu-width: 236px;
-  --sidebar-chat-width: 304px;
-  --capsule-rail-inner-radius: 38px;
-  --capsule-menu-inner-radius: 76px;
-  --capsule-chat-inner-radius: 88px;
-  --top-capsule-height: 56px;
-  --top-capsule-radius: calc(var(--top-capsule-height) / 2);
+  /* Flat shell geometry from the Figma frames. The menu sidebar is
+     attached to the left edge, chat borrows the same column at a
+     wider width, and the folded rail keeps accessible icon targets.
+     The top bar is one 56px row and never leaves the screen. */
+  --sidebar-rail-width: 76px;
+  --sidebar-menu-width: 252px;
+  --sidebar-chat-width: 320px;
+  --top-bar-height: 56px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface);
   --space-muted: var(--dim);
@@ -114,11 +114,11 @@
 }
 
 /* Night in the office (19.00-05.00 on its own clock) darkens the
-   building and cools the dashboard backdrop a little. The white
-   sidebar, panels, and cards stay white: the office is the scene,
-   the interface is the frame. */
+   building and settles the warm backdrop a little. The paper
+   sidebar, panels, and cards keep their identity: the office is the
+   scene, the interface is the frame. */
 :root[data-office="malam"] {
-  --bg: #dedede;
+  --bg: #d6cfc3;
 }
 
 html,
@@ -147,7 +147,7 @@ h1, h2, h3 {
 
 ::selection {
   background: var(--ink);
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 /* A visible, consistent keyboard focus — premium is also usable. */
@@ -159,7 +159,7 @@ h1, h2, h3 {
 /* Quiet scrollbars inside panels, so a drawer reads as one surface. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(17, 17, 17, 0.28) transparent;
+  scrollbar-color: rgba(52, 59, 64, 0.3) transparent;
 }
 
 button {
@@ -187,97 +187,62 @@ button:disabled {
 .ui-shadow-card { box-shadow: var(--shadow-card); }
 .ui-shadow-soft { box-shadow: var(--shadow-soft); }
 
-/* ----- The dashboard surfaces, capsule shell (v0.3.10) ----------
-   Only two pieces of chrome exist, and they are separate: the left
-   sidebar and the top bar. There is no frame and no stage card
-   around the office. The sidebar touches the left edge along its
-   straight side, with 12px above and below so its capsule ends are
-   visible. The black back layer and white front layer now share one
-   silhouette instead of a flat black rectangle protruding past the
-   white curves. The white layer is inset by the same 12px on every
-   side, and the outer radius is the inner radius plus that inset,
-   so every arc is concentric. Chat borrows this same sidebar at a
-   wider width; it does not add a second navigation column. The top
-   bar is not a layout row and has no plane behind it: it is
-   positioned over the office or page, which continues to the top
-   screen edge around both arcs. A visible wide screen sidebar keeps
-   the same 12px separation. When the menu sidebar is hidden, that
-   offset goes with it and the capsule runs cleanly to the left edge. */
+/* ----- The Figma shell, softened (v0.3.11) ----------------------
+   One flat sidebar attached to the left edge and one flat top bar.
+   There is no frame or stage card around the office, and the former
+   dominant capsule is retired. Chat borrows the same sidebar at a
+   wider width instead of adding a second navigation column. The top
+   bar stays over the office or page in every sidebar and clean-view
+   state, so the office keeps the full remaining height. */
 .design-shell {
   background: var(--bg);
   color: var(--text);
 }
 
-/* The capsule behind. Width, radii, inset, and the space around the
-   ends live here together, rather than in utility classes that could
-   drift away from the geometry. A state changes only its width and
-   inner radius; the outer radius is always derived from that state. */
-.ui-capsule-back {
+.ui-sidebar-shell {
   --sidebar-width: var(--sidebar-menu-width);
-  --capsule-inner-radius: var(--capsule-menu-inner-radius);
-  --capsule-outer-radius: calc(var(--capsule-inner-radius) + var(--capsule-inset));
   width: var(--sidebar-width);
-  margin-block: var(--capsule-block-gap);
-  background: var(--ink);
-  border-radius: var(--capsule-outer-radius);
-  padding: var(--capsule-inset);
+  background: var(--surface);
+  border-right: 1px solid var(--border);
 }
 
-.ui-capsule-rail {
+.ui-sidebar-rail {
   --sidebar-width: var(--sidebar-rail-width);
-  --capsule-inner-radius: var(--capsule-rail-inner-radius);
 }
 
 /* Chat is wider because a conversation row carries a person, a real
    status, an unread count, a pin, and one readable message preview.
    It is still the one left sidebar, not a rail plus a second column. */
-.ui-capsule-chat {
+.ui-sidebar-chat {
   --sidebar-width: var(--sidebar-chat-width);
-  --capsule-inner-radius: var(--capsule-chat-inner-radius);
 }
 
-/* The capsule in front: one white capsule for the menu, the icon
-   rail, or the conversation list. In the 100px rail this layer is
-   76px wide and its 38px radius is exactly half that width, so the
-   ends are real semicircles. */
 .ui-sidebar {
-  background: #ffffff;
-  border-radius: var(--capsule-inner-radius);
+  background: var(--surface);
 }
 
 /* The office column owns no background of its own. Main fills it to
-   the top edge, so the office canvas or full page is what shows
-   around the top capsule. */
+   the top edge under the always visible top bar. */
 .ui-office-column {
   position: relative;
   background: transparent;
 }
 
-/* The top bar: one 56px half capsule positioned over that surface.
-   Its lower radius is half its height. There is no wrapper, square
-   plane, or shadow behind it; the white shape itself is the capsule. */
-.ui-top-capsule {
+.ui-top-bar {
   position: absolute;
   top: 0;
   right: 0;
-  left: var(--top-capsule-left, 0px);
+  left: 0;
   z-index: 70;
-  background: #ffffff;
-  border-bottom: 1px solid rgba(17, 17, 17, 0.08);
-  border-radius: 0 0 var(--top-capsule-radius) var(--top-capsule-radius);
-  height: var(--top-capsule-height);
-}
-
-@media (min-width: 768px) {
-  .ui-top-capsule-separate {
-    --top-capsule-left: 12px;
-  }
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  height: var(--top-bar-height);
 }
 
 /* Chat is one work surface, not a stack of dashboard cards. On a
-   wide screen the list lives in the capsule sidebar and the thread
-   gets the whole main area. On a phone one of them fills the area
-   under the top capsule, and the composer never leaves the screen. */
+   wide screen the list lives in the flat sidebar and the thread gets
+   the whole main area. On a phone one of them fills the area under
+   the top bar, and the composer never leaves the screen. */
 .ui-chat-shell {
   height: 100%;
   min-height: 0;
@@ -297,15 +262,12 @@ button:disabled {
   white-space: nowrap;
 }
 
-/* The phone navigation is shell chrome too. A 999px radius is not a
-   decorative large corner here: CSS clamps it to exactly half the
-   rendered height, including the safe area, so the ends stay true
-   semicircles on every phone. Its active destination uses the same
-   capsule language inside it. */
-.ui-mobile-capsule {
-  background: #ffffff;
-  border: 1px solid rgba(17, 17, 17, 0.07);
-  border-radius: 999px;
+/* The phone navigation is attached to the bottom edge, like the
+   desktop sidebar is attached to the left. Only its active
+   destination keeps a pill, so location stays clear at a glance. */
+.ui-mobile-nav {
+  background: var(--surface);
+  border-top: 1px solid var(--border);
 }
 
 /* The icon rail never shows a scrollbar (v0.3.7). In v0.3.6 a real
@@ -330,43 +292,44 @@ button:disabled {
 
 .ui-panel {
   background: var(--panel);
-  border: 1px solid rgba(17, 17, 17, 0.07);
+  border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-panel);
 }
 
-/* Flat work cards sit on the page. Their border and contrast carry
-   the grouping, while the smaller radius keeps the capsule shape
-   reserved for navigation. Floating cards opt into ui-shadow-card. */
+/* Flat work cards sit on the page. A warm hairline carries the
+   grouping, while the medium radius stays consistent across team,
+   task, meeting, harness, and settings surfaces. Floating cards opt
+   into ui-shadow-card. */
 .ui-card {
-  background: #ffffff;
-  border: 1px solid rgba(17, 17, 17, 0.06);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
 }
 
 .ui-card-outline {
-  background: #ffffff;
+  background: var(--surface);
   color: var(--ink);
-  border: 2px solid var(--ink);
+  border: 1px solid var(--gray-mid);
   border-radius: var(--radius);
 }
 
 .ui-card-black {
   background: var(--ink);
-  color: #ffffff;
-  border: 1px solid rgba(17, 17, 17, 0.9);
+  color: var(--on-accent);
+  border: 1px solid var(--ink-soft);
   border-radius: var(--radius);
 }
 
 .ui-card-soft {
   background: var(--chip);
-  border: 1px solid rgba(17, 17, 17, 0.04);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
 }
 
 .ui-inner-card {
   background: var(--surface-soft);
-  border: 1px solid rgba(17, 17, 17, 0.04);
+  border: 1px solid var(--border);
   border-radius: var(--radius-inner);
 }
 
@@ -382,10 +345,13 @@ button:disabled {
   letter-spacing: -0.01em;
 }
 
-.ui-pill-black { background: var(--ink); color: #ffffff; }
-.ui-pill-outline { background: #ffffff; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.ui-pill-black { background: var(--ink); color: var(--on-accent); }
+.ui-pill-outline { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--gray-mid); }
 .ui-pill-soft { background: var(--chip); color: var(--text); }
-.ui-pill-white { background: #ffffff; color: var(--ink); }
+.ui-pill-white { background: var(--surface); color: var(--ink); }
+.ui-pill-blue { background: var(--office-blue-soft); color: var(--office-blue); }
+.ui-pill-teal { background: var(--office-teal-soft); color: var(--office-teal); }
+.ui-pill-wood { background: var(--office-wood-soft); color: var(--office-wood); }
 
 /* One type ladder on work pages: the page title leads, a real count
    sits below it, section headings follow, and labels stay quiet.
@@ -407,13 +373,13 @@ button:disabled {
 
 .ui-button-black {
   background: var(--ink);
-  color: #ffffff;
+  color: var(--on-accent);
 }
 
 .ui-button-outline {
-  background: #ffffff;
+  background: var(--surface);
   color: var(--ink);
-  box-shadow: inset 0 0 0 1.5px var(--ink);
+  box-shadow: inset 0 0 0 1px var(--gray-mid);
 }
 
 .ui-button-soft {

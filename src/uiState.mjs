@@ -224,19 +224,22 @@ export function togglePinnedConversation(current, id) {
 }
 
 /**
- * The conversation list after search and pins. The browser prepares
- * one honest search text per conversation from its title, people,
- * room, job, and latest message. A pinned conversation appears once,
- * in the pinned section, never again under direct chats or groups.
+ * The conversation list after its Semua, Langsung, or Grup filter,
+ * search, and pins. The browser prepares one honest search text per
+ * conversation from its title, people, room, job, and latest message.
+ * A pinned conversation appears once, in the pinned section, never
+ * again under direct chats or groups. An unknown filter means Semua.
  */
-export function arrangeChatConversations(conversations, query = "", pinnedIds = []) {
+export function arrangeChatConversations(conversations, query = "", pinnedIds = [], filter = "semua") {
   const pinned = new Set(normalizePinnedConversationIds(pinnedIds));
   const needle = String(query ?? "").trim().toLocaleLowerCase("id-ID");
+  const kind = filter === "langsung" || filter === "grup" ? filter : "semua";
   const visible = (Array.isArray(conversations) ? conversations : []).filter((conversation) =>
-    !needle ||
-    String(conversation?.searchText ?? conversation?.title ?? "")
-      .toLocaleLowerCase("id-ID")
-      .includes(needle));
+    (kind === "semua" || (kind === "grup" ? Boolean(conversation?.group) : !conversation?.group)) &&
+    (!needle ||
+      String(conversation?.searchText ?? conversation?.title ?? "")
+        .toLocaleLowerCase("id-ID")
+        .includes(needle)));
   return {
     pinned: visible.filter((conversation) => pinned.has(conversation.id)),
     direct: visible.filter((conversation) => !pinned.has(conversation.id) && !conversation.group),

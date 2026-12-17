@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { inflateRawSync, inflateSync } from "node:zlib";
 
-// mexoffice v0.3.10: kantor harness lokal.
+// mexoffice v0.3.11: kantor harness lokal.
 //
 // Satu server lokal tanpa dependency runtime. Ia menyimpan kantor, memori,
 // dan pengaturan harness di folder data/ milik pengguna, lalu menjalankan
@@ -51,6 +51,8 @@ import { inflateRawSync, inflateSync } from "node:zlib";
 // percakapan pindah menggantikan sidebar kiri di browser, cari dan
 // sematan adalah preferensi lokal browser, dan utas yang sama tetap
 // memakai antrean, berkas, tugas, serta kartu izin di file ini.
+// v0.3.11 juga hanya mengubah browser: struktur Figma pemilik kantor,
+// warna yang dilembutkan, filter percakapan, dan pengaturan berkolom.
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -1583,7 +1585,7 @@ function mcpErrorText(error) {
 const MCP_INITIALIZE = {
   protocolVersion: MCP_PROTOCOL_VERSION,
   capabilities: {},
-  clientInfo: { name: "mexoffice", version: "0.3.10" },
+  clientInfo: { name: "mexoffice", version: "0.3.11" },
 };
 
 /**
@@ -3598,7 +3600,7 @@ async function handleApi(request, response, url) {
   const body = method === "POST" || method === "PUT" ? await readBody(request) : {};
 
   if (method === "GET" && pathname === "/api/health") {
-    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.10" });
+    return sendJson(response, 200, { ok: true, name: "mexoffice", version: "0.3.11" });
   }
 
   if (method === "GET" && pathname === "/api/office") {
@@ -4249,7 +4251,7 @@ const server = createServer(async (request, response) => {
 void pumpTasks().then(() => pumpChatQueue());
 
 server.listen(PORT, HOST, () => {
-  console.log(`mexoffice v0.3.10: kantor harness jalan di http://${HOST}:${PORT}`);
+  console.log(`mexoffice v0.3.11: kantor harness jalan di http://${HOST}:${PORT}`);
   console.log(`Data lokal: ${DATA_DIR}`);
   console.log("Tekan Ctrl+C untuk berhenti.");
 });

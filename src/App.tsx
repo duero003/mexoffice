@@ -83,6 +83,7 @@ import {
   sidebarAfterAction,
   sidebarSurface,
   togglePinnedConversation,
+  type ChatConversationFilter,
   type PanelId,
   type SidebarMode,
 } from "./uiState.mjs";
@@ -257,13 +258,14 @@ const NAV_SECTIONS: Array<{ label: string | null; items: NavId[] }> = [
     label: null,
     items: [
       "kantor", "chat", "tim", "tugas", "rapat", "papan",
-      "harness", "kemampuan", "delegasi", "pengaturan",
+      "harness", "kemampuan", "delegasi",
     ],
   },
 ];
-/** Phone bottom bar: the daily four, the rest one tap away in Menu. */
-const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "chat", "tugas", "rapat"];
-const MOBILE_MENU_ITEMS: NavId[] = ["tim", "papan", "harness", "kemampuan", "delegasi", "pengaturan"];
+/** Phone bottom bar from the Figma frame: Kantor, Chat, Tim, Tugas,
+ *  then Lainnya for the less frequent real destinations. */
+const MOBILE_PRIMARY_ITEMS: NavId[] = ["kantor", "chat", "tim", "tugas"];
+const MOBILE_MENU_ITEMS: NavId[] = ["rapat", "papan", "harness", "kemampuan", "delegasi", "pengaturan"];
 const VISUAL_LABEL: Record<VisualQuality, string> = {
   otomatis: "Otomatis",
   ringan: "Ringan",
@@ -364,11 +366,11 @@ function PanelTabs<T extends string>({
   );
 }
 
-const AVATAR_BGS = ["#eeeeee", "#e6e6e6", "#f2f2f2", "#e9e9e9"];
+const AVATAR_BGS = ["#e0e9e4", "#dfe7eb", "#eee2d3", "#ece5d9"];
 function avatarBg(id: string): string {
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return AVATAR_BGS[hash % AVATAR_BGS.length] ?? "#eeeeee";
+  return AVATAR_BGS[hash % AVATAR_BGS.length] ?? "#ece5d9";
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -652,7 +654,7 @@ export function App() {
   };
   const [emotesOpen, setEmotesOpen] = useState(false);
   const [abilitiesTab, setAbilitiesTab] = useState<"skill" | "mcp">("skill");
-  const [settingsTab, setSettingsTab] = useState<"kantor" | "chat" | "visual">("kantor");
+  const [settingsTab, setSettingsTab] = useState<"umum" | "profil" | "bahasa" | "aksesibilitas" | "bantuan">("umum");
   const [taskFor, setTaskFor] = useState<string>("");
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [employeeEditorFocus, setEmployeeEditorFocus] = useState<"skill" | null>(null);
@@ -1303,7 +1305,6 @@ export function App() {
    * menu sidebar at all.
    */
   const shownSidebar = sidebarSurface(panel, sidebarMode);
-  const sidebarVisible = !uiHidden && shownSidebar !== "sembunyi";
   const navBadgePill = (id: NavId, className: string) =>
     navBadge(id) > 0 ? (
       <span key={navBadge(id)} className={`motion-pop grid h-6 min-w-6 place-items-center rounded-full bg-white px-1.5 text-[11px] font-extrabold text-[var(--ink)] ring-1 ring-black/20 ${className}`}>
@@ -1317,6 +1318,45 @@ export function App() {
   const pendingNpc = pendingEmployeeId
     ? npcs.find((n) => n.id === pendingEmployeeId)
     : undefined;
+  /** Recent activity is the office's own record, never filler: the
+   *  newest saved tasks, meetings, and chat messages, each opening
+   *  the real surface it came from. */
+  const recentActivity = [
+    ...tasks.map((task) => ({
+      id: `tugas-${task.id}`,
+      label: task.brief,
+      detail: `${employees.find((employee) => employee.id === task.npcId)?.name ?? "Karyawan lama"} · ${task.status}`,
+      at: task.completedAt ?? task.createdAt,
+      panel: "tugas" as NavId,
+      icon: ICONS.tugas,
+    })),
+    ...meetings.map((meeting) => ({
+      id: `rapat-${meeting.id}`,
+      label: meeting.topic,
+      detail: "Notulen rapat",
+      at: meeting.createdAt,
+      panel: "rapat" as NavId,
+      icon: ICONS.rapat,
+    })),
+    ...chat.messages.map((message) => {
+      const group = chat.groups.find((item) => item.id === message.conversationId);
+      const directId = message.conversationId.startsWith("direct:")
+        ? message.conversationId.slice("direct:".length)
+        : message.employeeId;
+      const person = employees.find((employee) => employee.id === directId)?.name;
+      return {
+        id: `chat-${message.id}`,
+        label: message.text || "Berkas terlampir",
+        detail: group ? `Grup ${group.name}` : person ? `Chat ${person}` : "Chat kantor",
+        at: message.createdAt,
+        panel: "chat" as NavId,
+        icon: ICONS.chat,
+      };
+    }),
+  ]
+    .filter((item) => Number.isFinite(Date.parse(item.at)))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, 4);
   const sidebarItem = (id: NavId) => {
     const item = NAV_ITEMS[id];
     const active = activeNav === id;
@@ -1409,31 +1449,27 @@ export function App() {
   return (
     <MotionShellContext.Provider value={{ reduced: reducedMotion, panelLeaving }}>
     <div className="design-shell flex h-dvh w-full overflow-hidden">
-      {/* The one left sidebar (v0.3.10), separate from the top bar
-          and with no frame around the office. Its black and white
-          layers share one concentric capsule silhouette, with room
-          above and below so neither end runs flat into a screen
-          corner. The 100px icon rail keeps exact semicircle ends.
-          Chat replaces this sidebar with its wider conversation list
-          and no icon rail beside it. Leaving Chat restores the saved
-          full menu, rail, or hidden shape. A hidden menu sidebar is
-          not rendered, the top bar runs on to the left edge, and one
-          small button brings it back. Clean view hides the sidebar
-          too, never the top bar. */}
+      {/* The one flat left sidebar from the owner's Figma frames,
+          attached to the screen edge with no frame around the office.
+          Chat replaces it with its wider conversation list and no icon
+          rail beside it. Leaving Chat restores the saved full menu,
+          rail, or hidden shape. A hidden menu sidebar is not rendered
+          and one small top-bar button brings it back. Clean view hides
+          the sidebar too, never the top bar. */}
       {shownSidebar !== "sembunyi" && (
       <aside
         key={shownSidebar}
-        className={uiHidden ? "hidden" : `ui-capsule-back hidden shrink-0 md:block ${
+        className={uiHidden ? "hidden" : `ui-sidebar-shell hidden shrink-0 md:block ${
           shownSidebar === "rel"
-            ? "ui-capsule-rail"
+            ? "ui-sidebar-rail"
             : shownSidebar === "chat"
-              ? "ui-capsule-chat"
+              ? "ui-sidebar-chat"
               : ""
         } ${uiLeaving || (shownSidebar === "chat" && panelLeaving) ? "chrome-left-out" : "chrome-left-in"}`}
       >
       {shownSidebar === "chat" ? chatWorkspace.sidebar : (
       <div className={`ui-sidebar flex h-full flex-col overflow-hidden ${
-        sidebarMode === "rel" ? "px-2 py-3" : "px-3 pb-8 pt-8 lg:px-4"
+        sidebarMode === "rel" ? "px-2 py-3" : "px-3 py-4 lg:px-4"
       }`}>
         {sidebarMode === "rel" ? (
           <div className="flex shrink-0 flex-col items-center gap-2 pb-3 pt-1">
@@ -1457,7 +1493,7 @@ export function App() {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[18px] font-extrabold leading-none tracking-[-0.045em] text-[var(--ink)] lg:text-[20px]">mexoffice</span>
-              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]"><span className="hidden lg:inline">kantor harness · </span>v0.3.10</span>
+              <span className="mt-1 block truncate text-[11px] font-semibold leading-none text-[var(--dim)]">{profile.officeName} · v0.3.11</span>
             </span>
             <button
               type="button"
@@ -1488,6 +1524,36 @@ export function App() {
               </div>
             </div>
           ))}
+          {sidebarMode !== "rel" && (
+            <section aria-label="Aktivitas terakhir" className="mt-6 border-t border-[var(--border)] pt-4">
+              <h2 className="px-2 text-[12px] font-extrabold text-[var(--dim)]">Aktivitas terakhir</h2>
+              {recentActivity.length ? (
+                <div className="mt-2 flex flex-col">
+                  {recentActivity.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-label={`Buka aktivitas: ${item.label}`}
+                      onClick={() => {
+                        if (panel !== item.panel) goNav(item.panel);
+                      }}
+                      className="flex min-h-11 min-w-0 items-start gap-2.5 rounded-[12px] px-2 py-2 text-left hover:bg-[var(--surface-soft)] active:scale-[0.99]"
+                    >
+                      <span className="mt-0.5 shrink-0 text-[var(--office-teal)]"><Icon d={item.icon} size={15} /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12.5px] font-bold leading-tight text-[var(--text)]">{item.label}</span>
+                        <span className="mt-0.5 block truncate text-[11px] font-semibold leading-tight text-[var(--dim)]">{item.detail} · {taskTime(item.at)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="px-2 pt-2 text-[12px] font-semibold leading-snug text-[var(--dim)]">
+                  Belum ada tugas, rapat, atau pesan. Aktivitas pertamamu akan muncul di sini.
+                </p>
+              )}
+            </section>
+          )}
         </nav>
         {sidebarMode === "rel" ? (
           <div className="mt-3 flex shrink-0 flex-col items-center gap-2 pb-1">
@@ -1506,11 +1572,21 @@ export function App() {
             >
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
-                  provider.configured ? "bg-[var(--ink)]" : "bg-white ring-2 ring-[var(--gray-mid)]"
+                  provider.configured ? "bg-[var(--office-teal)]" : "bg-[var(--office-wood)]"
                 } ${pendingNpc || runningTasks.length > 0 ? "status-pulse" : ""}`}
                 aria-hidden="true"
               />
             </p>
+            <button
+              type="button"
+              onClick={() => goNav("pengaturan")}
+              aria-label="Pengaturan"
+              aria-current={activeNav === "pengaturan" ? "page" : undefined}
+              title="Pengaturan"
+              className={`grid h-11 w-11 place-items-center rounded-full active:scale-90 ${activeNav === "pengaturan" ? "bg-[var(--ink)] text-white" : "text-[var(--gray-strong)] hover:bg-[var(--surface-soft)]"}`}
+            >
+              <Icon d={ICONS.provider} size={17} />
+            </button>
             <button
               type="button"
               onClick={enterCleanView}
@@ -1531,58 +1607,61 @@ export function App() {
             </button>
           </div>
         ) : (
-        <section aria-label="Status harness dan chat" className="mt-3 shrink-0 rounded-[20px] bg-[var(--surface-soft)] p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="ui-card-label">Status kantor</p>
-            <span className={`ui-pill ${provider.configured ? "ui-pill-black" : "ui-pill-outline"}`}>
+        <section aria-label="Status kantor dan profil pemilik" className="mt-3 shrink-0 border-t border-[var(--border)] pt-3">
+          <div className="flex min-w-0 items-center gap-2 px-2" role="status">
+            <span
+              key={provider.configured ? "siap" : "belum"}
+              className={`motion-pop h-2.5 w-2.5 shrink-0 rounded-full ${provider.configured ? "bg-[var(--office-teal)]" : "bg-[var(--office-wood)]"} ${pendingNpc || runningTasks.length > 0 ? "status-pulse" : ""}`}
+              aria-hidden="true"
+            />
+            <span className="min-w-0 flex-1 truncate text-[12px] font-bold text-[var(--gray-strong)]">
+              {pendingNpc
+                ? `${pendingNpc.name} lagi mengetik`
+                : runningTasks.length > 0
+                  ? `${runningTasks.length} tugas lagi jalan`
+                  : provider.configured
+                    ? `${provider.label}${provider.model ? ` · ${provider.model}` : ""}`
+                    : "Harness belum diatur"}
+            </span>
+            <span className={`ui-pill shrink-0 ${provider.configured ? "ui-pill-teal" : "ui-pill-wood"}`}>
               {provider.configured ? "Siap" : "Atur dulu"}
             </span>
           </div>
-          <p className="mt-3 flex min-w-0 items-center gap-2 text-[13.5px] font-extrabold text-[var(--ink)]">
-            <span
-              key={provider.configured ? "siap" : "belum"}
-              className={`motion-pop h-2.5 w-2.5 shrink-0 rounded-full ${provider.configured ? "bg-[var(--ink)]" : "bg-white ring-2 ring-[var(--gray-mid)]"}`}
-              aria-hidden="true"
-            />
-            <span className="truncate">{provider.configured ? provider.label : "Harness belum diatur"}</span>
-          </p>
-          <p className="mt-1 truncate text-[12px] font-semibold text-[var(--dim)]">
-            {provider.configured ? provider.model || "Harness utama kantor" : "Pilih otak utama dari menu Harness."}
-          </p>
-          <p className="mt-3 flex min-h-5 items-center gap-2 text-[12.5px] font-semibold leading-snug text-[#555555]" role="status">
-            {pendingNpc ? (
-              <>
-                <TypingDots className="shrink-0 text-[var(--ink)]" />
-                <span className="truncate">{pendingNpc.name} lagi mengetik</span>
-              </>
-            ) : runningTasks.length > 0 ? (
-              <>
-                <span className="status-pulse h-2 w-2 shrink-0 rounded-full bg-[var(--ink)]" aria-hidden="true" />
-                <span>{runningTasks.length} tugas lagi jalan</span>
-              </>
-            ) : npcs.length > 0 ? (
-              "Chat siap di kantor"
-            ) : (
-              "Belum ada karyawan"
-            )}
-          </p>
-          <div className="mt-4 flex items-center gap-2">
+          <div className="mt-2 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsTab("profil");
+                if (panel !== "pengaturan") goNav("pengaturan");
+              }}
+              aria-label={`Profil pemilik ${profile.displayName}, buka Pengaturan`}
+              aria-current={activeNav === "pengaturan" ? "page" : undefined}
+              className={`flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-[14px] px-2.5 py-2 text-left active:scale-[0.99] ${activeNav === "pengaturan" ? "bg-[var(--ink)] text-white" : "hover:bg-[var(--surface-soft)]"}`}
+            >
+              <Avatar look={profile} bg={avatarBg("player")} className="h-11 w-10 shrink-0 rounded-[12px]" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13.5px] font-extrabold leading-tight">{profile.displayName}</span>
+                <span className={`mt-0.5 block truncate text-[11.5px] font-semibold leading-tight ${activeNav === "pengaturan" ? "text-[var(--hud-dim)]" : "text-[var(--dim)]"}`}>
+                  Pemilik kantor
+                </span>
+              </span>
+              <Icon d={ICONS.provider} size={16} />
+            </button>
             <button
               type="button"
               onClick={enterCleanView}
               aria-label="Lihat kantor bersih"
               title="Lihat kantor bersih (H)"
-              className="ui-button-black flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-[0.98]"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--chip)] text-[var(--ink)] active:scale-90"
             >
               <Icon d={ICONS.mataTutup} size={16} />
-              Bersih
             </button>
             <button
               type="button"
               onClick={() => changeSidebar("sembunyikan")}
               aria-label="Sembunyikan sidebar"
               title="Sembunyikan sidebar"
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white text-[#555555] hover:text-[var(--ink)] active:scale-90"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-[var(--gray-strong)] hover:bg-[var(--surface-soft)] hover:text-[var(--ink)] active:scale-90"
             >
               <Icon d={ICONS.lipatKiri} size={16} />
             </button>
@@ -1594,20 +1673,13 @@ export function App() {
       </aside>
       )}
 
-      {/* Everything that is not the sidebar. This column owns no
-          background: main fills it to the top screen edge, and the
-          top capsule is positioned over main. When the sidebar is
-          hidden this column starts at the left edge, so the capsule
-          extends left with it. */}
+      {/* Everything that is not the sidebar. Main fills this column
+          to the top screen edge under the flat top bar. When the
+          sidebar is hidden, the column and bar start at the left. */}
       <div className="ui-office-column flex min-w-0 flex-1 flex-col">
-        {/* The top bar: one fixed height half capsule over the
-            office or page, with no wrapper or square plane behind it.
-            A visible wide screen sidebar, chat included, keeps a 12px
-            separation. One line: office name, real harness and visual
-            status, room, clock. It is never hidden. */}
-        <header className={`ui-top-capsule flex items-center gap-2 px-4 lg:px-6 ${
-          sidebarVisible ? "ui-top-capsule-separate" : ""
-        }`}>
+        {/* One fixed 56px line: office name, real harness and visual
+            status, room, and clock. It is never hidden. */}
+        <header className="ui-top-bar flex items-center gap-2 px-4 lg:px-6">
           {uiHidden ? (
             <button
               type="button"
@@ -1634,7 +1706,7 @@ export function App() {
             <p className="hidden min-w-0 items-center gap-1.5 text-[11.5px] font-semibold leading-none text-[var(--dim)] min-[520px]:flex">
               <span
                 key={provider.configured ? "siap" : "belum"}
-                className={`motion-pop h-2 w-2 shrink-0 rounded-full ${provider.configured ? "bg-[var(--ink)]" : "bg-white ring-2 ring-[var(--gray-mid)]"}`}
+                className={`motion-pop h-2 w-2 shrink-0 rounded-full ${provider.configured ? "bg-[var(--office-teal)]" : "bg-[var(--office-wood)]"}`}
                 aria-hidden="true"
               />
               <span className="truncate">
@@ -1676,11 +1748,10 @@ export function App() {
           </button>
         </header>
 
-        {/* The office itself, with no frame and no stage card around it:
-            the canvas fills everything right of the sidebar, including
-            the space around the top capsule. Full-page menus replace
-            this area; floating menus live over it. */}
-        <main className={`relative min-h-0 flex-1 overflow-hidden bg-[#333333] ${uiLeaving ? "stage-ui-leaving" : ""}`}>
+        {/* The office itself, with no frame and no stage card around
+            it. Full-page menus replace this area; floating menus live
+            over it while the employees keep moving. */}
+        <main className={`relative min-h-0 flex-1 overflow-hidden bg-[var(--ink-soft)] ${uiLeaving ? "stage-ui-leaving" : ""}`}>
         <canvas
           ref={canvasRef}
           className="absolute inset-0 block h-full w-full touch-none"
@@ -2194,7 +2265,7 @@ export function App() {
             <div className="min-w-0 flex-1 py-1">
               <p className="text-[17px] font-extrabold tracking-[-0.025em]">{profile.displayName} <span className="ui-pill ui-pill-white ml-1 align-middle">kamu</span></p>
               <p className="mt-1 text-[13px] font-semibold text-[#bdbdbd]">{snap?.playerActivity ?? "Di kantor"}{profile.status ? ` · “${profile.status}”` : ""}</p>
-              <button type="button" onClick={() => { setSettingsTab("kantor"); setPanel("pengaturan"); }} className="mt-3 min-h-10 rounded-full bg-white px-4 py-2 text-[13px] font-extrabold text-[var(--ink)] active:scale-95">
+              <button type="button" onClick={() => { setSettingsTab("profil"); setPanel("pengaturan"); }} className="mt-3 min-h-10 rounded-full bg-white px-4 py-2 text-[13px] font-extrabold text-[var(--ink)] active:scale-95">
                 Ganti tampilan
               </button>
             </div>
@@ -2297,12 +2368,24 @@ export function App() {
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       <button
                         type="button"
+                        aria-label={`Chat dengan ${npc.name}`}
+                        onClick={() => {
+                          chatWorkspace.openConversation(`direct:${npc.id}`);
+                          setPanel("chat");
+                        }}
+                        className="ui-button-black flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2 text-[13px] font-extrabold active:scale-95"
+                      >
+                        <Icon d={ICONS.chat} size={14} />
+                        Chat
+                      </button>
+                      <button
+                        type="button"
                         aria-label={`Samperin ${npc.name}`}
                         onClick={() => {
                           gameRef.current?.goToNpc(npc.id);
                           setPanel(null);
                         }}
-                        className="ui-button-black min-h-10 rounded-full px-4 py-2 text-[13px] font-extrabold active:scale-95"
+                        className="min-h-11 rounded-[12px] bg-[var(--chip)] px-4 py-2 text-[13px] font-extrabold active:scale-95"
                       >
                         Samperin &amp; ngobrol
                       </button>
@@ -2313,9 +2396,9 @@ export function App() {
                           setTaskFor(npc.id);
                           setPanel("tugas");
                         }}
-                        className="ui-button-outline min-h-10 rounded-full px-4 py-2 text-[13px] font-extrabold active:scale-95"
+                        className="ui-button-outline min-h-11 rounded-full px-4 py-2 text-[13px] font-extrabold active:scale-95"
                       >
-                        Kasih tugas
+                        Tugas
                       </button>
                       <button
                         type="button"
@@ -2512,43 +2595,106 @@ export function App() {
 
       {panel === "pengaturan" && (
         <Sheet panelId="pengaturan" title="Pengaturan" onClose={closePanel}>
-          <PanelTabs
-            label="Pengaturan karakter, chat, atau visual"
-            value={settingsTab}
-            onChange={setSettingsTab}
-            options={[
-              { id: "kantor", label: "Karakter & kantor" },
-              { id: "chat", label: "Chat & notifikasi" },
-              { id: "visual", label: "Visual" },
-            ]}
-          />
-          <div className={settingsTab === "kantor" ? "motion-rise" : "hidden"}>
-            <CharacterEditor
-              initial={profile}
-              onSaved={(saved) => {
-                gameRef.current?.setProfile(saved);
-                invalidate();
-                setPanel(null);
-                showToast("Pengaturan kantor tersimpan.");
-              }}
-            />
-          </div>
-          <div className={settingsTab === "chat" ? "motion-rise" : "hidden"}>
-            <ChatSettingsPanel
-              key={JSON.stringify(chat.settings)}
-              initial={chat.settings}
-              onChanged={invalidate}
-              showToast={showToast}
-            />
-          </div>
-          <div className={settingsTab === "visual" ? "motion-rise" : "hidden"}>
-            <VisualSettingsPanel
-              value={visualQuality}
-              onChange={changeVisualQuality}
-              motion={motionPreference}
-              onMotionChange={changeMotionPreference}
-              systemReduced={systemReduced}
-            />
+          <div className="grid items-start gap-5 sm:grid-cols-[176px_minmax(0,1fr)]">
+            <nav aria-label="Kategori pengaturan" className="flex flex-wrap gap-1.5 sm:sticky sm:top-0 sm:flex-col">
+              {([
+                { id: "umum", label: "Umum" },
+                { id: "profil", label: "Profil" },
+                { id: "bahasa", label: "Bahasa" },
+                { id: "aksesibilitas", label: "Aksesibilitas" },
+                { id: "bantuan", label: "Bantuan" },
+              ] as Array<{ id: typeof settingsTab; label: string }>).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={settingsTab === item.id ? "page" : undefined}
+                  onClick={() => setSettingsTab(item.id)}
+                  className={`min-h-11 rounded-full px-4 py-2.5 text-left text-[13.5px] font-extrabold active:scale-[0.98] sm:w-full ${settingsTab === item.id ? "bg-[var(--ink)] text-white" : "bg-[var(--surface)] text-[var(--gray-strong)] ring-1 ring-[var(--border)] hover:bg-[var(--surface-soft)]"}`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+            <div className="min-w-0">
+              <div className={settingsTab === "umum" ? "motion-rise" : "hidden"}>
+                <section aria-label="Ringkasan kantor" className="ui-card mb-4 p-5">
+                  <h3 className="text-[20px] font-extrabold tracking-[-0.03em]">{profile.officeName}</h3>
+                  <p className="mt-1 text-[13px] font-semibold leading-snug text-[var(--dim)]">
+                    {employees.length} karyawan · Visual {VISUAL_LABEL[visualQuality]} · {provider.configured ? `Harness ${provider.label}` : "Harness belum diatur"}
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => setPanel("harness")} className="ui-button-outline min-h-11 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-95">
+                      Atur harness dan izin
+                    </button>
+                    <button type="button" onClick={() => setSettingsTab("profil")} className="min-h-11 rounded-full bg-[var(--chip)] px-4 py-2.5 text-[13px] font-extrabold active:scale-95">
+                      Profil dan kantor
+                    </button>
+                  </div>
+                </section>
+                <ChatSettingsPanel
+                  key={JSON.stringify(chat.settings)}
+                  initial={chat.settings}
+                  onChanged={invalidate}
+                  showToast={showToast}
+                />
+              </div>
+              <div className={settingsTab === "profil" ? "motion-rise" : "hidden"}>
+                <CharacterEditor
+                  initial={profile}
+                  onSaved={(saved) => {
+                    gameRef.current?.setProfile(saved);
+                    invalidate();
+                    setPanel(null);
+                    showToast("Pengaturan kantor tersimpan.");
+                  }}
+                />
+              </div>
+              <div className={settingsTab === "bahasa" ? "motion-rise" : "hidden"}>
+                <section aria-label="Bahasa mexoffice" className="ui-card p-5">
+                  <p className="ui-pill ui-pill-teal">Bahasa antarmuka</p>
+                  <h3 className="mt-3 text-[22px] font-extrabold tracking-[-0.03em]">Bahasa Indonesia</h3>
+                  <p className="mt-2 text-sm font-semibold leading-relaxed text-[var(--dim)]">
+                    Menu dan pengaturan mexoffice saat ini memakai Bahasa Indonesia, jadi tidak ada saklar bahasa yang pura-pura mengubah layar. Panduan Inggris tersedia di berkas <span className="font-game text-[var(--text)]">README.en.md</span> dalam package. Tugas dan pesan boleh kamu tulis dalam bahasa lain; hasilnya mengikuti kemampuan harness karyawan yang mengerjakannya.
+                  </p>
+                </section>
+              </div>
+              <div className={settingsTab === "aksesibilitas" ? "motion-rise" : "hidden"}>
+                <VisualSettingsPanel
+                  value={visualQuality}
+                  onChange={changeVisualQuality}
+                  motion={motionPreference}
+                  onMotionChange={changeMotionPreference}
+                  systemReduced={systemReduced}
+                />
+              </div>
+              <div className={settingsTab === "bantuan" ? "motion-rise" : "hidden"}>
+                <section aria-label="Bantuan mexoffice" className="ui-card p-5">
+                  <h3 className="text-[22px] font-extrabold tracking-[-0.03em]">Yang paling sering dipakai</h3>
+                  <dl className="mt-4 divide-y divide-[var(--border)]">
+                    {[
+                      ["Jalan di kantor", "Ketuk lantai, atau pakai WASD dan tombol panah. E untuk berinteraksi."],
+                      ["Mode bersih", "Tekan H untuk menyembunyikan sidebar dan kontrol panggung. Bilah atas tetap terlihat."],
+                      ["Tutup lapisan", "Esc menutup lapisan paling baru. Kartu izin berbahaya tidak bisa ditutup dengan Esc."],
+                      ["Izin alat", "Tugas berbahaya selalu berhenti di kartu izin, dalam mode izin apa pun."],
+                      ["Data kantor", "Karyawan, chat, tugas, rapat, dan pengaturan disimpan oleh server lokal package ini."],
+                    ].map(([term, detail]) => (
+                      <div key={term} className="py-3.5">
+                        <dt className="text-[14px] font-extrabold">{term}</dt>
+                        <dd className="mt-0.5 text-[13px] font-semibold leading-snug text-[var(--dim)]">{detail}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => setSettingsTab("aksesibilitas")} className="ui-button-black min-h-11 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-95">
+                      Gerak dan visual ringan
+                    </button>
+                    <button type="button" onClick={() => setPanel("harness")} className="ui-button-outline min-h-11 rounded-full px-4 py-2.5 text-[13px] font-extrabold active:scale-95">
+                      Harness dan izin
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </div>
           </div>
         </Sheet>
       )}
@@ -2563,11 +2709,11 @@ export function App() {
               className={`${menuPresence.leaving ? "scrim-out pointer-events-none" : "scrim-in"} absolute inset-0 cursor-default bg-black/25`}
             />
             <section
-              aria-label="Menu lain"
-              className={`${menuPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 rounded-[24px] bg-white p-4 text-[var(--ink)]`}
+              aria-label="Menu lainnya"
+              className={`${menuPresence.leaving ? "sheet-down pointer-events-none" : "sheet-up"} ui-shadow-card absolute inset-x-3 bottom-3 rounded-[16px] border border-[var(--border)] bg-white p-4 text-[var(--ink)]`}
             >
               <div className="flex items-center justify-between px-1.5 pb-2">
-                <h2 className="text-[20px] font-extrabold tracking-[-0.035em]">Menu</h2>
+                <h2 className="text-[20px] font-extrabold tracking-[-0.035em]">Lainnya</h2>
                 <button
                   type="button"
                   aria-label="Tutup menu lain"
@@ -2588,7 +2734,7 @@ export function App() {
                       aria-label={item.aria}
                       aria-current={active ? "page" : undefined}
                       onClick={() => goNav(id)}
-                      className={`flex min-h-[62px] items-center gap-3 rounded-[24px] px-3.5 py-3 text-left active:scale-[0.98] ${
+                      className={`flex min-h-[62px] items-center gap-3 rounded-[14px] px-3.5 py-3 text-left active:scale-[0.98] ${
                         id === "pengaturan" ? "col-span-2" : ""
                       } ${
                         active
@@ -2621,17 +2767,17 @@ export function App() {
         <ApprovalCards approvals={approvals} onChanged={invalidate} />
         </main>
 
-        {/* Phone bottom bar: the daily four plus Menu. Chat mode uses
-            the whole area under the top capsule for its list or thread,
-            with Kantor and back controls inside chat itself. */}
+        {/* Phone bottom bar: Kantor, Chat, Tim, Tugas, Lainnya. Chat
+            mode uses the whole area under the top bar for its list or
+            thread, with Kantor and back controls inside chat itself. */}
         <nav
           aria-label="Navigasi utama"
-          className={uiHidden || panel === "chat" ? "hidden" : `ui-mobile-capsule ui-shadow-card mx-2 mb-2 mt-2 flex shrink-0 items-stretch gap-1 p-1.5 pb-safe-offset-2 md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
+          className={uiHidden || panel === "chat" ? "hidden" : `ui-mobile-nav flex shrink-0 items-stretch gap-1 px-2 pt-1.5 pb-safe-offset-2 md:hidden ${uiLeaving ? "chrome-bottom-out" : uiEntering ? "chrome-bottom-in" : ""}`}
         >
           {MOBILE_PRIMARY_ITEMS.map(bottomItem)}
           <button
             type="button"
-            aria-label="Menu lain"
+            aria-label="Lainnya"
             aria-expanded={menuOpen}
             onClick={() => {
               setHintSeen(true);
@@ -2646,7 +2792,7 @@ export function App() {
               <span className="motion-indicator absolute inset-0 rounded-full bg-[var(--ink)]" aria-hidden="true" />
             )}
             <span className="relative"><Icon d={ICONS.menu} size={21} /></span>
-            <span className="relative text-[10.5px] font-extrabold leading-none">Menu</span>
+            <span className="relative text-[10.5px] font-extrabold leading-none">Lainnya</span>
             {menuNeedsAttention && (
               <span className="absolute left-[calc(50%+9px)] top-1.5 h-2.5 w-2.5 rounded-full bg-white ring-2 ring-[var(--ink)]" aria-hidden="true" />
             )}
@@ -2692,11 +2838,11 @@ function ChatStatusLabel({ status, compact = false }: { status: DisplayChatStatu
       <span
         className={`h-2 w-2 shrink-0 rounded-full ${
           status.state === "online"
-            ? "bg-[var(--ink)]"
+            ? "bg-[var(--office-teal)]"
             : status.state === "sibuk"
-              ? "status-pulse bg-[var(--ink)]"
+              ? "status-pulse bg-[var(--office-blue)]"
               : status.state === "istirahat"
-                ? "bg-white ring-2 ring-[var(--ink)]"
+                ? "bg-[var(--office-wood)]"
                 : "bg-white ring-2 ring-[var(--gray-mid)]"
         }`}
         aria-hidden="true"
@@ -3091,11 +3237,12 @@ function useChatWorkspace({
   onEditEmployee: (employee: Employee) => void;
   onOpenTasks: () => void;
   onClose: () => void;
-}): { sidebar: ReactNode; main: ReactNode } {
+}): { sidebar: ReactNode; main: ReactNode; openConversation: (id: string) => void } {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editor, setEditor] = useState<ChatGroup | "baru" | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [conversationFilter, setConversationFilter] = useState<ChatConversationFilter>("semua");
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
     try {
       return normalizePinnedConversationIds(localStorage.getItem(CHAT_PINNED_STORAGE_KEY));
@@ -3172,7 +3319,7 @@ function useChatWorkspace({
       conversationPreview(conversation),
     ].join(" "),
   }));
-  const arranged = arrangeChatConversations(listItems, query, pinnedIds);
+  const arranged = arrangeChatConversations(listItems, query, pinnedIds, conversationFilter);
   const changePinned = (id: string) => {
     const next = togglePinnedConversation(pinnedIds, id)
       .filter((candidate) => conversations.some((conversation) => conversation.id === candidate));
@@ -3208,6 +3355,7 @@ function useChatWorkspace({
     setEditor(null);
     setProfileOpen(false);
     setQuery("");
+    setConversationFilter("semua");
     setText("");
     setFiles([]);
     setMode("pesan");
@@ -3516,7 +3664,7 @@ function useChatWorkspace({
                   maxLength={120}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="Nama, grup, ruangan, atau pesan"
-                  className="min-h-11 w-full min-w-0 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] py-2.5 pl-10 pr-12 text-[13.5px] font-semibold outline-none placeholder:text-[var(--dim)] focus:border-[var(--ink)] focus:ring-2 focus:ring-[var(--ink)]"
+                  className="min-h-11 w-full min-w-0 rounded-[12px] border border-[var(--border)] bg-[var(--surface-soft)] py-2.5 pl-10 pr-12 text-[13.5px] font-semibold outline-none placeholder:text-[var(--dim)] focus:border-[var(--office-teal)] focus:ring-2 focus:ring-[var(--office-teal)]"
                 />
                 {query && (
                   <button
@@ -3529,6 +3677,23 @@ function useChatWorkspace({
                     <Icon d={ICONS.tutup} size={13} />
                   </button>
                 )}
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-1 rounded-[12px] bg-[var(--chip)] p-1" role="group" aria-label="Filter percakapan">
+                {([
+                  { id: "semua", label: "Semua" },
+                  { id: "langsung", label: "Langsung" },
+                  { id: "grup", label: "Grup" },
+                ] as Array<{ id: ChatConversationFilter; label: string }>).map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={conversationFilter === option.id}
+                    onClick={() => setConversationFilter(option.id)}
+                    className={`min-h-10 rounded-[9px] px-2 py-2 text-[12.5px] font-extrabold active:scale-[0.98] ${conversationFilter === option.id ? "bg-[var(--ink)] text-white" : "text-[var(--gray-strong)] hover:bg-[var(--surface)]"}`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
               </div>
             </>
           )}
@@ -3548,10 +3713,19 @@ function useChatWorkspace({
             <div className="px-2 py-6">
               <p className="text-[16px] font-extrabold leading-snug tracking-[-0.025em]">Tidak ada percakapan yang cocok.</p>
               <p className="mt-2 text-[13px] font-semibold leading-snug text-[var(--dim)]">
-                Coba nama karyawan, nama grup, ruangan, jobdesk, atau kata dari pesan terakhir.
+                {conversationFilter === "grup" && chat.groups.length === 0
+                  ? "Belum ada grup. Buat grup baru, lalu pilih anggota tetapnya."
+                  : "Coba nama karyawan, nama grup, ruangan, jobdesk, atau kata dari pesan terakhir."}
               </p>
-              <button type="button" onClick={() => setQuery("")} className="mt-4 min-h-11 rounded-full bg-[var(--chip)] px-4 py-2.5 text-[13px] font-extrabold active:scale-95">
-                Hapus pencarian
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setConversationFilter("semua");
+                }}
+                className="mt-4 min-h-11 rounded-full bg-[var(--chip)] px-4 py-2.5 text-[13px] font-extrabold active:scale-95"
+              >
+                Tampilkan semua
               </button>
             </div>
           ) : (
@@ -3559,7 +3733,7 @@ function useChatWorkspace({
               {section("Disematkan", arranged.pinned)}
               {section("Langsung", arranged.direct)}
               {section("Grup", arranged.groups)}
-              {!query.trim() && chat.groups.length === 0 && (
+              {conversationFilter === "semua" && !query.trim() && chat.groups.length === 0 && (
                 <div className="mt-4">
                   <p className="px-2 pb-1.5 text-[12px] font-extrabold text-[var(--dim)]">Grup</p>
                   <p className="px-2 pb-3 text-[12.5px] font-semibold leading-snug text-[var(--dim)]">
@@ -3575,7 +3749,7 @@ function useChatWorkspace({
   };
 
   const sidebar = (
-    <div className="ui-sidebar flex h-full min-w-0 flex-col overflow-hidden px-3 pb-8 pt-8 lg:px-4">
+    <div className="ui-sidebar flex h-full min-w-0 flex-col overflow-hidden px-3 py-4 lg:px-4">
       {listContent()}
     </div>
   );
@@ -3583,8 +3757,9 @@ function useChatWorkspace({
   if (!active) {
     return {
       sidebar,
+      openConversation: chooseConversation,
       main: (
-        <section className="ui-chat-shell min-h-0 flex-1 overflow-hidden bg-white md:rounded-[24px] md:border md:border-[var(--border)]" aria-label="Chat kosong">
+        <section className="ui-chat-shell min-h-0 flex-1 overflow-hidden bg-white md:rounded-[16px] md:border md:border-[var(--border)]" aria-label="Chat kosong">
           <div className="flex h-full min-h-0 flex-col px-3 pb-safe-offset-3 pt-3 md:hidden">{listContent(true)}</div>
           <div className="hidden h-full place-items-center p-6 text-center md:grid">
             <div className="max-w-sm">
@@ -4046,8 +4221,9 @@ function useChatWorkspace({
 
   return {
     sidebar,
+    openConversation: chooseConversation,
     main: (
-      <section className="ui-chat-shell min-h-0 flex-1 overflow-hidden bg-white md:rounded-[24px] md:border md:border-[var(--border)]" aria-label="Chat dan grup">
+      <section className="ui-chat-shell min-h-0 flex-1 overflow-hidden bg-white md:rounded-[16px] md:border md:border-[var(--border)]" aria-label="Chat dan grup">
         <div className={`${phoneSurface === "daftar" ? "flex" : "hidden"} h-full min-h-0 flex-col px-3 pb-safe-offset-3 pt-3 md:hidden`}>
           {listContent(true)}
         </div>
@@ -5359,10 +5535,10 @@ function MeetingCard({
           </p>
           <div className="mt-2.5 flex gap-1" aria-hidden="true">
             {employees.map((n, i) => (
-              <span key={`${n.id}-${i < arrived}`} className={`ui-motion h-2 flex-1 rounded-full ${i < arrived ? "motion-pop bg-[#111111]" : "bg-[#e1e1e1]"}`} />
+              <span key={`${n.id}-${i < arrived}`} className={`ui-motion h-2 flex-1 rounded-full ${i < arrived ? "motion-pop bg-[var(--office-teal)]" : "bg-[var(--border)]"}`} />
             ))}
           </div>
-          <button type="button" onClick={onDismiss} className="mt-3 rounded-full bg-[#eeeeee] px-4 py-2 text-[13px] font-bold text-[#555555] active:scale-95">
+          <button type="button" onClick={onDismiss} className="mt-3 rounded-full bg-[var(--chip)] px-4 py-2 text-[13px] font-bold text-[var(--gray-strong)] active:scale-95">
             Batalkan rapat
           </button>
         </>
@@ -5382,10 +5558,10 @@ function MeetingCard({
           </div>
           <div className="mt-3 flex items-center gap-2">
             <span className="text-[11.5px] font-bold text-[#6f6f6f]">{session.turn + 1}/{total}</span>
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#e1e1e1]" aria-hidden="true">
-              <div className="ui-motion h-full w-full origin-left rounded-full bg-[#111111]" style={{ transform: `scaleX(${total ? (session.turn + 1) / total : 0})` }} />
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--border)]" aria-hidden="true">
+              <div className="ui-motion h-full w-full origin-left rounded-full bg-[var(--office-teal)]" style={{ transform: `scaleX(${total ? (session.turn + 1) / total : 0})` }} />
             </div>
-            <button type="button" onClick={onSkip} className="shrink-0 rounded-full bg-[#eeeeee] px-3.5 py-2 text-[12.5px] font-bold text-[#555555] active:scale-95">
+            <button type="button" onClick={onSkip} className="shrink-0 rounded-full bg-[var(--chip)] px-3.5 py-2 text-[12.5px] font-bold text-[var(--gray-strong)] active:scale-95">
               Lewati diskusi
             </button>
             <button type="button" onClick={onNext} className="shrink-0 rounded-full bg-[var(--ink)] px-4 py-2 text-[13px] font-bold text-white active:scale-95">
@@ -5397,12 +5573,12 @@ function MeetingCard({
 
       {session.phase === "selesai" && session.meeting && (
         <>
-          <p role="status" className="motion-rise mt-2 text-[14px] font-bold text-[#111111]">Rapat selesai. Notulennya tersimpan.</p>
+          <p role="status" className="motion-rise mt-2 text-[14px] font-bold text-[var(--office-teal)]">Rapat selesai. Notulennya tersimpan.</p>
           {session.meeting.decisions.length > 0 && (
             <ul className="motion-stagger mt-1.5 grid gap-1">
               {session.meeting.decisions.map((d) => (
                 <li key={d} className="flex gap-2 text-[13.5px] leading-snug">
-                  <span aria-hidden="true" className="font-bold text-[#111111]">•</span>
+                  <span aria-hidden="true" className="font-bold text-[var(--office-teal)]">•</span>
                   <span>{d}</span>
                 </li>
               ))}
@@ -5412,7 +5588,7 @@ function MeetingCard({
             <button type="button" onClick={onSeeResult} className="rounded-full bg-[var(--ink)] px-4 py-2.5 text-[13.5px] font-bold text-white active:scale-95">
               Lihat hasil &amp; tindak lanjut
             </button>
-            <button type="button" onClick={onDismiss} className="rounded-full bg-[#eeeeee] px-4 py-2.5 text-[13.5px] font-bold text-[#555555] active:scale-95">
+            <button type="button" onClick={onDismiss} className="rounded-full bg-[var(--chip)] px-4 py-2.5 text-[13.5px] font-bold text-[var(--gray-strong)] active:scale-95">
               Selesai, bubarkan
             </button>
           </div>
@@ -5426,7 +5602,7 @@ function MeetingCard({
             <button type="button" onClick={onRetry} className="rounded-full bg-[var(--ink)] px-4 py-2.5 text-[13.5px] font-bold text-white active:scale-95">
               Coba lagi
             </button>
-            <button type="button" onClick={onDismiss} className="rounded-full bg-[#eeeeee] px-4 py-2.5 text-[13.5px] font-bold text-[#555555] active:scale-95">
+            <button type="button" onClick={onDismiss} className="rounded-full bg-[var(--chip)] px-4 py-2.5 text-[13.5px] font-bold text-[var(--gray-strong)] active:scale-95">
               Bubarkan
             </button>
           </div>
@@ -6097,7 +6273,7 @@ function EmployeeEditor({
             {imageDataUrl ? (
               <Avatar
                 look={{ ...GENERIC_LOOK, imageUrl: imageDataUrl }}
-                bg="#eeeeee"
+                bg="#ece5d9"
                 className="h-32 w-28 shrink-0 rounded-[20px]"
               />
             ) : (
@@ -6594,9 +6770,26 @@ function HarnessSettingsPanel({
   const mainDraft = form.brains[form.mainHarness];
   const permissionLabel =
     PERMISSION_OPTIONS.find((option) => option.id === form.permissionMode)?.label ?? form.permissionMode;
+  const configuredBrains = Object.values(settings.data.brains).filter((brain) => brain.configured).length;
 
   return (
     <div>
+      {configuredBrains === 0 && (
+        <section aria-label="Belum ada harness tersambung" className="ui-card mb-4 p-5">
+          <span className="grid h-12 w-12 place-items-center rounded-[14px] bg-[var(--office-blue-soft)] text-[var(--office-blue)]" aria-hidden="true">
+            <Icon d={ICONS.cpu} size={21} />
+          </span>
+          <h3 className="mt-4 text-[22px] font-extrabold tracking-[-0.03em]">Belum ada harness yang tersambung.</h3>
+          <p className="mt-2 max-w-2xl text-sm font-semibold leading-relaxed text-[var(--dim)]">
+            Pilih satu dari 12 jalur di bawah, isi hanya yang jalur itu butuhkan, tes koneksinya, lalu simpan. Karyawan belum bisa mengerjakan tugas sampai harness utamanya lengkap, tetapi kantor, tim, papan, dan pengaturan tetap bisa kamu siapkan.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-1.5" aria-label="Jenis jalur harness">
+            <span className="ui-pill ui-pill-blue">API provider</span>
+            <span className="ui-pill ui-pill-teal">Agent CLI lokal</span>
+            <span className="ui-pill ui-pill-wood">Harness eksternal</span>
+          </div>
+        </section>
+      )}
       <section aria-label="Ringkasan harness" className="ui-card-black p-5">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -7588,7 +7781,7 @@ function CharacterEditor({ initial, onSaved }: { initial: OfficeProfile; onSaved
     >
       <div className="ui-card flex flex-col gap-4 p-5 sm:flex-row">
         <div className="shrink-0 text-center">
-          <Avatar look={draft} bg="#eeeeee" className="mx-auto h-44 w-[150px] rounded-[20px]" />
+          <Avatar look={draft} bg="#ece5d9" className="mx-auto h-44 w-[150px] rounded-[14px]" />
           <p className="mx-auto mt-2 max-w-[150px] truncate text-sm font-extrabold text-[var(--text)]">{draft.displayName || "Tanpa nama"}</p>
         </div>
         <div className="min-w-0 flex-1">
